@@ -1,113 +1,160 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="480" viewBox="0 0 1440 480" role="img" aria-labelledby="title desc">
-  <title id="title">Pop! The Popcorn Got Out of Hand — 3D Toy-Miniature Incremental Game</title>
-  <desc id="desc">Original 1950s retro-kitchen vector illustration with a mint stove, a red enamel pot overflowing with golden popcorn kernels, and a crescent moon above.</desc>
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0C2927"/>
-      <stop offset="0.52" stop-color="#113C38"/>
-      <stop offset="1" stop-color="#16524B"/>
-    </linearGradient>
-    <radialGradient id="warmGlow" cx="76%" cy="46%" r="44%">
-      <stop offset="0" stop-color="#FBBF24" stop-opacity="0.28"/>
-      <stop offset="0.55" stop-color="#EF4444" stop-opacity="0.12"/>
-      <stop offset="1" stop-color="#0C2927" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="potRed" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#F43F5E"/>
-      <stop offset="0.55" stop-color="#DC2626"/>
-      <stop offset="1" stop-color="#991B1B"/>
-    </linearGradient>
-    <linearGradient id="goldPop" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FEF3C7"/>
-      <stop offset="0.55" stop-color="#FDE047"/>
-      <stop offset="1" stop-color="#F59E0B"/>
-    </linearGradient>
-    <pattern id="tiles" width="44" height="44" patternUnits="userSpaceOnUse">
-      <path d="M44 0H0V44" fill="none" stroke="#5EEAD4" stroke-opacity="0.08" stroke-width="1.2"/>
-    </pattern>
-    <filter id="sh" x="-15%" y="-15%" width="135%" height="140%">
-      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#041211" flood-opacity="0.52"/>
-    </filter>
-  </defs>
-
-  <rect width="1440" height="480" rx="20" fill="url(#bg)"/>
-  <rect width="1440" height="480" rx="20" fill="url(#warmGlow)"/>
-  <rect width="1440" height="480" rx="20" fill="url(#tiles)"/>
-  <rect x="16" y="16" width="1408" height="448" rx="14" fill="none" stroke="#5EEAD4" stroke-opacity="0.22"/>
-
-  <!-- Left editorial column -->
-  <rect x="76" y="64" width="66" height="5" rx="2.5" fill="#FDE047"/>
-  <g font-family="Segoe UI, -apple-system, BlinkMacSystemFont, sans-serif">
-    <text x="76" y="106" fill="#5EEAD4" font-family="Consolas, monospace" font-size="14" font-weight="700" letter-spacing="3.2">3D TOY-MINIATURE INCREMENTAL · 砰！爆米花失控了</text>
-    <text x="72" y="206" fill="#FEF9C3" font-size="88" font-weight="900" letter-spacing="-2.5">POP!</text>
-    <text x="76" y="262" fill="#FDE047" font-size="30" font-weight="800" letter-spacing="-0.4">The Popcorn Got Out of Hand</text>
-    <text x="76" y="308" fill="#CCFBF1" font-size="20">One kernel on the stove. Fifteen machines. Five nested worlds.</text>
-    <path d="M76 346H666" stroke="#2DD4BF" stroke-opacity="0.35"/>
-    <text x="76" y="388" fill="#FDE68A" font-family="Consolas, monospace" font-size="13.5" font-weight="700" letter-spacing="2">15 MACHINES · 5 SCENES · 120 UPGRADES · 12 FLAVORS</text>
-    <text x="76" y="424" fill="#5EEAD4" font-family="Consolas, monospace" font-size="12" letter-spacing="1.6" opacity="0.82">THREE.JS · WEBGL 2 · 100% PROCEDURAL MODELS, TEXTURES &amp; AUDIO</text>
-  </g>
-
-  <!-- Right toy-miniature artwork: Moon, bursting popcorn cloud, red enamel pot on mint burner -->
-  <!-- Starry crescent moon at top-right (pure path, no cutout mismatch) -->
-  <g transform="translate(1276, 102)">
-    <path d="M18-32 A36 36 0 1 0 32 22 A28 28 0 1 1 18-32 Z" fill="#FEF08A" opacity="0.94"/>
-    <g fill="#FEF08A" opacity="0.85">
-      <circle cx="-64" cy="-22" r="3"/><circle cx="52" cy="30" r="2.5"/><circle cx="-48" cy="48" r="2"/>
-    </g>
-  </g>
-
-  <!-- Mint stove surface strip -->
-  <ellipse cx="1058" cy="396" rx="220" ry="32" fill="#08201E" opacity="0.65"/>
-  <ellipse cx="1058" cy="382" rx="194" ry="26" fill="#1E293B" stroke="#475569" stroke-width="2"/>
-
-  <!-- Flying golden popcorn kernels bursting upward -->
-  <g fill="url(#goldPop)" stroke="#B45309" stroke-width="1.5">
-    <!-- Burst rays -->
-    <path d="M936 164l-16-22M1056 118v-28M1174 156l20-20M988 134l-8-24M1126 128l10-24" fill="none" stroke="#FDE047" stroke-width="3" stroke-linecap="round" opacity="0.75"/>
-    <!-- Floating popped puffs -->
-    <g transform="translate(920, 194)">
-      <circle cx="0" cy="0" r="14"/><circle cx="12" cy="-6" r="12"/><circle cx="-10" cy="-7" r="11"/><circle cx="3" cy="-14" r="11"/>
-    </g>
-    <g transform="translate(1042, 148)">
-      <circle cx="0" cy="0" r="16"/><circle cx="14" cy="-6" r="13"/><circle cx="-12" cy="-5" r="12"/><circle cx="2" cy="-16" r="12"/>
-    </g>
-    <g transform="translate(1168, 184)">
-      <circle cx="0" cy="0" r="13"/><circle cx="11" cy="-5" r="11"/><circle cx="-9" cy="-6" r="10"/>
-    </g>
-    <!-- Glowing golden kernel -->
-    <circle cx="1136" cy="112" r="10" fill="#FACC15" stroke="#FEF9C3" stroke-width="2.5"/>
-    <!-- Pile overflowing the pot rim -->
-    <g transform="translate(980, 232)">
-      <circle cx="0" cy="0" r="24"/><circle cx="32" cy="-14" r="28"/><circle cx="68" cy="-18" r="30"/><circle cx="106" cy="-14" r="27"/><circle cx="140" cy="0" r="24"/>
-      <circle cx="20" cy="14" r="22"/><circle cx="56" cy="12" r="26"/><circle cx="94" cy="12" r="26"/><circle cx="126" cy="14" r="22"/>
-    </g>
-  </g>
-
-  <!-- Red enamel pot with cream rim & stripes -->
-  <g filter="url(#sh)">
-    <!-- Handles -->
-    <path d="M926 278c-22 0-22 30 0 30" fill="none" stroke="#FEF3C7" stroke-width="9" stroke-linecap="round"/>
-    <path d="M1190 278c22 0 22 30 0 30" fill="none" stroke="#FEF3C7" stroke-width="9" stroke-linecap="round"/>
-    <!-- Pot body -->
-    <path d="M926 246 H1190 V346 C1190 374 1130 390 1058 390 C986 390 926 374 926 346 Z" fill="url(#potRed)"/>
-    <!-- Cream retro band -->
-    <path d="M926 294 C968 308 1148 308 1190 294 V312 C1148 326 968 326 926 312 Z" fill="#FEF3C7" opacity="0.92"/>
-    <!-- Cream top rim -->
-    <ellipse cx="1058" cy="246" rx="134" ry="26" fill="none" stroke="#FEF3C7" stroke-width="10"/>
-    <!-- Glossy enamel highlight -->
-    <path d="M956 274v76" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="8" stroke-linecap="round"/>
-  </g>
-
-  <!-- Five nested scene progress pills at bottom-right -->
-  <g transform="translate(838, 418)" font-family="Consolas, monospace" font-size="11" font-weight="700">
-    <text x="0" y="14" fill="#FDE047">01 STOVE</text>
-    <text x="72" y="14" fill="#5EEAD4">→</text>
-    <text x="92" y="14" fill="#FEF3C7">02 KITCHEN</text>
-    <text x="178" y="14" fill="#5EEAD4">→</text>
-    <text x="198" y="14" fill="#FEF3C7">03 CINEMA</text>
-    <text x="278" y="14" fill="#5EEAD4">→</text>
-    <text x="298" y="14" fill="#FEF3C7">04 TOWN</text>
-    <text x="364" y="14" fill="#5EEAD4">→</text>
-    <text x="384" y="14" fill="#FDE047">05 EARTH</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="title desc">
+<title id="title">Pop! The Popcorn Got Out of Hand</title>
+<desc id="desc">An avalanche of butter-yellow kernels erupts from a striped carton.</desc>
+<defs>
+<g id="pop">
+<path fill="#fff3d7" d="M-24-2Q-41-30-12-31Q7-53 20-25Q52-16 27 9Q33 43 0 27Q-40 42-30 8Z" stroke="#2d2831" stroke-width="3"/>
+<path fill="#ffdb56" d="M-8 10Q-23-14 0-7Q15-24 13-3L7 16Z"/>
+</g>
+</defs>
+<rect x="0" y="0" width="1200" height="520" rx="0" fill="#eca63c"/>
+<g transform="translate(781 309) rotate(0)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(13.3)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(26.7)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(40)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(53.3)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(66.7)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(80)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(93.3)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(106.7)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(120)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(133.3)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(146.7)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(160)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(173.3)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(186.7)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(200)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(213.3)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(226.7)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(240)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(253.3)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(266.7)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(280)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(293.3)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(306.7)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(320)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(333.3)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<g transform="translate(781 309) rotate(346.7)" >
+<path fill="#ffcb4d" d="M0 0L-54-950H64Z"/>
+</g>
+<use xlink:href="#pop" transform="translate(584.2 118.7) rotate(243.6) scale(0.7)"/>
+<use xlink:href="#pop" transform="translate(614.6 37.7) rotate(260.5) scale(1)"/>
+<use xlink:href="#pop" transform="translate(1048.6 399.1) rotate(223.7) scale(0.8)"/>
+<use xlink:href="#pop" transform="translate(956.3 77.5) rotate(342.1) scale(1.2)"/>
+<use xlink:href="#pop" transform="translate(884.4 133.5) rotate(50) scale(0.8)"/>
+<use xlink:href="#pop" transform="translate(810.5 425.7) rotate(278.6) scale(1.3)"/>
+<use xlink:href="#pop" transform="translate(632.7 379.7) rotate(333.1) scale(1.4)"/>
+<use xlink:href="#pop" transform="translate(780.5 210.2) rotate(140.5) scale(0.6)"/>
+<use xlink:href="#pop" transform="translate(835.1 242.5) rotate(181.3) scale(1)"/>
+<use xlink:href="#pop" transform="translate(738 117.1) rotate(248.7) scale(1.2)"/>
+<use xlink:href="#pop" transform="translate(1154.3 211.6) rotate(38.7) scale(0.6)"/>
+<use xlink:href="#pop" transform="translate(1118.6 165.4) rotate(111.8) scale(0.7)"/>
+<use xlink:href="#pop" transform="translate(1041.8 421.1) rotate(103.5) scale(1)"/>
+<use xlink:href="#pop" transform="translate(967.5 353.8) rotate(118.2) scale(1)"/>
+<use xlink:href="#pop" transform="translate(942.2 325) rotate(337.7) scale(0.6)"/>
+<use xlink:href="#pop" transform="translate(1181.8 92.9) rotate(75.3) scale(1)"/>
+<use xlink:href="#pop" transform="translate(944.7 357.9) rotate(325.2) scale(1)"/>
+<use xlink:href="#pop" transform="translate(790.9 179) rotate(105.3) scale(0.5)"/>
+<use xlink:href="#pop" transform="translate(1130 131.9) rotate(310.4) scale(1.4)"/>
+<use xlink:href="#pop" transform="translate(654.2 276.1) rotate(232.8) scale(0.9)"/>
+<use xlink:href="#pop" transform="translate(892.8 39.7) rotate(11) scale(1)"/>
+<use xlink:href="#pop" transform="translate(1077.9 93.2) rotate(76.7) scale(1)"/>
+<use xlink:href="#pop" transform="translate(1203.1 208.7) rotate(288.8) scale(0.9)"/>
+<use xlink:href="#pop" transform="translate(730.5 204.9) rotate(25.7) scale(1.4)"/>
+<use xlink:href="#pop" transform="translate(701.5 406.3) rotate(105.3) scale(1.1)"/>
+<use xlink:href="#pop" transform="translate(706 424.3) rotate(254.3) scale(0.7)"/>
+<use xlink:href="#pop" transform="translate(1163 152.2) rotate(20.8) scale(1.1)"/>
+<use xlink:href="#pop" transform="translate(648.5 415.5) rotate(340.3) scale(1)"/>
+<use xlink:href="#pop" transform="translate(1054.4 236.4) rotate(340.3) scale(1.4)"/>
+<use xlink:href="#pop" transform="translate(654.9 358.2) rotate(62.5) scale(1.3)"/>
+<use xlink:href="#pop" transform="translate(1158.4 349.7) rotate(92.7) scale(0.6)"/>
+<use xlink:href="#pop" transform="translate(1125.8 320.7) rotate(243.8) scale(0.5)"/>
+<use xlink:href="#pop" transform="translate(1080.9 99.5) rotate(311.7) scale(0.9)"/>
+<use xlink:href="#pop" transform="translate(1094.8 356.2) rotate(146.6) scale(0.8)"/>
+<use xlink:href="#pop" transform="translate(1208.8 323.4) rotate(21) scale(1.3)"/>
+<use xlink:href="#pop" transform="translate(1140.6 264.2) rotate(266.7) scale(1.3)"/>
+<use xlink:href="#pop" transform="translate(877.4 67.2) rotate(27.6) scale(1)"/>
+<use xlink:href="#pop" transform="translate(626.9 288) rotate(271.8) scale(1.3)"/>
+<use xlink:href="#pop" transform="translate(604.8 191.9) rotate(49.2) scale(0.7)"/>
+<use xlink:href="#pop" transform="translate(618.5 371) rotate(251.4) scale(1.3)"/>
+<use xlink:href="#pop" transform="translate(1170.5 133.3) rotate(181.4) scale(0.9)"/>
+<use xlink:href="#pop" transform="translate(1156 376.4) rotate(196.1) scale(1.1)"/>
+<use xlink:href="#pop" transform="translate(785.3 87) rotate(122.7) scale(0.7)"/>
+<use xlink:href="#pop" transform="translate(1182.2 111.1) rotate(248.7) scale(0.8)"/>
+<use xlink:href="#pop" transform="translate(645.6 164.4) rotate(205.1) scale(0.6)"/>
+<use xlink:href="#pop" transform="translate(700.4 224.4) rotate(292.9) scale(1.3)"/>
+<use xlink:href="#pop" transform="translate(1121.2 390.2) rotate(30.8) scale(1.2)"/>
+<use xlink:href="#pop" transform="translate(586.5 254) rotate(68.6) scale(0.6)"/>
+<use xlink:href="#pop" transform="translate(717.9 99.8) rotate(285.1) scale(0.7)"/>
+<use xlink:href="#pop" transform="translate(863.6 134.1) rotate(140.5) scale(0.6)"/>
+<use xlink:href="#pop" transform="translate(613.9 223.2) rotate(194.9) scale(1.1)"/>
+<use xlink:href="#pop" transform="translate(735.6 138.2) rotate(166.3) scale(0.7)"/>
+<use xlink:href="#pop" transform="translate(779.2 134.6) rotate(18) scale(0.9)"/>
+<use xlink:href="#pop" transform="translate(635.2 175.8) rotate(324.2) scale(1.3)"/>
+<use xlink:href="#pop" transform="translate(976.5 278.7) rotate(219.9) scale(1.2)"/>
+<g transform="translate(798 299) rotate(8) scale(1)" >
+<path fill="#cd3126" d="M-177-53H177L119 179H-119Z" stroke="#2d2831" stroke-width="6"/>
+<path fill="#fff3d7" d="M-155-50h32L-82 178h-24Z"/>
+<path fill="#fff3d7" d="M-86-50h32L-34 178h-24Z"/>
+<path fill="#fff3d7" d="M-17-50h32L14 178h-24Z"/>
+<path fill="#fff3d7" d="M52-50h32L62 178h-24Z"/>
+<path fill="#fff3d7" d="M121-50h32L110 178h-24Z"/>
+<rect x="-188" y="-65" width="376" height="35" rx="16" fill="#fff3d7" stroke="#2d2831" stroke-width="5"/>
+</g>
+<g transform="rotate(-9 234 192)" >
+<text x="57" y="287" fill="#2d2831" font-family="Arial Black,Arial,sans-serif" font-size="186" font-weight="900" letter-spacing="-5" >POP!</text>
+<text x="47" y="274" fill="#cd3126" font-family="Arial Black,Arial,sans-serif" font-size="186" font-weight="900" letter-spacing="-5" >POP!</text>
+</g>
 </svg>

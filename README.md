@@ -1,20 +1,12 @@
 <p align="center">
   <a href="https://seiya058904.github.io/popcorn/">
-    <img src="docs/media/readme-cover.svg" width="100%" alt="Pop! The Popcorn Got Out of Hand — illustrated 1950s retro-kitchen banner with a red enamel pot overflowing with popcorn under a crescent moon" />
+    <img src="docs/media/readme-cover.svg" width="100%" alt="Pop! The Popcorn Got Out of Hand — An avalanche of butter-yellow kernels erupts from a striped carton." />
   </a>
 </p>
 
 <h1 align="center">🍿 POP! THE POPCORN GOT OUT OF HAND</h1>
 
 <p align="center"><sub>砰！爆米花失控了</sub></p>
-
-<p align="center">
-  <a href="https://seiya058904.github.io/popcorn/">
-    <img src="docs/media/cover.jpg" width="100%" alt="The title screen: a red enamel pot of corn kernels on a mint 1950s stove, with the logo 砰！爆米花失控了 and a toy chef keeping watch" />
-  </a>
-  <br />
-  <sub>REAL IN-GAME CAPTURE · EVERY MODEL, TEXTURE AND SOUND IS MADE BY THE GAME'S OWN CODE</sub>
-</p>
 
 <p align="center">
   <strong>One kernel. Fifteen machines. Until the moon goes pop.</strong>
@@ -48,6 +40,14 @@
   <img src="https://img.shields.io/badge/WebGL-2-5fd6b2?style=flat-square&labelColor=2a1420" alt="WebGL 2" />
   <img src="https://img.shields.io/badge/TypeScript-7-7cc4ff?style=flat-square&labelColor=2a1420" alt="TypeScript 7" />
   <img src="https://img.shields.io/badge/Vite-8-c9b6ff?style=flat-square&labelColor=2a1420" alt="Vite 8" />
+</p>
+
+<p align="center">
+  <a href="https://seiya058904.github.io/popcorn/">
+    <img src="docs/media/cover.jpg" width="100%" alt="The title screen: a red enamel pot of corn kernels on a mint 1950s stove, with the logo 砰！爆米花失控了 and a toy chef keeping watch" />
+  </a>
+  <br />
+  <sub>REAL IN-GAME CAPTURE · EVERY MODEL, TEXTURE AND SOUND IS MADE BY THE GAME'S OWN CODE</sub>
 </p>
 
 ---
