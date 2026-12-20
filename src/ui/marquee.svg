@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 400" fill="none">
+  <defs>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#fff6c0"/><stop offset=".5" stop-color="#ffce56"/><stop offset="1" stop-color="#e9882f"/>
+    </linearGradient>
+    <linearGradient id="cherry" x2="0" y2="1">
+      <stop stop-color="#f34942"/><stop offset=".53" stop-color="#b21c34"/><stop offset="1" stop-color="#7a122d"/>
+    </linearGradient>
+    <path id="star" d="M0-21 6-7 21-6 10 4 13 20 0 12-13 20-10 4-21-6-6-7Z" fill="url(#gold)"/>
+    <g id="wing">
+      <path d="M236 148 31 106Q43 145 79 152L225 176M225 188 61 162Q76 195 117 201L225 211M234 224 103 215Q129 249 205 248" fill="url(#gold)"/>
+      <path d="M234 159 49 117M219 196 80 172" stroke="#fff3ae" stroke-width="4"/>
+      <use href="#star" transform="translate(142 62) rotate(-14)"/>
+      <use href="#star" transform="translate(203 22) scale(.53)"/>
+      <path d="m237 80-53-30 36 44m37-28-23-45 6 39" fill="#ffbc40"/>
+    </g>
+    <path id="sign" d="M41 256Q340 224 639 256L660 278V357L637 376Q340 358 43 376L20 357V278Z"/>
+  </defs>
+  <use href="#wing"/>
+  <use href="#wing" transform="translate(680) scale(-1 1)"/>
+  <circle cx="340" cy="182" r="154" fill="#153955" stroke="url(#gold)" stroke-width="10"/>
+  <circle cx="340" cy="182" r="139" stroke="#fff3b7" stroke-width="7" stroke-linecap="round" stroke-dasharray="0 21.3"/>
+  <use href="#star" transform="translate(340 28) scale(1.42)" stroke="#7a122d" stroke-width="2.5"/>
+  <use href="#sign" y="12" fill="#51162c" stroke="#51162c" stroke-width="12"/>
+  <use href="#sign" fill="url(#cherry)" stroke="url(#gold)" stroke-width="9" stroke-linejoin="round"/>
+  <path d="M52 267Q340 237 628 267M52 363Q340 347 628 363" stroke="#fff6b4" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 17"/>
+  <use href="#star" transform="translate(57 313) scale(.8)"/>
+  <use href="#star" transform="translate(623 313) scale(.8)"/>
+</svg>

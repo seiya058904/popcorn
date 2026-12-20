@@ -127,7 +127,7 @@ export class Shop {
   private bulk: Bulk = 1;
   private readonly tabs: Array<{ button: HTMLButtonElement; section: HTMLElement; badge: Text }> = [];
   /** Indexed by machine id. */
-  private readonly units: TicketParts[] = [];
+  private readonly units: (TicketParts & { milestone: Text })[] = [];
   private readonly groups: UnitGroup[] = [];
   private readonly flavor: TicketParts;
   private readonly albumCells: HTMLElement[] = [];
@@ -232,7 +232,9 @@ export class Shop {
       parts.root.classList.add('is-unit');
       // Holding a machine's ticket keeps buying it, faster and faster.
       pressable(parts.root, { scale: 0.98, repeat: true, silentRelease: true, action: () => this.buyUnit(producer.id) });
-      this.units[producer.id] = parts;
+      const detail = parts.blurb.element;
+      parts.blurb = new Text(el('span', '', detail));
+      this.units[producer.id] = { ...parts, milestone: new Text(el('span', 'ticket-milestone', detail)) };
     }
     pressable(head, { quiet: true, scale: 0.98, action: () => this.toggleGroup(group) });
     this.groups.push(group);
@@ -356,6 +358,7 @@ export class Shop {
           parts.root.style.display = index === 0 ? '' : 'none';
           setClass(parts.root, 'is-locked', true);
           parts.name.set('？？？');
+          parts.milestone.set('');
           parts.blurb.set(`突破「${STAGES[producer.unlockStage - 1]!.name}」后解锁`);
           parts.owned.set('');
           parts.price.set('');
@@ -381,7 +384,8 @@ export class Shop {
         const milestone = nextMilestone(owned[id]!);
         // The joke greets a new machine; once it is working, the numbers matter more, and the next
         // milestone says what more of them will bring.
-        parts.blurb.set(owned[id]! > 0 ? `每台 ${each}/秒 · 占产量 ${share}% · ${milestone.at} 台时 ×${milestone.mult}` : `每台 ${each}/秒 · ${producer.blurb}`);
+        parts.blurb.set(owned[id]! > 0 ? `每台 ${each}/秒 · 占 ${share}%` : `每台 ${each}/秒 · ${producer.blurb}`);
+        parts.milestone.set(owned[id]! > 0 ? `满 ${milestone.at} 台 · 产量 ×${milestone.mult}` : '');
         if (parts.owned.set(String(owned[id])) && owned[id]! > 0) hop(parts.owned.element);
         parts.price.set(formatAmount(price));
         setReady(parts, ready);

@@ -68,7 +68,7 @@
   font-size: var(--t-caption);
   font-weight: 400;
   letter-spacing: 0.1em;
-  color: var(--ink-2);
+  color: var(--accent-deep);
 }
 
 /* A group: one raised card, rows split by hairlines. Keep overflow visible so slider value bubbles and focus rings are never clipped. */
@@ -363,8 +363,8 @@
   text-align: center;
   /* A soft pool of shade on the left: the logo reads, and the pot glows on the right. */
   background:
-    radial-gradient(66rem 62rem at 25% 52%, rgb(20 7 16 / 90%), rgb(20 7 16 / 80%) 45%, rgb(20 7 16 / 0%) 84%),
-    linear-gradient(90deg, rgb(20 7 16 / 60%), rgb(20 7 16 / 0%) 55%);
+    radial-gradient(76rem 72rem at 24% 55%, rgb(9 32 52 / 95%), rgb(9 32 52 / 86%) 48%, transparent 86%),
+    linear-gradient(90deg, rgb(12 17 36 / 72%), transparent 58%);
   pointer-events: auto;
 }
 
@@ -376,13 +376,25 @@
 }
 
 .title-logo {
+  position: relative;
+  width: 100%;
+  height: 40rem;
   margin: 0;
+  background: url('./marquee.svg') center / contain no-repeat;
   display: flex;
   flex-direction: column;
   align-items: center;
   font-weight: 400;
   line-height: 1;
   color: #fff6df;
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .title {
+    padding: var(--edge);
+    justify-content: center;
+    background: radial-gradient(ellipse at center, rgb(9 32 52 / 93%) 10%, rgb(9 32 52 / 82%) 36%, transparent 80%);
+  }
 }
 
 .title-logo span span {
@@ -392,9 +404,16 @@
 }
 
 .title-pop {
-  font-size: 19rem;
-  color: var(--butter);
-  text-shadow: 0 0.8rem 0 #a11d2a, 0 1.5rem 0 #5b1020, 0 0 5rem rgb(255 180 70 / 55%);
+  position: absolute;
+  top: 6.6rem;
+  font-size: 16.2rem;
+  padding-left: 0.42em;
+  letter-spacing: -0.09em;
+  color: #ffda48;
+  -webkit-text-stroke: 0.42rem #fff7a9;
+  paint-order: stroke fill;
+  text-shadow: 0 0.6rem #e48620, 0 1.1rem #c32828, 0 1.7rem #711635;
+  rotate: -6deg;
   transform-origin: 50% 88%;
   /* Once the letters have landed, the word goes off again now and then, like a kernel in the pot. */
   animation: title-kernel 4.2s 1.6s cubic-bezier(0.3, 0, 0.3, 1) infinite;
@@ -407,14 +426,26 @@
   95% { transform: scale(1.02, 0.98); }
 }
 
-:root[data-motion='reduced'] .title-pop {
+:root[data-motion='reduced'] :is(.title-pop, .title-start, .title-logo span span) {
+  opacity: 1;
   animation: none;
 }
 
 .title-rest {
-  margin-top: 1.4rem;
-  font-size: 8.4rem;
-  text-shadow: 0 0.5rem 0 #a11d2a, 0 1rem 2.6rem rgb(20 4 12 / 70%);
+  position: absolute;
+  top: 26.8rem;
+  font-size: 8.2rem;
+  text-shadow: 0 0.55rem #63132b;
+}
+
+.title-rest span:nth-child(2),
+.title-rest span:nth-child(5) {
+  translate: 0 -0.4rem;
+}
+
+.title-rest span:nth-child(3),
+.title-rest span:nth-child(4) {
+  translate: 0 -0.7rem;
 }
 
 @keyframes title-letter {
@@ -430,17 +461,30 @@
 }
 
 .title-line {
-  margin: var(--s-5) 0 var(--s-6);
+  margin: var(--s-4) 0 var(--s-6);
   font-size: 2.6rem;
   letter-spacing: 0.08em;
-  color: var(--on-dark-2);
+  color: var(--on-dark);
   text-shadow: 0 0.2rem 0.8rem rgb(20 4 12 / 70%);
 }
 
-.title-start {
+.btn.title-start {
   min-width: 32rem;
+  height: 7.2rem;
+  gap: 1.6rem;
+  box-shadow:
+    inset 0 0.3rem 0 #ff8c65, inset 0 -0.6rem #ac1733,
+    0 0 0 0.32rem #ffdf8c, 0 0.7rem 0 #541b2f, 0 1rem 2rem rgb(2 12 22 / 46%);
   /* A slow breath, so the way in is obvious without shouting. */
   animation: title-breathe 1.6s ease-in-out infinite alternate;
+}
+
+.title-start::before {
+  content: '';
+  width: 1.8rem;
+  height: 2rem;
+  background: var(--on-dark);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 
 @keyframes title-breathe {
@@ -454,7 +498,7 @@
   grid-template-columns: 1fr 1fr;
   gap: var(--s-3);
   width: 32rem;
-  margin-top: var(--s-4);
+  margin-top: var(--s-5);
 }
 
 .title-row .btn {
@@ -495,6 +539,11 @@ kbd {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .title-logo span span {
+    opacity: 1;
+    animation: none;
+  }
+
   .title-pop,
   .title-start,
   .marquee::before,
