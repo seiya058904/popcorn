@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://seiya058904.github.io/popcorn/">
-    <img src="docs/media/readme-cover.svg" width="100%" alt="Pop! The Popcorn Got Out of Hand — An avalanche of butter-yellow kernels erupts from a striped carton." />
+    <img src="docs/media/cover.jpg" width="100%" alt="The game’s illuminated marquee above a red enamel pot on a mint stove, with a toy chef standing guard" />
   </a>
 </p>
 
@@ -43,11 +43,7 @@
 </p>
 
 <p align="center">
-  <a href="https://seiya058904.github.io/popcorn/">
-    <img src="docs/media/cover.jpg" width="100%" alt="The title screen: a red enamel pot of corn kernels on a mint 1950s stove, with the logo 砰！爆米花失控了 and a toy chef keeping watch" />
-  </a>
-  <br />
-  <sub>REAL IN-GAME CAPTURE · EVERY MODEL, TEXTURE AND SOUND IS MADE BY THE GAME'S OWN CODE</sub>
+  <sub>Captured in the game · <a href="docs/FLAGSHIP.md">Compare all five scenes</a> · <a href="docs/media/readme-cover.svg">Illustrated poster</a></sub>
 </p>
 
 ---
@@ -65,13 +61,13 @@
       <img src="docs/media/stove.jpg" alt="The stove: a heap of popcorn rising out of the pot, with saucepans, a toaster and a microwave on the burners" />
       <h3>🔥 01 · The Stove</h3>
       <p><sub>SAUCEPAN · POP-UP TOASTER · MICROWAVE</sub></p>
-      <p>A mint 1950s range at dusk. The moon creeps up behind the window sill and twitches more and more as the evening goes on.</p>
+      <p>A little chef tends a red enamel pot above a ring of blue flames. Watch the moon in the window as the heap gets taller.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/media/kitchen.jpg" alt="The kitchen: popcorn carts, a stand mixer and a cannon around a bowl on the table, with the fridge and window behind" />
       <h3>🥣 02 · The Kitchen</h3>
       <p><sub>POPCORN CART · STAND MIXER · POPCORN CANNON</sub></p>
-      <p>The stove is now a toy on the counter. Afternoon turns to evening, the lamps come on, and a mouse keeps stealing flakes.</p>
+      <p>The stove fits on the counter now. The last light through the red curtains falls across a scalloped bowl. A mouse steals a flake.</p>
     </td>
   </tr>
   <tr>
@@ -79,13 +75,13 @@
       <img src="docs/media/cinema.jpg" alt="The cinema: a heap of popcorn in front of the stage and screen, rows of toy audience members, and popcorn machines in the aisles" />
       <h3>🎬 03 · The Cinema</h3>
       <p><sub>CINEMA MACHINE · THEATRE ORGAN · POPCORN TRUCK</sub></p>
-      <p>The house lights dim, the projector runs the intermission, the countdown and the feature, and the audience gets to its feet.</p>
+      <p>The velvet curtain lifts on a moonlit skyline. The organ plays, the crowd rises, and the bucket on stage starts to strain.</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/media/town.jpg" alt="The town at night: lit windows, a clock tower, a Ferris wheel and airships around a heap of popcorn in the square" />
+      <img src="docs/media/town.jpg" alt="A sunset behind the clock tower, airships and the little train circling the town square" />
       <h3>🏙️ 04 · The Town</h3>
       <p><sub>CARAMEL FACTORY · POPCORN TRAIN · POPCORN AIRSHIP</sub></p>
-      <p>From afternoon to a starry night: street lamps, shops, the Ferris wheel and four waves of windows come on one after another.</p>
+      <p>The cinema opens onto a square ringed by a railway. As the sun slips behind the hills, the shop windows light up in waves.</p>
     </td>
   </tr>
   <tr>
@@ -93,7 +89,7 @@
       <img src="docs/media/earth.jpg" alt="The Earth: continents, oceans and clouds, with volcano ovens, factories and a train on the planet and popcorn piling up around a crater" />
       <h3>🌍 05 · The Earth</h3>
       <p><sub>VOLCANO OVEN · POPCORN TYPHOON · ORBITAL SPOTLIGHT</sub></p>
-      <p>Popcorn drifts creep down from the pole while night sweeps round the planet and the moon draws closer. Then it gets out of hand.</p>
+      <p>Trains follow the curve of a tiny globe. Popcorn spreads from the pole across the oceans, and the moon comes within reach.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/media/breakout.jpg" alt="A breakout: the camera climbing out of the cinema, motion-blurred, as the town appears around it" />
@@ -153,7 +149,7 @@ The game is made for a desktop screen and a mouse. Phones and small windows get 
 ## 💾 Saves and Settings
 
 - Saves are automatic: every 30 seconds and whenever the page is hidden or closed. They live in IndexedDB, falling back to `localStorage` and then to memory.
-- A backup copy is kept, and a damaged save is restored from it. The pause menu can export a save as text and import it in another browser.
+- A backup copy is kept, and a damaged save is restored from it. Export a text copy from the pause menu to take your game elsewhere. Imports and restarts keep the current run if the browser cannot commit the new save.
 - Time away earns a capped share of normal production. Moving the system clock backward earns nothing.
 - Settings: master, music, effects and interface volume, haptic feedback (on devices that vibrate), graphics quality (automatic or four fixed tiers), show speed, reduced camera motion and screen shake. The system's reduced-motion preference is honored on first launch.
 
@@ -178,12 +174,14 @@ npm run preview      # then open the address it prints, normally http://localhos
 | `npm run balance` | Economy simulation, written to `docs/BALANCE.md` |
 | `npm run budget` | Worst-case draw calls and triangles in every scene |
 | `npm run audio` | Loudness, clipping and mix checks, including an offline render of the real mixer (needs `ffmpeg`) |
-| `npm run shots` | Review screenshots; add `--verify --canvas-only` to check the WebGL output separately from UI animations |
-| `npm run turntable` | Close-ups of every machine from four sides |
+| `npm run shots` | Capture scenes. Add `-- --verify --canvas-only --isolated` for exact repeat checks in fresh browsers |
+| `npm run turntable` | Four close-ups per machine. Add `-- --owned=100 --rear` to inspect the upgraded backs |
 | `npm run playthrough` | Plays the real game with a simulated player |
 | `npm run soak` | Real-time stress run with memory tracking; `--max-load` holds a full scene under sustained play |
 | `node tools/perf.ts` | Frame times and GPU queries; `--max-load`, `--capped`, `--gpu`, `--cold-breakout`, `--cpu-throttle=4` |
 | `node tools/first-visit.ts` | A first visit to the production build on a throttled connection |
+| `node tools/gallery.ts` | Capture the title and five live scenes from a local production build with matched saves |
+| `node tools/readme-media.ts --out=artifacts/story` | Capture the breakout, fridge and golden kernel with the QA clock |
 
 The first end-to-end run needs browsers: `npx playwright install chromium firefox`.
 
@@ -192,11 +190,10 @@ The first end-to-end run needs browsers: `npx playwright install chromium firefo
 
 - **Everything is generated.** Machines, scenes, popcorn, textures, signs, shaders, music and sound effects are all made by code at load time. There are no model, texture or audio files.
 - **Rendering:** three.js on WebGL 2 with a custom toon-and-enamel material set, a heightfield heap with instanced surface flakes, refracting glass (high and ultra), screen-space reflections on polished floors, soft shadows, ground-truth-style ambient occlusion, a tilt-shift focus band, bloom, and camera motion blur during breakouts. Each scene captures its own room into prefiltered cube maps while it is built in the background, so chrome and enamel reflect the actual set; materials add velvet, soft vinyl, smudged metal and neon. Light shafts fall from windows and the projector, trees sway in the wind with their shadows, dust, fireflies and meteors drift through the air, and the final pass sharpens what is in focus.
-- **Draw calls:** each machine type is one "part rig": all its parts in one mesh, posed from a small float texture, so a scene with every slot filled stays within 120 draw calls and 13 million triangles in the worst case (`npm run budget`).
+- **Machine rigs** pose moving parts from a small texture. The body and outline share their vertices. The outline pass skips parts with no ink, and the shadow pass stops at the last caster.
 - **Background building:** the next scene is built a few milliseconds per frame while you play, its shaders compile in parallel, and its buffers go to the GPU one piece per frame.
 - **Rules apart from rendering:** the economy runs at a fixed 10 steps a second in `src/sim` with no browser dependencies, so the balance simulator plays the real rules.
-- **Performance:** the [performance audit](docs/PERFORMANCE_AUDIT.md) records all five scenes at four quality tiers on an RX 7900 XT, including 4K transitions, CPU throttling, software rendering, and first-visit timings.
-- **Measured again on a laptop** (GeForce RTX 3070 Laptop GPU, Chrome) after the visual overhaul: at 1440p every scene holds 60 FPS with ten clicks a second; at 4K on ultra with nothing capping the frame rate, frames take 10–22% longer than before it, the cinema and its crowd of 176 the most.
+- **Performance** is recorded in the [matched measurements](docs/FLAGSHIP.md) with production captures, GPU timings and cold transitions. The [earlier audit](docs/PERFORMANCE_AUDIT.md) includes software rendering and CPU throttling.
 
 ```text
 src/sim, src/content, src/events   Game rules and data, with no browser dependencies
@@ -213,17 +210,15 @@ docs                               Design, plan, balance report and credits
 ## 🧪 Verification
 
 - Unit tests cover prices, multipliers, offline time, save migration and damage, content, story timing and interface rules.
-- End-to-end tests run the real game in Chromium, Chrome and Firefox: layout at six window sizes, every button's press-and-release behavior, the shop, the cannon, saves, the ending, pokes, all fifteen hidden things found by clicking them on screen, the purchase fly-in, combo tiers, hover glow, and photo mode down to the saved PNG.
+- End-to-end tests run the real game in Chromium, Chrome and Firefox: layout at eight window sizes, every button's press-and-release behavior, the shop, the cannon, saves, the ending, pokes, all fifteen hidden things found by clicking them on screen, the purchase fly-in, combo tiers, hover glow, and photo mode down to the saved PNG.
 - Production tests check the built site; the same tests were run against the live site after it was deployed.
 - GitHub Actions type-checks, runs the unit tests and builds before deploying to GitHub Pages.
-- `docs/EXECUTION_PLAN.md` records every phase with the checks that were actually run and their results.
+- See the [original development phases](docs/EXECUTION_PLAN.md) and the [latest visual and performance review](docs/FLAGSHIP.md).
 
 ## ⚠️ Known Limitations
 
-- Edge has not been tested; Chromium and Chrome pass, and Edge shares their engine.
-- Performance was measured on one desktop with a Radeon RX 7900 XT. Integrated graphics and laptops have not been tested on real hardware; the automatic quality setting lowers resolution and then detail when frames run long.
-- A breakout can drop one frame at 60 FPS. While the scenes are built in the background, a few build steps take longer than one frame (the little train up to about 38 ms).
-- On the laptop above, a first visit on a simulated 10 Mbps connection shows the title in about 3.8 s, about half a second more than before the visual overhaul (3.25 s there), spent compiling the richer shaders.
+- This revision was measured on one RX 7900 XT desktop. Edge, integrated graphics and laptops still need independent checks. Automatic quality reduces resolution and then detail when frames run long.
+- Breaking out immediately after loading a busy save can still cause a visible hitch. The [measurements](docs/FLAGSHIP.md) separate long frames from the intended camera move.
 - Soft shadow edges on small objects show a fine cross-hatch grain, and the Earth's snow and cloud edges step slightly at 1080p.
 - Game feel, sound and art direction have been checked with frame captures and loudness analysis, not yet by a group of human players. Pacing was tuned with simulated players: about 2.5 hours for an active player and about 3.3 hours for one who never clicks.
 - Simplified Chinese is the only language.
