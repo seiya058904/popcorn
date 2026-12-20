@@ -79,6 +79,16 @@ function microwaveBody(): THREE.BufferGeometry {
   kit.add(P.box(2.1, 0.07, 1.12, 0.03, 2), { ...shell, matrix: at(0, 0.11, 0) });
   kit.add(P.box(0.07, 1.2, 1.12, 0.03, 2), { ...shell, matrix: at(-1.015, 0.68, 0) });
   kit.add(P.box(0.56, 1.2, 1.12, 0.04, 2), { ...shell, matrix: at(0.77, 0.68, 0) });
+  // Opaque service panel outside the luminous liner, with a recessed fan and four screws.
+  kit.add(P.box(1.53, 1.12, 0.05, 0.02, 1), { ...shell, matrix: at(-0.25, 0.68, -0.545) });
+  kit.add(P.puck(0.37, 0.36, 0.026, 24, 0.01), { ...M.steel, outline: 0, matrix: at(-0.23, 0.68, -0.565, [-Math.PI / 2, 0, 0]) });
+  kit.add(P.puck(0.325, 0.32, 0.023, 24, 0.006), { ...M.dark, outline: 0, matrix: at(-0.23, 0.68, -0.58, [-Math.PI / 2, 0, 0]) });
+  for (let i = -3; i <= 3; i++) {
+    kit.add(P.slab(2 * Math.sqrt(0.107 - (i * 0.084) ** 2), 0.031, 0.018), {
+      ...shell, detail: 1, outline: 0, matrix: at(-0.23, 0.68 + i * 0.084, -0.603),
+    });
+  }
+  for (const x of [-0.91, 0.41]) rivets(kit, V(x, 0.21, -0.569), V(x, 1.15, -0.569), 2, 0.029);
   kit.add(P.slab(1.5, 1.14, 0.06), { color: '#ffd28d', emissive: 0.5, outline: 0, fixedColor: true, matrix: at(-0.25, 0.68, -0.5) });
   kit.add(P.slab(1.46, 0.02, 1), { color: '#fff0c8', emissive: 0.75, outline: 0, fixedColor: true, matrix: at(-0.25, 1.205, 0.02) });
   kit.add(P.slab(1.46, 0.02, 1), { color: '#c9a877', emissive: 0.2, outline: 0, fixedColor: true, matrix: at(-0.25, 0.155, 0.02) });
@@ -90,7 +100,7 @@ function microwaveBody(): THREE.BufferGeometry {
   kit.add(P.slab(0.34, 0.15, 0.012), { color: '#6fe6b6', emissive: 0.95, outline: 0, fixedColor: true, matrix: at(0.77, 1.05, 0.586) });
   kit.add(P.puck(0.11, 0.1, 0.05, 18, 0.012), { ...M.chrome, pattern: Pattern.Knurl, matrix: at(0.77, 0.8, 0.585, [Math.PI / 2, 0, 0]) });
   // Perforated side vent grille + recipe note taped on top.
-  kit.add(P.slab(0.012, 0.5, 0.62), { color: '#9aa0a8', gloss: 0.3, metal: 0.5, pattern: Pattern.Perforated + 0.55, outline: 0, fixedColor: true, detail: 1, matrix: at(1.053, 0.82, -0.12) });
+  kit.add(P.slab(0.012, 0.5, 0.62), { color: '#9aa0a8', gloss: 0.3, metal: 0.5, pattern: Pattern.Perforated + 0.55, outline: 0, fixedColor: true, detail: 1, matrix: at(1.061, 0.82, -0.12) });
   kit.add(P.slab(0.02, 0.56, 0.68), { ...M.chrome, outline: 0, detail: 1, matrix: at(1.049, 0.82, -0.12) });
   kit.add(P.slab(0.32, 0.006, 0.22), { ...LABEL, detail: 1, matrix: at(-0.62, 1.292, 0.28, [0, 0.22, 0]) });
   kit.add(P.slab(0.12, 0.008, 0.05), { color: '#f3e7b0', gloss: 0.5, outline: 0, fixedColor: true, detail: 2, matrix: at(-0.62, 1.295, 0.18, [0, 0.22, 0]) });
