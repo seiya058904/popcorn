@@ -260,6 +260,26 @@ test('saving falls back to localStorage, then to memory, when storage is blocked
   expect(problems).toEqual([]);
 });
 
+test('a failed GPU readback still completes the three room reflections', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    // Three rejects its asynchronous pixel read when the GPU fence fails.
+    const gl = WebGL2RenderingContext.prototype;
+    const wait = gl.clientWaitSync;
+    gl.clientWaitSync = function () {
+      gl.clientWaitSync = wait;
+      performance.mark('failed-fence');
+      return this.WAIT_FAILED;
+    };
+  });
+  await open(page, 'play=1&quality=ultra');
+  await page.waitForFunction(() => (window as unknown as QaWindow).__pop.game.world.current?.probe.maps[2]);
+  expect(await page.evaluate(() => performance.getEntriesByName('failed-fence').length)).toBe(1);
+  expect(await qa(page, ({ game }) => game.world.current?.probe.ready)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test('losing the graphics context reloads into the same game', async ({ page }) => {
   await open(page);
   await earnAndBuy(page);

@@ -166,9 +166,24 @@ export class SceneProbe {
         this.maps[index]?.dispose();
         this.maps[index] = map;
       };
-      const read = readAmbient(renderer, parts, map, this.ambient[index]!, immediate);
-      if (read) void read.then(place);
-      else place();
+      const ambient = this.ambient[index]!;
+      const read = readAmbient(renderer, parts, map, ambient, immediate);
+      if (!read) place();
+      else void read.then(place, () => {
+        // A lost context invalidates the fence. Never put its map back into a retiring room.
+        if (this.disposed || renderer.getContext().isContextLost()) {
+          map.dispose();
+          return;
+        }
+        // The six-pixel target is shared. Redraw this look before a single blocking retry.
+        try {
+          readAmbient(renderer, parts, map, ambient, true);
+          place();
+        } catch (error) {
+          map.dispose();
+          console.warn('Could not recover room lighting', error);
+        }
+      });
       yield;
     }
     look.restore();
