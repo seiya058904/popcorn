@@ -24,7 +24,8 @@ import { totalAt } from './shot-presets.ts';
  * --settled waits until the next scene has been built in the background before measuring, so the frames are those of a
  * player who has been in the scene a while; without it the first seconds include that build.
  * --gc traces the game renderer's main-thread GC pauses and a lower bound on its allocation rate.
- * --attribute times the expensive steps of the game and says which ones fell inside the longest frames.
+ * --attribute times expensive steps inside the longest frames. With --breakout it also reports
+ * when the show starts, the blast and arrival complete, and the show ends, relative to the trigger.
  * --paints lists the page elements the browser repainted most, with their paint time: interface
  * layers that repaint every frame cost raster time on top of the 3D picture.
  * --eval runs a snippet with the QA api as "api" once the scene is set up, to price one feature by switching it off.
@@ -117,7 +118,7 @@ try {
       // Steps worth knowing about when a frame runs long. Only calls over a millisecond are kept.
       const marks: Array<[string, number, number]> = [];
       (window as unknown as { __marks: typeof marks }).__marks = marks;
-      const wrap = (owner: object, name: string, tag: string): void => {
+      const wrap = (owner: object, name: string, tag: string, beat?: string): void => {
         const target = owner as Record<string, (...args: unknown[]) => unknown>;
         const original = target[name]!;
         target[name] = function (this: unknown, ...args: unknown[]) {
@@ -126,12 +127,14 @@ try {
             return original.apply(this, args);
           } finally {
             const end = performance.now();
+            if (beat) performance.mark('show:' + beat);
             if (end - start > 1) marks.push([tag, start, end]);
           }
         };
       };
       const world = qa.game.world as unknown as object;
-      for (const name of ['prepareNext', 'startBlast', 'finishTransition', 'arrive', 'showScene', 'runtime', 'updateFraming', 'update']) wrap(world, name, `world.${name}`);
+      for (const name of ['beginBreak', 'startBlast', 'arrive', 'finishTransition', 'endFinale']) wrap(world, name, `world.${name}`, name);
+      for (const name of ['prepareNext', 'showScene', 'runtime', 'updateFraming', 'update']) wrap(world, name, `world.${name}`);
       for (const name of ['preload', 'render']) wrap(qa.game.stage, name, `stage.${name}`);
       wrap(qa.game.stage.shadow, 'render', 'shadow.render');
       wrap(qa.game.stage.post, 'finish', 'post.finish');
@@ -171,7 +174,7 @@ try {
   const result = await page.evaluate(
     async ({ duration, clicksPerSecond, earned, startStage, threshold, nextThreshold, w, h, breakNow, full, timeGpu, pass }) => {
       const qa = (window as unknown as { __pop: QaApi }).__pop;
-      performance.mark('perf:sample-start');
+      const trigger = performance.mark('perf:sample-start');
       if (breakNow) {
         const sim = qa.game.sim as unknown as { checkStage(): void; perfRestore?: () => void };
         if (sim.perfRestore) {
@@ -258,7 +261,10 @@ try {
         const record = runtime?.root.userData;
         return record?.longestBuildStepMs === undefined ? [] : [{ scene, buildMs: record.longestBuildStepMs, probeMs: record.longestProbeStepMs }];
       });
-      return { intervals, cpu, starts, marks, info: qa.info(), gpu, memoryStart, memoryEnd: qa.memory(), wasPreparing, builds, peak: full ? peak : undefined };
+      const showMs = Object.fromEntries(performance.getEntriesByType('mark')
+        .filter((mark) => mark.name.startsWith('show:') && mark.startTime >= trigger.startTime)
+        .map((mark) => [mark.name.slice(5), Math.round(mark.startTime - trigger.startTime)]));
+      return { intervals, cpu, starts, marks, info: qa.info(), gpu, memoryStart, memoryEnd: qa.memory(), wasPreparing, builds, showMs, peak: full ? peak : undefined };
     },
     {
       duration: seconds, clicksPerSecond: clicks, earned: total, startStage: stage,
@@ -334,6 +340,7 @@ try {
       memoryStart: result.memoryStart,
       memoryEnd: result.memoryEnd,
       wasPreparing: result.wasPreparing,
+      ...(attribute && breakout ? { showMs: result.showMs } : {}),
       builds: result.builds,
       errors,
       over50ms: result.intervals.filter((value) => value > 50).length,
