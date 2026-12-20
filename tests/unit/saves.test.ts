@@ -99,6 +99,42 @@ describe('saving as the page goes away', () => {
     expect(saves.resume(T0 + 600_000)!.seconds).toBeCloseTo(600);
   });
 
+  it('keeps the whole old run through failed imports and restarts, even after a late abort', async () => {
+    const store = memoryStore();
+    let fail = true;
+    const disk: KeyValueStore = {
+      ...dyingStore(store),
+      write: (slot, value) => fail ? Promise.reject(new Error('quota')) : store.write(slot, value),
+    };
+    const { sim, saves } = session(disk);
+    sim.state.popcorn = 42;
+    sim.state.ended = true;
+    const original = sim.state;
+    const text = session(store).saves.exportText();
+    store.writeRescue(saves.exportText());
+    expect(await saves.importText(text)).toBe('storage');
+    expect(await saves.restartRun()).toBe(false);
+    expect(sim.state).toBe(original);
+    expect(sim.state.legacy.runs).toBe(0);
+    expect(store.readRescue()).not.toBeNull();
+    fail = false;
+    expect(await saves.restartRun()).toBe(true);
+    expect(sim.state.legacy.runs).toBe(1);
+    expect(store.readRescue()).toBeNull();
+    const reopened = session(store);
+    await reopened.saves.load();
+    expect(reopened.sim.state.legacy.runs).toBe(1);
+  });
+
+  it('never reloads on a volatile store or carries a held cannon across saves', async () => {
+    const { sim, saves } = session(memoryStore());
+    sim.cannonHeld = true;
+    const text = saves.exportText();
+    expect(await saves.importText(text)).toBe('storage');
+    sim.load(createState());
+    expect(sim.cannonHeld).toBe(false);
+  });
+
   it('a wipe removes the copy too', async () => {
     const store = memoryStore();
     const { saves } = session(store);

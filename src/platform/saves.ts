@@ -1,10 +1,13 @@
 import { elapsedSince, migrationResetsRun, parseSave, serializeSave, type LoadError, type LoadResult, type UpgradeConversion } from '../sim/save.ts';
 import type { OfflineReport, Simulation } from '../sim/simulation.ts';
+import type { GameState } from '../sim/state.ts';
 import { reloadNote, type KeyValueStore } from './storage.ts';
 
 const AUTOSAVE_SECONDS = 30;
 /** The backup slot is refreshed every few saves, so one bad write cannot take both copies. */
 const BACKUP_EVERY = 4;
+
+export type ImportError = LoadError | 'storage';
 
 export interface LoadOutcome {
   source: 'new' | 'main' | 'backup';
@@ -51,6 +54,7 @@ export class SaveManager {
   private saves = 0;
   private writing: Promise<void> = Promise.resolve();
   private enabled = true;
+  private replacing = false;
 
   constructor(sim: Simulation, store: KeyValueStore) {
     this.sim = sim;
@@ -117,13 +121,13 @@ export class SaveManager {
 
   /** Saves are chained, so a slow write can never finish after a newer one. */
   save(now = Date.now()): Promise<void> {
-    if (this.enabled) this.enqueue(now);
+    if (this.enabled && !this.replacing) this.enqueue(now);
     return this.writing;
   }
 
   /** For a page being hidden or closed: the regular save may be cut off, so keep a copy too. */
   saveForExit(now = Date.now()): void {
-    if (this.enabled) this.store.writeRescue(this.enqueue(now));
+    if (this.enabled && !this.replacing) this.store.writeRescue(this.enqueue(now));
   }
 
   private enqueue(now: number): string {
@@ -148,11 +152,38 @@ export class SaveManager {
     return serializeSave(this.sim.state);
   }
 
-  async importText(text: string): Promise<LoadError | null> {
+  /**
+   * A reload must only follow a committed main slot. Keep the old backup, block autosave
+   * and pagehide from racing the replacement, and let a wipe wait for the same queue.
+   */
+  private async replaceForReload(next: GameState): Promise<boolean> {
+    if (!this.enabled || this.replacing || this.store.persistent === false) return false;
+    this.replacing = true;
+    next.savedAt = Date.now();
+    const write = this.writing.then(() => this.store.write('main', serializeSave(next)));
+    this.writing = write.catch(() => undefined);
+    try {
+      await write;
+      this.store.clearRescue();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.replacing = false;
+    }
+  }
+
+  async restartRun(): Promise<boolean> {
+    const fresh = this.sim.nextRunState();
+    if (!fresh || !await this.replaceForReload(fresh)) return false;
+    return this.sim.restartRun(fresh);
+  }
+
+  async importText(text: string): Promise<ImportError | null> {
     const parsed = parseSave(text.trim());
     if (!parsed.ok) return parsed.error;
+    if (!await this.replaceForReload(parsed.state)) return 'storage';
     this.sim.load(parsed.state);
-    await this.save();
     const change = versionChange(parsed);
     if (changed(change)) reloadNote.write(JSON.stringify(change));
     return null;

@@ -2,7 +2,7 @@ import { CANNON } from '../content/skills.ts';
 import { cannonGreenRange, cannonStreakBonus } from '../sim/economy.ts';
 import type { Simulation } from '../sim/simulation.ts';
 import { el, setClass, Text } from './dom.ts';
-import { MOTION, play } from './motion.ts';
+import { MOTION, motionPrefs, play } from './motion.ts';
 
 const STREAK_STARS = 5;
 const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.8 6 6.5.7-4.9 4.4 1.4 6.4L12 16.8l-5.8 3.3 1.4-6.4-4.9-4.4 6.5-.7z"/></svg>';
@@ -53,7 +53,11 @@ export class CannonGauge {
   private readonly stars: HTMLElement;
   private litStars = -1;
   private held = 0;
-  private charging = false;
+  private owner: number | 'keyboard' | null = null;
+
+  private get charging(): boolean {
+    return this.owner !== null;
+  }
   private greenKey = '';
   private time = 0;
   private needleAngle = START_ANGLE;
@@ -94,11 +98,16 @@ export class CannonGauge {
     this.stars = stars;
 
     this.root.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) return;
       event.preventDefault();
-      this.begin();
+      this.begin(event.pointerId);
     });
-    window.addEventListener('pointerup', () => this.release());
-    window.addEventListener('pointercancel', () => this.cancel());
+    window.addEventListener('pointerup', (event) => {
+      if (this.owner === event.pointerId) this.release();
+    });
+    window.addEventListener('pointercancel', (event) => {
+      if (this.owner === event.pointerId) this.cancel();
+    });
     window.addEventListener('blur', () => this.cancel());
     window.addEventListener('keydown', (event) => {
       if (event.code !== 'Space' || event.repeat) return;
@@ -108,23 +117,23 @@ export class CannonGauge {
       if (ui && (ui.classList.contains('is-title') || ui.classList.contains('is-cinematic') || ui.classList.contains('is-photo'))) return;
       if (document.querySelector('.dialog-veil.is-open')) return;
       event.preventDefault();
-      this.begin();
+      this.begin('keyboard');
     });
     window.addEventListener('keyup', (event) => {
-      if (event.code === 'Space') this.release();
+      if (event.code === 'Space' && this.owner === 'keyboard') this.release();
     });
   }
 
-  private begin(): void {
+  private begin(owner: number | 'keyboard'): void {
     if (!this.sim.cannonReady || this.charging) return;
-    this.charging = true;
+    this.owner = owner;
     this.sim.cannonHeld = true;
     this.held = 0;
   }
 
   cancel(): void {
     if (!this.charging) return;
-    this.charging = false;
+    this.owner = null;
     this.sim.cannonHeld = false;
     this.held = 0;
     this.hooks.onChargeChange(0, false);
@@ -136,7 +145,7 @@ export class CannonGauge {
   }
 
   private fire(held: number): void {
-    this.charging = false;
+    this.owner = null;
     this.sim.cannonHeld = false;
     this.held = 0;
     this.hooks.onChargeChange(0, false);
@@ -149,7 +158,7 @@ export class CannonGauge {
         : { perfect: '绿区！×2', normal: '砰！', overpressure: '炮盖飞了…' }[outcome.result];
     this.result.textContent = label;
     this.result.animate(
-      [
+      motionPrefs.reduced ? [{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }] : [
         { opacity: 0, transform: 'translate(-50%, 1rem) scale(0.7)' },
         { opacity: 1, transform: 'translate(-50%, 0) scale(1.15)', offset: 0.14 },
         { opacity: 1, transform: 'translate(-50%, -0.5rem) scale(1)', offset: 0.7 },
@@ -195,7 +204,7 @@ export class CannonGauge {
       this.charging ? '松手开炮！' : cooling ? `冷却 ${Math.ceil(sim.state.cannonCooldown)} 秒` : '按住蓄压',
     );
 
-    const tremble = this.charging ? Math.sin(this.time * 70) * (1 + charge * 3) : 0;
+    const tremble = this.charging && !motionPrefs.reduced ? Math.sin(this.time * 70) * (1 + charge * 3) : 0;
     const target = START_ANGLE + SWEEP * charge + tremble;
     this.needleAngle += (target - this.needleAngle) * (this.charging ? 1 : 1 - Math.exp(-deltaSeconds * 14));
     this.needle.style.transform = `rotate(${this.needleAngle.toFixed(2)}deg)`;

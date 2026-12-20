@@ -297,7 +297,7 @@ export class Hud {
     play(toast, [{ opacity: 0, transform: 'translateX(-110%)' }, { opacity: 1, transform: 'none' }], MOTION.appear);
     window.setTimeout(() => {
       if (!toast.isConnected) return;
-      const out = toast.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(-3rem)' }], { duration: MOTION.exit.duration, easing: MOTION.exit.easing, fill: 'forwards' });
+      const out = toast.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: motionPrefs.reduced ? 'none' : 'translateX(-3rem)' }], { duration: MOTION.exit.duration, easing: MOTION.exit.easing, fill: 'forwards' });
       out.onfinish = () => {
         const rest = ([...this.toasts.children] as HTMLElement[]).filter((node) => node !== toast);
         flip(rest, () => toast.remove());
@@ -470,6 +470,11 @@ export class Hud {
     const actions = el('div', 'dialog-actions', dialog);
     this.button(actions, 'btn', '再来一锅', () => onRestart()).dataset.action = 'restart';
     this.button(actions, 'btn is-glass', '再看一会儿', () => this.closeDialog());
+  }
+
+  restartFailed(): void {
+    const note = this.dialog.querySelector('.credits-note');
+    if (note) note.textContent = '保存失败，原进度已保留。请检查存储空间或浏览器权限后重试。';
   }
 
   showNotice(title: string, body: string): void {

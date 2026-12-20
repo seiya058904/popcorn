@@ -45,6 +45,41 @@ const corrupt = (page: Page, slots: string[]): Promise<void> =>
     slots,
   );
 
+test('a put that succeeds but whose transaction aborts keeps the rescue copy', async ({ page }) => {
+  await open(page);
+  const rescue = await qa(page, async ({ game }) => {
+    game.stop();
+    await game.saves.save();
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = put.call(this, value, key);
+      if (key === 'main') request.addEventListener('success', () => this.transaction.abort());
+      return request;
+    };
+    try {
+      game.saves.saveForExit();
+      await game.saves.save();
+      return localStorage.getItem('pop-popcorn:rescue');
+    } finally {
+      IDBObjectStore.prototype.put = put;
+    }
+  });
+  expect(rescue).toContain('pop-popcorn-save');
+});
+
+test('a space charge ignores unrelated releases and cancels when the camera takes over', async ({ page }) => {
+  await open(page);
+  await qa(page, (api) => api.set({ stage: 1, totalEarned: 5000 }));
+  await page.keyboard.down('Space');
+  expect(await qa(page, (api) => api.game.sim.cannonHeld)).toBe(true);
+  await page.mouse.click(420, 400);
+  expect(await qa(page, (api) => api.game.sim.cannonHeld)).toBe(true);
+  await page.keyboard.press('p');
+  await expect(page.locator('#ui')).toHaveClass(/is-photo/);
+  await page.keyboard.up('Space');
+  expect(await qa(page, (api) => [api.game.sim.cannonHeld, api.game.sim.state.stats.cannonShots])).toEqual([false, 0]);
+});
+
 test('the system reduced-motion preference starts the game calm', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page);

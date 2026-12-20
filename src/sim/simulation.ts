@@ -47,6 +47,8 @@ export class Simulation {
   /** Replaces the whole state, as after loading a save. */
   load(state: GameState): void {
     this.state = state;
+    this.stepsUntilCheck = this.autoPopBudget = this.cannonIdleSeconds = 0;
+    this.cannonHeld = false;
     this.invalidate();
   }
 
@@ -443,17 +445,23 @@ export class Simulation {
 
   // New game plus -------------------------------------------------------------
 
-  restartRun(): boolean {
+  nextRunState(): GameState | null {
     const old = this.state;
-    if (!old.ended) return false;
-    const legacy = old.legacy;
+    if (!old.ended) return null;
+    // Keep the completed run intact until the next pot has been saved.
+    const legacy = { ...old.legacy };
     legacy.runs += 1;
     legacy.potSkin = Math.min(legacy.runs, POT_SKINS.length - 1);
     const fresh = createState(old.rng);
     fresh.legacy = legacy;
     fresh.savedAt = old.savedAt;
+    return fresh;
+  }
+
+  restartRun(fresh = this.nextRunState()): boolean {
+    if (!this.state.ended || !fresh) return false;
     this.load(fresh);
-    this.bus.emit('run_restarted', { runs: legacy.runs });
+    this.bus.emit('run_restarted', { runs: fresh.legacy.runs });
     return true;
   }
 

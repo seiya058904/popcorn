@@ -122,7 +122,7 @@ export class Game {
   private running = false;
   private clickActivity = 0;
   /** Where the mouse is being held down, and how long until the next pop. */
-  private hold: { x: number; y: number; wait: number } | null = null;
+  private hold: { pointer: number; x: number; y: number; wait: number } | null = null;
   private perfSum = 0;
   private perfFrames = 0;
   private slowWindows = 0;
@@ -230,7 +230,7 @@ export class Game {
       canEnter: () => !this.attract && !this.paused && !this.menus.isOpen && !this.hud.sheetOpen && !this.world.inTransition && !options.uiRoot.classList.contains('is-cinematic'),
       begin: () => {
         this.photoAnimate = false;
-        this.hold = null;
+        this.cancelInput();
         return this.world.holdCamera();
       },
       end: (position, target) => this.world.releaseCamera(position, target),
@@ -249,11 +249,11 @@ export class Game {
     this.wireSounds();
 
     options.canvas.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0 || this.paused || this.attract || this.photo.active) return;
+      if (event.button !== 0 || this.hold || this.paused || this.attract || this.photo.active) return;
       event.preventDefault();
       this.audio.unlock();
       this.world.click(event.clientX, event.clientY);
-      this.hold = { x: event.clientX, y: event.clientY, wait: HOLD_POP.firstDelay };
+      this.hold = { pointer: event.pointerId, x: event.clientX, y: event.clientY, wait: HOLD_POP.firstDelay };
     });
     // Machines and hidden things answer to the pointer resting on them.
     options.canvas.addEventListener('pointermove', (event) => {
@@ -263,7 +263,7 @@ export class Game {
     });
     options.canvas.addEventListener('pointerleave', () => this.world.unhover());
     window.addEventListener('pointermove', (event) => {
-      if (!this.hold) return;
+      if (this.hold?.pointer !== event.pointerId) return;
       if (event.target !== options.canvas) {
         this.hold = null;
         return;
@@ -271,15 +271,22 @@ export class Game {
       this.hold.x = event.clientX;
       this.hold.y = event.clientY;
     });
-    for (const type of ['pointerup', 'pointercancel', 'blur'] as const) window.addEventListener(type, () => (this.hold = null));
+    for (const type of ['pointerup', 'pointercancel'] as const) {
+      window.addEventListener(type, (event) => {
+        if (this.hold?.pointer === event.pointerId) this.hold = null;
+      });
+    }
+    window.addEventListener('blur', () => this.cancelInput());
     options.uiRoot.addEventListener('pointerdown', () => this.audio.unlock());
 
-    for (const type of ['stage_broken', 'flavor_unlocked', 'upgrade_purchased', 'ending_reached', 'run_restarted'] as const) {
+    for (const type of ['stage_broken', 'flavor_unlocked', 'upgrade_purchased', 'ending_reached'] as const) {
       this.bus.on(type, () => void this.saves?.save());
     }
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') this.saves?.saveForExit();
-      else this.handleReturn();
+      if (document.visibilityState === 'hidden') {
+        this.cancelInput();
+        this.saves?.saveForExit();
+      } else this.handleReturn();
     });
     window.addEventListener('pagehide', () => this.saves?.saveForExit());
   }
@@ -318,9 +325,9 @@ export class Game {
 
   /** A new pot starts from a clean page, so nothing from the old world lingers in memory. */
   private async restartRun(): Promise<void> {
-    if (!this.sim.restartRun()) return;
-    await this.saves.save();
-    location.reload();
+    if (!this.sim.state.ended) return;
+    if (await this.saves.restartRun()) location.reload();
+    else this.hud.restartFailed();
   }
 
   private wireSounds(): void {
@@ -448,12 +455,14 @@ export class Game {
     this.menus.startImmediately();
   }
 
+  private cancelInput(): void {
+    this.hold = null;
+    this.hud.gauge.cancel();
+  }
+
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (paused) {
-      this.hold = null;
-      this.hud.gauge.cancel();
-    }
+    if (paused) this.cancelInput();
     this.audio.setPaused(paused);
     this.lastTimestamp = 0;
     if (paused) void this.saves?.save();

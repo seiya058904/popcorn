@@ -1,5 +1,5 @@
 import { SHOW_SPEEDS, type QualityChoice, type Settings } from '../platform/settings.ts';
-import type { LoadError } from '../sim/save.ts';
+import type { ImportError } from '../platform/saves.ts';
 import { el, setClass } from './dom.ts';
 import { feedback } from './feedback.ts';
 import { glide, MOTION, motionPrefs, play } from './motion.ts';
@@ -16,7 +16,7 @@ export interface MenuHost {
   /** Closes an open HUD dialog (achievements, offline report, notice, credits) if any. */
   closeOverlay?(): boolean;
   exportSave(): string;
-  importSave(text: string): Promise<LoadError | null>;
+  importSave(text: string): Promise<ImportError | null>;
   wipeSave(): Promise<void>;
   reload(): void;
   unlockAudio(): void;
@@ -24,7 +24,8 @@ export interface MenuHost {
   enterPhoto(): void;
 }
 
-const LOAD_ERRORS: Record<LoadError, string> = {
+const LOAD_ERRORS: Record<ImportError, string> = {
+  storage: '写入失败，原进度已保留。请检查存储空间或浏览器权限。',
   'not-json': '这不是有效的存档内容。',
   'wrong-format': '这不是《砰！爆米花失控了》的存档。',
   'bad-checksum': '存档内容不完整，或者被改动过。',

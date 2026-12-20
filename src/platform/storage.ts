@@ -6,6 +6,8 @@ const RESCUE_KEY = `${FALLBACK_PREFIX}rescue`;
 export type SaveSlot = 'main' | 'backup' | 'settings';
 
 export interface KeyValueStore {
+  /** False when a reload would discard every slot. */
+  readonly persistent?: boolean;
   read(slot: SaveSlot): Promise<string | null>;
   write(slot: SaveSlot, text: string): Promise<void>;
   remove(slot: SaveSlot): Promise<void>;
@@ -89,8 +91,11 @@ class IndexedDbStore implements KeyValueStore {
   private async attempt<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     const db = await this.connect();
     return new Promise((resolve, reject) => {
-      const request = action(db.transaction(STORE, mode).objectStore(STORE));
-      request.onsuccess = () => resolve(request.result);
+      const tx = db.transaction(STORE, mode);
+      const request = action(tx.objectStore(STORE));
+      // A successful put can still be rolled back, e.g. at the quota check on commit.
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
       request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
     });
   }
@@ -138,6 +143,7 @@ class LocalStorageStore implements KeyValueStore {
 }
 
 class MemoryStore implements KeyValueStore {
+  readonly persistent = false;
   private readonly values = new Map<SaveSlot, string>();
   private rescue: string | null = null;
 
