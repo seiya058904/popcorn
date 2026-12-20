@@ -19,7 +19,7 @@ const [width, height] = (argValue('size') ?? '1920x1080').split('x').map(Number)
 const startStage = Number(argValue('stage') ?? 0);
 const maxLoad = hasFlag('max-load');
 const hold = hasFlag('hold') || maxLoad;
-const outDir = join('artifacts', 'soak');
+const outDir = argValue('out') ?? join('artifacts', 'soak');
 const reportName = `${argValue('stage') ? `stage-${startStage}` : 'report'}${maxLoad ? '-max-load' : ''}.json`;
 mkdirSync(outDir, { recursive: true });
 

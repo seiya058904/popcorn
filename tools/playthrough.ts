@@ -13,7 +13,7 @@ const profile = Number(argValue('profile') ?? 0);
 const [width, height] = (argValue('size') ?? '1280x720').split('x').map(Number);
 const quality = argValue('quality') ?? 'medium';
 const everyMinutes = Number(argValue('every') ?? 10);
-const outDir = join('artifacts', 'playthrough');
+const outDir = argValue('out') ?? join('artifacts', 'playthrough');
 mkdirSync(outDir, { recursive: true });
 
 const CHUNK_SECONDS = 20;

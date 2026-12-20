@@ -295,11 +295,12 @@ try {
       allocatedMbPerSecondLowerBound: Number((allocated / 1048576 / span).toFixed(2)),
     };
   }
-  const stats = (values: number[]): { mean: number; p95: number; p99: number; max: number } => {
+  const stats = (values: number[]): { mean: number; p50: number; p95: number; p99: number; max: number } => {
     const sorted = [...values].sort((a, b) => a - b);
     const round = (x: number): number => Number(x.toFixed(2));
     return {
       mean: round(sorted.reduce((sum, value) => sum + value, 0) / sorted.length),
+      p50: round(sorted[Math.floor((sorted.length - 1) * 0.50)]!),
       p95: round(sorted[Math.floor((sorted.length - 1) * 0.95)]!),
       p99: round(sorted[Math.floor((sorted.length - 1) * 0.99)]!),
       max: round(sorted[sorted.length - 1]!),

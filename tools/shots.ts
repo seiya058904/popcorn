@@ -6,8 +6,9 @@ import { argValue, hasFlag, startHarness } from './lib/harness.ts';
 import { shotPresets, type ShotPreset } from './shot-presets.ts';
 
 /**
- * Usage: npm run shots -- [--only=a,b] [--out=dir] [--verify] [--canvas-only]
+ * Usage: npm run shots -- [--only=a,b] [--out=dir] [--verify] [--canvas-only] [--isolated]
  * --verify renders every preset twice in fresh pages and fails on any byte difference.
+ * --isolated runs the repeat in a second browser process, so both start from cold shader caches.
  * --canvas-only captures the WebGL buffer directly, isolating it from HTML and CSS timing.
  */
 const outDir = argValue('out') ?? 'artifacts/shots';
@@ -30,8 +31,10 @@ const sha = (data: Buffer): string => createHash('sha256').update(data).digest('
 
 mkdirSync(outDir, { recursive: true });
 const harness = await startHarness();
+let repeat = harness;
 let failures = 0;
 try {
+  if (verify && hasFlag('isolated')) repeat = await startHarness();
   for (const preset of presets) {
     const size = preset.size ?? { width: 1280, height: 720 };
     const query = `capture=1${preset.query ? `&${preset.query}` : ''}`;
@@ -41,16 +44,20 @@ try {
     writeFileSync(join(outDir, `${preset.name}.png`), first);
     let status = sha(first);
     if (verify) {
-      const again = await harness.open(query, size);
+      const again = await repeat.open(query, size);
       const second = await capture(again, preset);
       await again.close();
       const same = first.equals(second);
       status += same ? '  identical' : `  DIFFERENT (${sha(second)})`;
-      if (!same) failures += 1;
+      if (!same) {
+        writeFileSync(join(outDir, `${preset.name}-repeat.png`), second);
+        failures += 1;
+      }
     }
     console.log(`${preset.name.padEnd(28)} ${status}`);
   }
 } finally {
+  if (repeat !== harness) await repeat.close();
   await harness.close();
 }
 if (failures > 0) {

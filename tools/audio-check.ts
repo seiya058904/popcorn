@@ -3,14 +3,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOAD_ORDER, SOUND_RECIPES } from '../src/audio/bank.ts';
 import { SAMPLE_RATE, synthPop } from '../src/audio/dsp.ts';
-import { startHarness } from './lib/harness.ts';
+import { argValue, startHarness } from './lib/harness.ts';
 
 /**
  * Technical audio checks: clipping, true peak, loudness, DC offset, loop seams and variation,
  * on every sound and on the real mixer, rendered offline in a browser.
  * These cannot judge whether something sounds good; that still needs human ears.
  */
-const outDir = join('artifacts', 'audio');
+const outDir = argValue('out') ?? join('artifacts', 'audio');
 mkdirSync(outDir, { recursive: true });
 
 function writeWav(path: string, channels: Float32Array[]): void {
