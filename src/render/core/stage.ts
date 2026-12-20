@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { setKitDetail } from '../geometry/kit.ts';
 import { glassUniforms } from '../materials/toy.ts';
 import { GLASS_LAYER, globals } from './globals.ts';
+import { prepareProbe } from './probe.ts';
 import { PostPipeline } from './pipeline.ts';
 import { QUALITY, type QualitySettings, type QualityTier } from './quality.ts';
 import { ShadowPass } from './shadow.ts';
@@ -248,6 +249,7 @@ export class Stage {
     // Every form of the glass, whichever one this machine ends up using.
     this.showGlass(true, true);
     this.renderer.setRenderTarget(this.preloadTarget);
+    prepareProbe(this.renderer);
     this.renderer.compile(root, this.camera, this.scene);
     this.shadow.compile(this.renderer, root, this.scene);
     this.renderer.setRenderTarget(previous);

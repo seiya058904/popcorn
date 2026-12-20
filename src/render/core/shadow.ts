@@ -39,6 +39,7 @@ export class ShadowPass {
   private target: THREE.WebGLRenderTarget | null = null;
   private readonly warmupTarget = shadowTarget(4);
   private readonly casters = new Map<THREE.Mesh, THREE.Material>();
+  private readonly limits = new Map<THREE.Mesh, number>();
   private readonly savedMeshes: THREE.Mesh[] = [];
   private readonly savedMats: Array<THREE.Material | THREE.Material[]> = [];
   private readonly center = new THREE.Vector3();
@@ -60,7 +61,9 @@ export class ShadowPass {
     globals.uShadowTexel.value = 1 / size;
   }
 
-  add(mesh: THREE.Mesh, depthMaterial: THREE.Material): void {
+  add(mesh: THREE.Mesh, depthMaterial: THREE.Material, count = Infinity): void {
+    if (count < (mesh.geometry.getIndex()?.count ?? 0)) this.limits.set(mesh, count);
+    else this.limits.delete(mesh);
     mesh.layers.enable(SHADOW_LAYER);
     this.casters.set(mesh, depthMaterial);
   }
@@ -75,6 +78,7 @@ export class ShadowPass {
   remove(mesh: THREE.Mesh): void {
     mesh.layers.disable(SHADOW_LAYER);
     this.casters.delete(mesh);
+    this.limits.delete(mesh);
   }
 
   /** Asks for the depth programs of every caster under `root`, as they will be drawn. */
@@ -130,6 +134,8 @@ export class ShadowPass {
       mesh.material = depth;
       count += 1;
     }
+    // Only rig bodies register a limit. Their full index buffer is used in the color pass.
+    for (const [mesh, count] of this.limits) mesh.geometry.drawRange.count = count;
     // Warmup only needs shader and buffer setup. Real frames and probes use the tier's full map.
     renderer.setRenderTarget(warmup ? this.warmupTarget : this.target);
     // The automatic clear fills the color copy with the far plane, where nothing blocks the light.
@@ -137,6 +143,7 @@ export class ShadowPass {
     const alpha = renderer.getClearAlpha();
     renderer.setClearColor(white, 1);
     renderer.render(scene, cam);
+    for (const mesh of this.limits.keys()) mesh.geometry.drawRange.count = Infinity;
     renderer.setClearColor(savedClear, alpha);
     for (let i = 0; i < count; i += 1) {
       meshes[i]!.material = mats[i]!;

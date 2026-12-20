@@ -81,6 +81,35 @@ function* mergeParts(parts: TaggedPart[]): Generator<void, THREE.BufferGeometry,
   return merged;
 }
 
+/**
+ * The part shader clips non-ink parts before rasterization. Skip their vertices too.
+ * The shell lives and retires with its body, so only the short index list is new.
+ */
+function inkShell(body: THREE.BufferGeometry, parts: TaggedPart[]): THREE.BufferGeometry {
+  const full = body.getIndex()!.array;
+  let count = 0;
+  for (const part of parts) if (part.ink) count += part.geometry.getIndex()!.count;
+  if (count === full.length) return body;
+  const indices = full instanceof Uint32Array ? new Uint32Array(count) : new Uint16Array(count);
+  let from = 0;
+  let to = 0;
+  for (const part of parts) {
+    const n = part.geometry.getIndex()!.count;
+    if (part.ink) {
+      indices.set(full.subarray(from, from + n), to);
+      to += n;
+    }
+    from += n;
+  }
+  const shell = new THREE.BufferGeometry();
+  shell.attributes = body.attributes;
+  shell.boundingBox = body.boundingBox;
+  shell.boundingSphere = body.boundingSphere;
+  shell.setIndex(new THREE.BufferAttribute(indices, 1));
+  releaseGeometryArraysOnUpload(shell);
+  return shell;
+}
+
 /** The joined geometries a rig is made of: its body, and its glass if any part has some. */
 interface MergedRig {
   geometry: THREE.BufferGeometry;
@@ -135,12 +164,17 @@ export class PartRig {
     const tagged = tagParts(parts);
     const { geometry, glass } = merged;
     const anyInk = tagged.some((part) => part.ink && part.geometry.userData.noInk !== true);
-    const anyShadow = tagged.some((part) => part.shadow);
+    // Machine shadow casters are a prefix. Other rigs can have holes in the middle,
+    // still rejected by the depth shader. Trim only the fully disabled tail.
+    let end = geometry.getIndex()!.count;
+    for (let i = tagged.length - 1; i >= 0 && !tagged[i]!.shadow; i -= 1) {
+      end -= tagged[i]!.geometry.getIndex()!.count;
+    }
 
     this.body = this.instanced(geometry, this.materials.body);
     parent.add(this.body);
-    if (anyShadow) stage.shadow.add(this.body, this.materials.depth);
-    this.ink = anyInk ? this.instanced(geometry, this.materials.outline) : null;
+    if (end > 0) stage.shadow.add(this.body, this.materials.depth, end);
+    this.ink = anyInk ? this.instanced(inkShell(geometry, tagged), this.materials.outline) : null;
     if (this.ink) parent.add(this.ink);
     // The three forms of the glass share one joined geometry.
     this.glass = glass ? addGlassPiece(stage, parent, (material) => this.instanced(glass, material), this.materials) : [];

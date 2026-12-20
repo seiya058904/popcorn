@@ -44,6 +44,30 @@ interface Shared {
 
 let shared: Shared | null = null;
 
+/**
+ * PMREM's public compileCubemapShader covers the copy but not the expensive GGX and
+ * integration shaders. Walk the same cube passes once with a compile-only renderer
+ * view. No pixels or GPU targets are needed. Keep the generator and its materials
+ * for the real captures, without touching the renderer the game is drawing with.
+ */
+export function prepareProbe(renderer: THREE.WebGLRenderer): void {
+  if (shared) return;
+  const view: THREE.WebGLRenderer = Object.create(renderer);
+  const parts = sharedParts(view);
+  const seen = new Set<THREE.Material | THREE.Material[]>();
+  view.setRenderTarget = () => {};
+  view.render = (scene, camera) => {
+    const material = (scene as THREE.Mesh).material;
+    if (seen.has(material)) return;
+    seen.add(material);
+    renderer.compile(scene, camera);
+  };
+  parts.generator.fromCubemap(parts.target.texture).dispose();
+  view.setRenderTarget = renderer.setRenderTarget;
+  view.render = renderer.render;
+  renderer.compile(parts.ambientScene, parts.ambientCamera);
+}
+
 function sharedParts(renderer: THREE.WebGLRenderer): Shared {
   if (!shared) {
     const target = new THREE.WebGLCubeRenderTarget(PROBE_SIZE, { type: THREE.HalfFloatType, generateMipmaps: false, depthBuffer: true });

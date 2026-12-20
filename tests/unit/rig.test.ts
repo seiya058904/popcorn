@@ -57,8 +57,12 @@ describe('part rigs', () => {
     expect(at(0)).toEqual([0, 1, 1]);
     expect(at(counts[0]!)).toEqual([1, 0, 1]);
     expect(at(counts[0]! + counts[1]!)).toEqual([2, 1, 0]);
-    // One mesh per pass, sharing one geometry.
-    expect(rig.ink?.geometry).toBe(rig.body.geometry);
+    // The shell shares all vertex data and uploads only the indices that draw ink.
+    const ink = rig.ink!.geometry;
+    expect(ink.attributes).toBe(rig.body.geometry.attributes);
+    const expected = Array.from(rig.body.geometry.getIndex()!.array).filter((i) => tags.getY(i) === 1);
+    expect(Array.from(ink.getIndex()!.array)).toEqual(expected);
+    expect(expected.length).toBeLessThan(rig.body.geometry.getIndex()!.count);
   });
 
   it('keeps the triangle list pointing at each part of the merged vertices', () => {
@@ -66,6 +70,8 @@ describe('part rigs', () => {
     const firstIndices = parts[0]!.getIndex()!.count;
     const firstVertices = parts[0]!.getAttribute('position').count;
     const rig = new PartRig(fakeStage(), new THREE.Group(), parts.map((geometry) => ({ geometry })), 1);
+    // No extra index buffer when all parts are inked.
+    expect(rig.ink?.geometry).toBe(rig.body.geometry);
     const index = rig.body.geometry.getIndex()!;
     let lowest = Number.POSITIVE_INFINITY;
     for (let i = firstIndices; i < index.count; i += 1) lowest = Math.min(lowest, index.getX(i));

@@ -244,7 +244,7 @@ export class Kit {
         const ux = nm[0]! * nx + nm[3]! * ny + nm[6]! * nz;
         const uy = nm[1]! * nx + nm[4]! * ny + nm[7]! * nz;
         const uz = nm[2]! * nx + nm[5]! * ny + nm[8]! * nz;
-        const length = Math.hypot(ux, uy, uz) || 1;
+        const length = Math.sqrt(ux * ux + uy * uy + uz * uz) || 1;
         nx = ux / length;
         ny = uy / length;
         nz = uz / length;
