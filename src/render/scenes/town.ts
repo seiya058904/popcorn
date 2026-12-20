@@ -12,6 +12,7 @@ import { addSign } from '../materials/sign.ts';
 import { blendSky, skyMaterial, skyUniforms, type SkyLook } from '../materials/sky.ts';
 import { toyMaterials } from '../materials/toy.ts';
 import type { SceneContext, SceneBuild, SceneSpec, UnitSlot } from './types.ts';
+import { star, crest } from '../geometry/insignia.ts';
 import { M } from '../machines/common.ts';
 import { addRichTree, carDetails, clockTowerDetails, dressHouse, dressPlaza, fountainStatue, wheelGondolas, windowFrameAt, type HouseFrame } from './dress.ts';
 import { Cues, gag, type EggSpot } from './eggs.ts';
@@ -55,7 +56,7 @@ const POST_R = 16;
 /** The sky over the town: a clear afternoon, a sunset, a starry night. */
 const SKY: [SkyLook, SkyLook, SkyLook] = [
   { top: '#4f9fe8', horizon: '#b8dcff', glow: '#ffe4c0', glowStrength: 0.25, stars: 0, clouds: 0.3, cloud: '#ffffff', brightness: 2.4 },
-  { top: '#3c3c9c', horizon: '#ff9a62', glow: '#ff6a30', glowStrength: 1, stars: 0.15, clouds: 0.3, cloud: '#ffa080', brightness: 2.2 },
+  { top: '#3c3c9c', horizon: '#ffa567', glow: '#ff7840', glowStrength: 0.68, stars: 0.15, clouds: 0.3, cloud: '#ffb592', brightness: 1.6 },
   { top: '#070b26', horizon: '#1c2660', glow: '#3040a0', glowStrength: 0.3, stars: 1, clouds: 0.05, cloud: '#2a3060', brightness: 1.6 },
 ];
 
@@ -279,6 +280,11 @@ function* addTown(kit: Kit, houseKits: [Kit, Kit]): Generator<void, void, void> 
   yield;
   yield* dressPlaza(kit, look, RING_ROAD, lightGroup(3, LIT.lamps));
   yield;
+  // Keep the whole roof clear of neighbouring lots, the tower and future machine sites.
+  const lots: Array<[number, number, number]> = [[20, -40, 10], [56, -30, 15]];
+  for (const sites of [townSpec.slots?.factory, townSpec.slots?.cinema, townSpec.slots?.truck]) {
+    for (const site of sites ?? []) lots.push([site.x, site.z, (site.scale ?? 1) * 2.7]);
+  }
   let houses = 0;
   let guard = 0;
   while (houses < 74 && guard < 900) {
@@ -292,7 +298,10 @@ function* addTown(kit: Kit, houseKits: [Kit, Kit]): Generator<void, void, void> 
     if (offSpoke > Math.PI / 4 - 6 / r) continue;
     if (isCinemaPlot(x, z)) continue;
     if (z > 42 && Math.abs(x) < 46) continue;
-    addHouse(houseKits[houses % 2]!, rng, look, x, z, -a + Math.PI / 2);
+    if (lots.some(([px, pz, gap]) => (x - px) ** 2 + (z - pz) ** 2 < gap * gap)) continue;
+    lots.push([x, z, 10.6]);
+    // The shop fronts and their awnings face the square.
+    addHouse(houseKits[houses % 2]!, rng, look, x, z, -a - Math.PI / 2);
     houses += 1;
     if (houses % 2 === 0) yield;
   }
@@ -316,6 +325,18 @@ function addCinemaFront(kit: Kit): void {
   const z = -7.1;
   kit.add(P.box(25.6, 11.5, 0.8, 0.2, 2), { color: '#a62435', gloss: 0.3, pattern: Pattern.Plaster, matrix: at(x, 5.75, z) });
   kit.add(P.box(15, 3.2, 3, 0.3, 2), { color: C.gold, gloss: 0.75, metal: 0.9, wear: 0.3, matrix: at(x, 7, z + 1.5) });
+  // Radiating fins and a ribbed crown carry the theatre silhouette out of the auditorium.
+  for (const side of [-1, 1]) {
+    for (let j = 0; j < 3; ++j) {
+      const h = 15.1 - j * 1.65;
+      const post = x + side * (8.24 + j * 1.64);
+      kit.add(P.box(1.68, h, 2.2, 0.36, 3), { color: j === 1 ? '#0d6170' : '#1c3552', gloss: 0.56, matrix: at(post, h / 2, z) });
+      kit.add(P.box(0.28, h - 1.32, 0.38, 0.13, 2), { color: '#ffba49', light: lightGroup(3, LIT.fair), lightKeepsPaint: true, emissive: 1.1, neon: true, matrix: at(post, h / 2, z + 1.12) });
+      kit.add(P.box(1.8, 0.48, 2.32, 0.12, 1), { ...M.brass, matrix: at(post, h, z) });
+    }
+    kit.add(star(5, 0.52), { ...M.brass, matrix: at(x + side * 5.71, 10.07, z + 0.55, [0, 0, 0], 1.28) });
+  }
+  crest(kit, at(x, 10.35, z + 0.85, [0, 0, 0], 2.05));
   // Poster cases and brass doors under the canopy.
   for (const side of [-1, 1]) {
     kit.add(P.box(2.2, 3.2, 0.2, 0.05, 1), { color: C.gold, gloss: 0.75, metal: 0.9, matrix: at(x + side * 6, 2.5, z + 0.5) });
@@ -332,6 +353,13 @@ function addClockTower(kit: Kit): void {
   kit.add(P.lathe([[0, 0], [1, 0], [0, 1]], 4, 0.01, 1), { color: C.red, gloss: 0.35, pattern: 4.72, matrix: at(x, 30, z, [0, Math.PI / 4, 0], [6.4, 7, 6.4]) });
   // The clock face glows once it gets dark.
   kit.add(P.puck(2.5, 2.4, 0.4, 32, 0.08), { color: C.cream, gloss: 0.5, emissive: 0.45, light: lightGroup(3, LIT.fair), lightKeepsPaint: true, matrix: at(x, 23, z + 3.5, [Math.PI / 2, 0, 0]) });
+  for (const y of [6.2, 17.3, 19.45, 27.1, 29.1]) {
+    kit.add(P.box(7.72, 0.31, 7.72, 0.15, 2), { ...M.brass, matrix: at(x, y, z) });
+  }
+  for (let i = -1; i <= 1; ++i) {
+    kit.add(P.capsule(0.69, 6.4, 5, 12), { ...M.navy, matrix: at(x + 1.8 * i, 12, z + 3.43, [0, 0, 0], [1, 1, 0.4]) });
+    kit.add(P.capsule(0.43, 5.9, 4, 10), { ...M.glow, light: lightGroup(3, LIT.windows), matrix: at(x + 1.8 * i, 12, z + 3.69, [0, 0, 0], [1, 1, 0.32]) });
+  }
   clockTowerDetails(kit, x, z);
 }
 
@@ -344,6 +372,13 @@ function fountainGeometry(): THREE.BufferGeometry {
     pattern: Pattern.Plaster,
     ao: (p) => 0.62 + 0.38 * Math.min(1, p.y / 1.4),
   });
+  const mosaic = star(6, 0.54);
+  for (let j = 0; j < 32; j++) {
+    const a = j * Math.PI / 16;
+    const panel = at(5.8 * Math.sin(a), 1.45, 5.8 * Math.cos(a), [0, a, 0]);
+    kit.add(P.box(1.09, 0.94, 0.16, 0.07, 2), { color: j % 2 ? '#126184' : '#108c95', pattern: Pattern.Glaze, gloss: 0.86, matrix: panel });
+    kit.add(mosaic, { ...M.brass, matrix: panel.clone().multiply(at(0, 0, 0.11, [0, 0, 0], 0.37)) });
+  }
   // Deeper blue under the statue, clear turquoise over the shallows by the wall.
   const deep = new THREE.Color(C.waterDeep);
   const shallow = new THREE.Color(C.water);
@@ -370,6 +405,11 @@ function wheelGeometry(): THREE.BufferGeometry {
     for (let i = 0; i < 8; i += 1) kit.add(P.box(R * 2, 0.2, 0.2, 0.05, 1), { color: C.cream, gloss: 0.5, outline: 0.5, matrix: at(0, 0, z, [0, 0, (i / 8) * Math.PI]) });
   }
   kit.add(P.capsule(0.5, 2, 2, 8), { color: C.gold, gloss: 0.8, metal: 1, matrix: at(0, 0, 0, [Math.PI / 2, 0, 0]) });
+  crest(kit, at(0, 0, 1.39, [0, 0, 0], 2.63));
+  for (let j = 0; j < 48; ++j) {
+    const a = j * Math.PI / 24;
+    kit.add(P.sphere(0.31, 7, 5), { ...M.bulb, light: lightGroup(3, LIT.fair), matrix: at(R * Math.cos(a), R * Math.sin(a), 1.21) });
+  }
   wheelGondolas(kit, R, lightGroup(3, LIT.fair));
   return kit.build();
 }
@@ -406,9 +446,10 @@ const showColor = new THREE.Color();
 function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
   // The sky is painted live, so day can turn to night over the town.
   const skyLook = skyUniforms();
-  skyLook.uRange.value.set(0, 0.515);
+  skyLook.uRange.value.set(-0.13, 0.235);
   skyLook.uGlowAt.value.set(-0.7, 0.02, 0, 0);
   const sky = new THREE.Mesh(new THREE.SphereGeometry(330, 32, 18), skyMaterial(skyLook, true));
+  sky.renderOrder = 1;
   root.add(sky);
   yield;
   const set = new Kit();

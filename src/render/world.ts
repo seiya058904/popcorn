@@ -999,6 +999,7 @@ export class World {
     if (this.current) {
       this.current.holdLaunches = this.spotlight !== null;
       this.current.calmEntrances = this.reduceMotion;
+      if (this.current.director) this.current.director.calm = this.reduceMotion;
     }
 
     const current = this.current!;
@@ -1125,7 +1126,7 @@ export class World {
     // A slow drift around the pot while the title is up. It eases out as play begins: dropped at
     // once, the picture swung round the moment the title left.
     this.attractWeight += ((this.attract ? 1 : 0) - this.attractWeight) * (1 - Math.exp(-dt * 2.2));
-    if (this.attractWeight > 0.001) {
+    if (!this.reduceMotion && this.attractWeight > 0.001) {
       const angle = Math.sin(this.time * 0.13) * 0.16 * this.attractWeight;
       const offset = pose.position.clone().sub(pose.target).applyAxisAngle(up.set(0, 1, 0), angle);
       pose = { ...pose, position: pose.target.clone().add(offset) };
@@ -1163,7 +1164,8 @@ export class World {
     const distance = logLerp(toCamA.length(), toCamB.length(), t);
     const dir = toCamA.clone().normalize().lerp(toCamB.clone().normalize(), t).normalize();
     // The target travels on the same logarithmic schedule, keeping the shrinking scene in frame.
-    const w = (Math.pow(toCamB.length() / toCamA.length(), t) - 1) / (toCamB.length() / toCamA.length() - 1);
+    const ratio = toCamB.length() / toCamA.length();
+    const w = Math.abs(ratio - 1) < 1e-6 ? t : (Math.pow(ratio, t) - 1) / (ratio - 1);
     const target = a.target.clone().lerp(b.target, w);
     const position = target.clone().addScaledVector(dir, distance);
     // Past 1 only the camera's distance and aim overshoot; the look of the scene stays put.
@@ -1399,7 +1401,7 @@ export class World {
     const wanted = this.sim.state.frenzy > 0 && !this.attract ? 1 : 0;
     this.frenzy += (wanted - this.frenzy) * (1 - Math.exp(-dt * 2.5));
     if (this.frenzy < 0.002) this.frenzy = 0;
-    popcornUniforms.uFrenzy.value = this.frenzy;
+    popcornUniforms.uFrenzy.value = this.reduceMotion ? this.frenzy * 0.35 : this.frenzy;
     // The ring of light running out over the heap from the last click.
     this.rippleT += dt;
     const ripple = popcornUniforms.uRipple.value;
@@ -1482,14 +1484,12 @@ export class World {
   viewMachine(kind: UnitKindName, angle: number): void {
     const copy = this.current?.isolateMachine(kind);
     if (!copy) return;
-    const distance = copy.size * 2.45;
+    const distance = copy.size * 2.92;
     const a = angle + copy.rotation;
-    const lift = distance * 0.3;
-    this.viewFrom(
-      [copy.center.x + Math.sin(a) * distance, copy.center.y + lift, copy.center.z + Math.cos(a) * distance],
-      [copy.center.x, copy.center.y, copy.center.z],
-      26,
-    );
+    const surface = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), copy.up);
+    const eye = new THREE.Vector3(Math.sin(a), 0.32, Math.cos(a)).applyQuaternion(surface).multiplyScalar(distance).add(copy.center);
+    this.stage.camera.up.copy(copy.up);
+    this.viewFrom(eye.toArray(), copy.center.toArray(), 26);
     this.stage.post.params.focusRange = distance * 0.5;
     this.stage.post.params.reflectionRange = copy.size * 2;
   }

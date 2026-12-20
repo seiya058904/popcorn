@@ -91,6 +91,7 @@ const spinQ = new THREE.Quaternion();
 
 /** Runs the whole life of a kernel: seated, squashed, swollen, burst, airborne, landed, absorbed. */
 export class PopDirector {
+  calm = false;
   readonly hopperPosition = new THREE.Vector3();
   hopperVisible = false;
   private readonly pieces: Piece[] = [];
@@ -297,7 +298,7 @@ export class PopDirector {
     piece.popFrom = piece.pop;
     piece.glow = 1;
     const size = manual ? lerp(FLIGHT_SCALE, RAPID_FLIGHT_SCALE, this.rapidness) : (options.scale ?? MACHINE_FLIGHT_SCALE);
-    piece.flightScale = size * k * rng.range(0.92, 1.1);
+    piece.flightScale = size * k * rng.range(0.92, 1.1) * (piece.golden ? 1.23 : 1);
     piece.scale = piece.flightScale;
 
     const shape = this.pile.shape;
@@ -316,9 +317,9 @@ export class PopDirector {
       (piece.targetZ - piece.pos.z) / T,
     );
     piece.axis.set(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)).normalize();
-    piece.spin = rng.range(7, 15) * rng.sign();
+    piece.spin = rng.range(7, 15) * rng.sign() * (this.calm ? 0.35 : piece.golden ? 0.68 : 1);
     if (!options.quiet && !options.silent) this.burstEffects(piece, manual);
-    if (piece.golden) this.goldenEffects(piece);
+    if (piece.golden && !this.calm) this.goldenEffects(piece);
     if (!options.silent) this.hooks.onBurst(piece.pos, this.combo, piece.gain, manual, piece.golden);
   }
 
@@ -577,7 +578,7 @@ export class PopDirector {
     const t = p.t;
     const g = GRAVITY * this.k;
     // Gold leaves a trail of glitter all the way down.
-    if (p.golden && Math.floor(t * 40) !== Math.floor((t - dt) * 40)) {
+    if (p.golden && !this.calm && Math.floor(t * 40) !== Math.floor((t - dt) * 40)) {
       const r = this.rng;
       const k = this.k;
       this.sprites.spawn({ x: p.pos.x, y: p.pos.y, z: p.pos.z, vx: r.range(-0.3, 0.3) * k, vy: r.range(-0.2, 0.4) * k, vz: r.range(-0.3, 0.3) * k, gravity: 3 * k, sizeStart: 0.16 * k, sizeEnd: 0.02 * k, life: r.range(0.35, 0.6), color: gold, alpha: 1, additive: 1, kind: SpriteKind.Star, spin: r.range(-6, 6) });
@@ -611,7 +612,7 @@ export class PopDirector {
       p.phase = 'land';
       p.t = 0;
       this.landEffects(p);
-      if (p.golden) this.goldenLanding(p);
+      if (p.golden && !this.calm) this.goldenLanding(p);
       this.hooks.onLand(p.pos, p.gain);
     }
   }
@@ -704,6 +705,6 @@ export class PopDirector {
     rotation.makeRotationFromQuaternion(p.quat);
     m.multiply(scaling).multiply(rotation);
     m.scale(v.setScalar(scale));
-    this.batches.push(p.shape, m, pop, glow, p.golden ? 1 : 0);
+    this.batches.push(p.shape, m, pop, this.calm ? glow * 0.55 : glow, p.golden ? 1 : 0);
   }
 }

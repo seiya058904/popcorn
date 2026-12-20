@@ -7,6 +7,7 @@ import type { Stage } from '../core/stage.ts';
 import { addLightBeam } from '../fx/beam.ts';
 import { SpriteKind } from '../fx/sprites.ts';
 import { addToy, addToyInstances, at, Kit, P, Pattern, type ToyInstances } from '../geometry/kit.ts';
+import { crest, star, swag } from '../geometry/insignia.ts';
 import { M } from '../machines/common.ts';
 import { addSign } from '../materials/sign.ts';
 import type { SceneContext, SceneBuild, SceneSpec, UnitSlot } from './types.ts';
@@ -118,12 +119,24 @@ vec3 leader(vec2 p) {
 }
 
 vec3 feature(vec2 p) {
-  vec3 sky = mix(vec3(0.16, 0.2, 0.62), vec3(0.9, 0.42, 0.55), smoothstep(0.1, -0.5, p.y));
+  vec3 sky = mix(vec3(0.024, 0.042, 0.25), vec3(0.91, 0.23, 0.36), 1.0 - smoothstep(-0.42, 0.38, p.y));
+  vec2 stars = p * 12.0;
+  float phase = fract(sin(dot(floor(stars), vec2(13.17, 3.91))) * 731.39);
+  vec2 d = abs(fract(stars) - 0.5);
+  float star = 1.0 - smoothstep(0.16, 0.23, max(d.x, d.y) + 4.2 * min(d.x, d.y));
+  sky += vec3(0.9, 0.74, 0.5) * star * step(0.65, phase) * (0.62 + 0.38 * sin(phase * 41.0 + uTime * 2.0));
   float wobble = sin(uTime * 41.0) * 0.004 * (0.5 + 0.5 * sin(uTime * 0.9));
   vec2 c = vec2(0.34 + wobble, 0.13 + wobble * 0.6);
   float moon = circle(p, c, 0.2);
   float crater = circle(p, c + vec2(0.06, 0.07), 0.05) + circle(p, c + vec2(-0.08, -0.03), 0.035);
   vec3 col = mix(sky, vec3(1.1, 1.0, 0.76) * (1.0 - crater * 0.14), moon);
+  // A travelling cut-paper skyline leads into the next scene.
+  float lane = (p.x + uTime * 0.015) * 9.0;
+  float roof = fract(sin(floor(lane) * 23.1) * 683.4);
+  float top = -0.19 + 0.16 * roof - abs(fract(lane) - 0.5) * 0.09;
+  float houses = 1.0 - smoothstep(top, top + 0.006, p.y);
+  float light = step(0.74, fract(lane * 3.0)) * step(0.62, fract(p.y * 21.0)) * step(p.y, top - 0.054);
+  col = mix(col, vec3(0.11, 0.05, 0.21) + vec3(1.0, 0.54, 0.16) * light, houses);
   float ground = smoothstep(-0.24, -0.26, p.y + 0.03 * sin(p.x * 9.0 + 1.0) + 0.02 * sin(p.x * 21.0));
   col = mix(col, vec3(0.08, 0.05, 0.2), ground);
   // Kernels hop along the ground and burst into white puffs, one after another.
@@ -194,6 +207,19 @@ function addStage(kit: Kit): void {
     matrix: at(0, -0.08, 0),
     ao: (p) => 0.5 + 0.5 * smooth(4, 8, Math.hypot(p.x, p.z)),
   });
+  // The apron is a fluted cinema organ facade with a scalloped gilded foot.
+  for (const y of [-0.72, -6.94, -7.64]) {
+    kit.add(P.torus(14.11 - y * 0.055, y < -7 ? 0.24 : 0.13, 6, 80), { ...M.brass, matrix: at(0, y, 0, [Math.PI / 2, 0, 0]) });
+  }
+  const ornament = star(4, 0.29);
+  for (let i = 0; i < 32; i++) {
+    const a = i * Math.PI / 16;
+    const place = at(14.28 * Math.sin(a), -3.82, 14.28 * Math.cos(a), [0, a, 0]);
+    kit.add(P.capsule(0.16, 5.91, 3, 7), { ...M.brass, outline: 0, matrix: place.clone().multiply(at(1.37, 0, -0.053, [-0.055, 0, 0])) });
+    kit.add(P.box(2.42, 5.89, 0.28, 0.14, 2), { color: i % 2 ? '#641731' : '#711a39', sheen: 0.68, pattern: Pattern.Fabric, outline: 0, matrix: place.clone().multiply(at(0, 0, -0.04, [-0.055, 0, 0])) });
+    kit.add(ornament, { ...M.brass, outline: 0, matrix: place.multiply(at(0, 0, 0.17, [0, 0, 0], [0.78, 2.3, 0.72])) });
+  }
+  crest(kit, at(0, -3.8, 14.67, [0, 0, 0], 2.66));
   // Footlights around the front of the stage.
   for (let i = 0; i < 28; i += 1) {
     const a = (i / 28) * Math.PI * 2;
@@ -229,8 +255,14 @@ function addProscenium(kit: Kit): void {
       });
     }
   }
-  for (let i = -11; i <= 11; i += 1) {
-    kit.add(P.sphere(2.3, 12, 9), { color: i & 1 ? C.curtain : C.curtainDeep, gloss: 0.22, pattern: Pattern.Fabric, sheen: 0.85, outline: 0.5, matrix: at(i * 3.65, 35.5, -39.3, [0, 0, 0], [1, 1.15, 0.6]) });
+  // Velvet swags with a shaped lower hem, tied where the folds meet.
+  for (let i = -2; i <= 2; ++i) {
+    swag(kit, at(i * 17.6, 37.55, -38.2), 18.3, 7.1 + Math.abs(i) * 0.96,
+      { color: i % 2 ? C.curtain : C.curtainDeep, gloss: 0.2, pattern: Pattern.Fabric, sheen: 0.88 }, M.brass);
+  }
+  for (const x of [-26.4, -8.8, 8.8, 26.4]) {
+    kit.add(star(8, 0.56), { ...M.brass, matrix: at(x, 35, -36.7, [0, 0, 0], 2.1) });
+    kit.add(P.sphere(0.54, 12, 7), { ...M.bulb, matrix: at(x, 35, -36.12) });
   }
   // Marquee letters of light along the arch.
   for (let i = -20; i <= 20; i += 1) {
@@ -365,6 +397,7 @@ function crowdParts(): { body: THREE.BufferGeometry; head: THREE.BufferGeometry;
 function bucketGeometry(): THREE.BufferGeometry {
   const { floorY: f, rimY: r, innerR: i, outerR: o } = BUCKET;
   const kit = new Kit();
+  crest(kit, at(0, 2.4, 3.42, [-0.23, 0, 0], 1.43));
   const stripes = 18;
   for (let s = 0; s < stripes; s += 1) {
     const a0 = (s / stripes) * Math.PI * 2;

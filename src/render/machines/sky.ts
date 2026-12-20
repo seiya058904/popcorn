@@ -6,6 +6,7 @@ import { ORBITAL_UNFOLD } from './entrances.ts';
 
 // Airship ------------------------------------------------------------------------
 
+const hullFrame = new THREE.Matrix4();
 const hullRadius = (x: number): number => 1.5 * Math.pow(Math.max(0, 1 - (x / 3.2) ** 2), 0.62);
 
 function airshipBody(): THREE.BufferGeometry {
@@ -33,6 +34,12 @@ function airshipBody(): THREE.BufferGeometry {
   // Frame hoops show through the skin.
   for (const x of [-2.4, -1.6, -0.8, 0, 0.8, 1.6, 2.4]) {
     kit.add(P.torus(hullRadius(x) + 0.006, 0.014, 5, 36), { ...M.brass, outline: 0, detail: 1, matrix: at(x, 0, 0, [0, Math.PI / 2, 0]) });
+  }
+  // Reinforced longitudinal seams pull the balloon skin taut between the nose and tail.
+  for (let rib = 0; rib < 12; ++rib) {
+    const a = rib * Math.PI / 6 + Math.PI / 12;
+    const path = profile.slice(1, -1).map(([r, x]) => V(x, Math.cos(a) * r, Math.sin(a) * r));
+    kit.add(P.tube(path, 0.014, 27, 5), { ...M.canvasCream, outline: 0 });
   }
   // Ribbed brass mooring nose cone with mooring eye.
   kit.add(P.lathe([[0, 0], [0.42, 0], [0.36, 0.08], [0.22, 0.18], [0.08, 0.28], [0, 0.34]], 18, 0.012, 1), { ...M.brass, matrix: at(3.04, 0, 0, [0, 0, -Math.PI / 2]) });
@@ -193,6 +200,14 @@ function volcanoBody(): THREE.BufferGeometry {
     kit.add(P.box(0.24, 0.18, 0.14, 0.025, 1), { ...M.steel, matrix: at(Math.cos(a) * 2.85, 0.14, Math.sin(a) * 2.85, [0, -a, 0]) });
     kit.add(P.sphere(0.028, 6, 4), { ...M.brass, outline: 0, detail: 2, matrix: at(Math.cos(a) * 2.96, 0.15, Math.sin(a) * 2.96) });
   }
+  // A toothed copper heat sink wraps the throat of the furnace.
+  for (let i = 0; i < 16; ++i) {
+    const a = i * Math.PI / 8;
+    const mount = at(Math.sin(a) * 1.075, 2.636, Math.cos(a) * 1.075, [0, a, 0]);
+    kit.add(P.box(0.224, 0.425, 0.2, 0.046, 2), {
+      ...(i % 2 ? M.iron : M.copper), matrix: mount.multiply(at(0, 0, 0, [-0.42, 0, 0])),
+    });
+  }
   // Mid-slope iron reinforcing ring + crater lip collar.
   kit.add(P.torus(1.74, 0.052, 7, 40), { ...M.iron, matrix: at(0, 1.36, 0, [Math.PI / 2, 0, 0]) });
   kit.add(P.torus(0.97, 0.058, 7, 36), { ...M.steel, matrix: at(0, 2.72, 0, [Math.PI / 2, 0, 0]) });
@@ -343,6 +358,14 @@ function orbitalMirror(): THREE.BufferGeometry {
     // Rear structural radial backing rib supporting each outer mirror segment.
     if (i % 2 === 0) rod(kit, V(0, 0.04, 0), V(Math.cos(a) * 0.98, 0.44, Math.sin(a) * 0.98), 0.014, M.steel, 4);
   }
+  // Twelve radial collector ribs extend beyond the dish into a solar crown.
+  for (let i = 0; i < 12; ++i) {
+    const a = i * Math.PI / 6;
+    const r = i % 2 ? 1.078 : 1.234;
+    const ray = (radius: number, y: number) => V(radius * Math.cos(a), y, radius * Math.sin(a));
+    rod(kit, ray(0.47, 0.148), ray(r, 0.564), 0.018, M.brass, 6);
+    kit.add(P.sphere(0.044, 7, 6), { ...M.bulb, matrix: at(...ray(r, 0.564).toArray()) });
+  }
   // Rear truss hoop & front collector perimeter ring.
   kit.add(P.torus(0.64, 0.02, 5, 24), { ...M.steel, outline: 0, matrix: at(0, 0.22, 0, [Math.PI / 2, 0, 0]) });
   kit.add(P.torus(1.03, 0.026, 6, 32), { ...M.brass, matrix: at(0, 0.5, 0, [Math.PI / 2, 0, 0]) });
@@ -372,18 +395,19 @@ export const SKY_MACHINES: Record<'airship' | 'volcano' | 'orbital', UnitDef> = 
     shadowParts: 1,
     interval: [1, 1.9],
     muzzle: [0.2, -2.5, 0],
-    badge: { at: [-1.7, 0.02, 1.48], size: 0.42 },
+    badge: { at: [-1.7, 0.02, 1.254], size: 0.48, ry: -0.34 },
     signs: [{ text: SIGN_TEXT.airship, style: { background: '#fff3d6', color: '#a31d28', border: '#d62f38', aspect: 5.6 }, width: 2.2, height: 0.42, matrix: at(0, 0.02, 1.56) }],
     pose(st, time, index, tier, base, put) {
       const bob = Math.sin(time * 0.7 + index * 2) * 0.22 - st.kick * 0.05;
       const roll = Math.sin(time * 0.45 + index) * 0.035;
       const pitch = Math.sin(time * 0.33 + index * 1.4) * 0.022;
-      putLocal(base, put, 0, 0, bob, 0, roll, 0, pitch);
+      hullFrame.copy(putLocal(base, put, 0, 0, bob, 0, roll, 0, pitch));
       // Full power on the way in, easing back once it is on station.
       const props = st.spin * 9 + (1 - st.enter) * 40;
-      for (const [part, side] of [[1, -1], [2, 1]] as const) putLocal(base, put, part, -1.32, bob - 1.34, side * 1.32, props, 0, 0);
-      if (tier >= 1) putLocal(base, put, 3, 0, bob, 0, roll, 0, pitch);
-      else putLocal(base, put, 3, 0, 0, 0, 0, 0, 0, 0);
+      // Keep the propeller hubs on their struts as the hull banks.
+      putLocal(hullFrame, put, 1, -1.32, -1.34, -1.32, props);
+      putLocal(hullFrame, put, 2, -1.32, -1.34, 1.32, props);
+      putIf(put, 3, tier >= 1, hullFrame);
     },
     fire(st, host) {
       st.kick = 1;
@@ -395,7 +419,7 @@ export const SKY_MACHINES: Record<'airship' | 'volcano' | 'orbital', UnitDef> = 
     shadowParts: 1,
     interval: [0.9, 1.7],
     muzzle: [0, 3, 0],
-    badge: { at: [0, 0.75, 1.42], size: 0.4, rx: -0.45 },
+    badge: { at: [0, 1.36, 1.91], size: 0.53, rx: -0.45 },
     pose(st, time, index, tier, base, put) {
       put(0, base);
       const breathe = 1 + Math.sin(time * 2.2 + index) * 0.03 + windUp(st) * 0.14 + st.shake * 0.5;
@@ -415,7 +439,7 @@ export const SKY_MACHINES: Record<'airship' | 'volcano' | 'orbital', UnitDef> = 
     shadowParts: 1,
     interval: [0.9, 1.6],
     muzzle: [0, 1.7, 0],
-    badge: { at: [0, 0.55, 0.5], size: 0.26 },
+    badge: { at: [0, 0.256, 0.527], size: 0.27 },
     pose(st, time, index, tier, base, put) {
       const sway = Math.sin(time * 0.3 + index * 1.7) * 0.05;
       const turn = Math.sin(time * 0.12 + index) * 0.5;

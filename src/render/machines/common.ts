@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Spring } from '../../motion/ease.ts';
 import type { Rng } from '../../motion/rng.ts';
 import { at, Kit, P, Pattern, type Paint } from '../geometry/kit.ts';
+import { star } from '../geometry/insignia.ts';
 import { createFlakeGeometry } from '../geometry/popcorn.ts';
 import type { SignStyle } from '../materials/sign.ts';
 
@@ -104,19 +105,35 @@ export function rosette(gold: boolean): THREE.BufferGeometry {
   const ribbon = gold ? { ...M.canvasRed, color: '#d8313a' } : { ...M.canvasRed, color: '#3d6fd6' };
   // Ribbon tails hang below and behind the medal.
   for (const side of [-1, 1]) kit.add(P.box(0.26, 0.62, 0.02, 0.01, 1), { ...ribbon, matrix: at(side * 0.13, -0.32, -0.03, [0, 0, side * 0.32]) });
-  // Pleated cockade ring.
-  for (let i = 0; i < 16; i += 1) {
-    const a = (i / 16) * Math.PI * 2;
-    kit.add(P.box(0.18, 0.1, 0.03, 0.02, 1), { ...ribbon, outline: 0.3, matrix: at(Math.cos(a) * 0.34, Math.sin(a) * 0.34, -0.015, [0, 0, a]) });
+  // One alternating fold per pleat. All folds meet at the metal bezel.
+  const folds: number[] = [];
+  const pleat = (i: number, inner: boolean) => {
+    const a = i * Math.PI / 16;
+    const r = inner ? 0.23 : i % 2 ? 0.392 : 0.46;
+    return [Math.cos(a) * r, Math.sin(a) * r, i % 2 ? -0.02 : 0.04];
+  };
+  for (let i = 0; i < 32; ++i) {
+    const a = pleat(i, false), b = pleat(i + 1, false);
+    const c = pleat(i, true), d = pleat(i + 1, true);
+    folds.push(...a, ...b, ...c, ...c, ...b, ...d);
   }
-  kit.add(P.puck(0.27, 0.27, 0.05, 28, 0.02), { ...metal, matrix: at(0, 0, 0, [Math.PI / 2, 0, 0]) });
-  kit.add(P.torus(0.255, 0.02, 6, 28), { ...metal, outline: 0, matrix: at(0, 0, 0.05) });
-  // A raised five-pointed star.
-  for (let i = 0; i < 5; i += 1) {
-    const a = (i / 5) * Math.PI * 2 + Math.PI / 2;
-    kit.add(P.box(0.07, 0.2, 0.03, 0.012, 1), { ...metal, outline: 0, matrix: at(Math.cos(a) * 0.08, Math.sin(a) * 0.08, 0.06, [0, 0, a - Math.PI / 2]) });
+  const fabric = new THREE.BufferGeometry();
+  fabric.setAttribute('position', new THREE.Float32BufferAttribute(folds, 3));
+  fabric.computeVertexNormals();
+  kit.add(fabric, { ...ribbon, sheen: 0.7, outline: 0 });
+  kit.add(P.puck(0.305, 0.285, 0.075, 24, 0.02), { ...metal, matrix: at(0, 0, 0, [Math.PI / 2, 0, 0]) });
+  kit.add(P.torus(0.267, 0.025, 6, 24), { ...metal, outline: 0, matrix: at(0, 0, 0.072) });
+  kit.add(P.sphere(0.245, 16, 6), { ...M.navy, outline: 0, matrix: at(0, 0, 0.072, [0, 0, 0], [1, 1, 0.15]) });
+  kit.add(star(5, 0.52), { ...metal, emissive: 0.21, outline: 0, matrix: at(0, 0, 0.115, [0, 0, 0], 0.231) });
+  if (gold) {
+    for (const s of [-1, 1]) {
+      for (let j = 0; j < 3; ++j) {
+        kit.add(P.box(0.43 - j * 0.085, 0.081, 0.045, 0.021, 1), {
+          ...metal, outline: 0, matrix: at(s * (0.506 - j * 0.041), 0.13 - j * 0.108, 0.055, [0, 0, s * 0.24]),
+        });
+      }
+    }
   }
-  kit.add(P.sphere(0.06, 10, 8), { ...metal, outline: 0, matrix: at(0, 0, 0.06, [0, 0, 0], [1, 1, 0.45]) });
   return kit.build();
 }
 
@@ -139,13 +156,14 @@ const quat = new THREE.Quaternion();
 const euler = new THREE.Euler();
 const size = new THREE.Vector3();
 
-/** Places a part relative to the machine, with an optional stretch. */
-export function putLocal(base: THREE.Matrix4, put: PutPart, part: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx): void {
+/** Places a part relative to the machine. Returned scratch matrix lives until the next call. */
+export function putLocal(base: THREE.Matrix4, put: PutPart, part: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx): THREE.Matrix4 {
   euler.set(rx, ry, rz);
   quat.setFromEuler(euler);
   local.compose(pos.set(x, y, z), quat, size.set(sx, sy, sz));
   child.multiplyMatrices(base, local);
   put(part, child);
+  return child;
 }
 
 export const putIf = (put: PutPart, part: number, shown: boolean, base: THREE.Matrix4): void => put(part, shown ? base : HIDDEN);

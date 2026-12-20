@@ -51,7 +51,7 @@ float cloudNoise(vec2 p) {
 void main() {
 #ifdef DOME
   vec3 dir = normalize(vLocal);
-  float height = sat(dir.y);
+  float height = dir.y;
   // Stars and clouds are laid on the dome by azimuth and height.
   vec2 sky = vec2(atan(dir.z, dir.x) * 4.0, dir.y * 3.2);
   vec2 here = vec2(atan(dir.z, dir.x), asin(clamp(dir.y, -1.0, 1.0)));
@@ -106,6 +106,12 @@ void main() {
 
   col *= uBrightness;
 #ifdef DOME
+  // The painted cyclorama continues below the horizon behind the edge of the town board.
+  float ridge = 0.021 * sin(19.0 * here.x) + 0.013 * sin(37.0 * here.x + 1.5);
+  float distant = 1.0 - smoothstep(-0.060, -0.055, height - ridge);
+  float nearHill = 1.0 - smoothstep(-0.108, -0.105, height - 0.024 * cos(23.0 * here.x + 1.0));
+  col = mix(col, mix(uTop, uHorizon, 0.33) * 0.83, distant);
+  col = mix(col, mix(uTop, vec3(0.016, 0.043, 0.091), 0.6), nearHill);
   // Only half the haze: the dome is the far distance already, and full fog would flatten it.
   col = mix(col, applyFog(col, length(cameraPosition - vWorld)), 0.45);
 #endif

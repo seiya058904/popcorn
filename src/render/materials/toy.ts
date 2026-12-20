@@ -167,7 +167,7 @@ float surfacePattern(float id, vec3 q, float level, inout float tone, inout floa
     h = noise3d(q * 56.0) * 0.5;
   } else if (id < 14.5) { // speckled enamel: pale flecks of all sizes floating in the glaze
     finest = 30.0;
-    fleck = smoothstep(0.72, 0.75, noise3d(q * 24.0)) * 0.85 + smoothstep(0.71, 0.75, noise3d(q * 60.0 + 7.0)) * 0.7;
+    fleck = smoothstep(0.78, 0.9, noise3d(q * 35.0)) * 0.24 + smoothstep(0.74, 0.88, noise3d(q * 60.0 + 7.0)) * 0.14;
     tone = 0.96 + noise3d(q * 3.0) * 0.08;
     h = noise3d(q * 30.0) * 0.2;
   } else { // water, laid flat around the model's origin: rings, a slow swell and light dancing through it
@@ -235,7 +235,7 @@ void main() {
     float h = surfacePattern(id, q, step(0.7, abs(N.y)), tone, finest, fleck);
     // Relief finer than a pixel would only shimmer, so it fades out with distance. It is gone well
     // before half a cycle per pixel, or glossy paint in strong sun glitters with it.
-    float visible = smoothstep(0.42, 0.1, length(fwidth(q)) * finest);
+    float visible = 1.0 - smoothstep(0.1, 0.42, length(fwidth(q)) * finest);
     albedo *= mix(1.0, tone, max(visible, 0.45));
     albedo = mix(albedo, vec3(0.86, 0.9, 0.95), sat(fleck) * visible);
     float relief = id < 1.5 ? 0.0012

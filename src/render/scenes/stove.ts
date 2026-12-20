@@ -6,6 +6,7 @@ import { Flames } from '../fx/flames.ts';
 import { SpriteKind } from '../fx/sprites.ts';
 import { addToy, at, Kit, P, Pattern } from '../geometry/kit.ts';
 import { lightGroup, type Lamp } from '../core/globals.ts';
+import { crest } from '../geometry/insignia.ts';
 import { puffs } from '../machines/common.ts';
 import { blendSky, skyMaterial, skyUniforms, type SkyLook } from '../materials/sky.ts';
 import type { SceneContext, SceneBuild, SceneSpec, UnitSlot } from './types.ts';
@@ -18,10 +19,10 @@ import { vesselPile } from './vessel.ts';
 export const POT = { floorY: 0.68, rimY: 1.46, innerR: 1.12, outerR: 1.24 };
 
 const C = {
-  teal: '#14646b',
-  tealDeep: '#0f525a',
+  teal: '#196778',
+  tealDeep: '#145969',
   grout: '#08323a',
-  mint: '#46b39a',
+  mint: '#32958d',
   mintDeep: '#2f8f80',
   cream: '#f6dfb8',
   butter: '#ffc23e',
@@ -85,8 +86,8 @@ const BURNERS: THREE.Vector3Tuple[] = [
 
 function addWall(kit: Kit): void {
   kit.add(P.box(21.8, 8.95, 0.3, 0.02, 1), { color: C.grout, gloss: 0, outline: 0, matrix: at(0, 4.4, -3.75) });
-  const tile = 0.74;
-  const gap = 0.055;
+  const tile = 0.767;
+  const gap = 0.028;
   let seed = 7;
   const next = (): number => {
     seed = (seed * 16807) % 2147483647;
@@ -119,6 +120,24 @@ function addStoveBody(kit: Kit): void {
   // Back guard: the unmistakable 1950s range silhouette.
   kit.add(P.box(14.4, 1.2, 0.5, 0.2, 4), { color: C.mint, gloss: 0.62, matrix: at(0, 0.54, -3.2) });
   kit.add(P.box(14.0, 0.12, 0.56, 0.05, 2), { color: C.chrome, gloss: 0.9, metal: 1, pattern: Pattern.Brushed, matrix: at(0, 1.12, -3.18) });
+
+  // The range is a miniature Streamline Moderne appliance, with a stepped radiator grille.
+  for (const sign of [-1, 1]) {
+    for (let i = 0; i < 3; ++i) {
+      const width = 1.48 - i * 0.26;
+      kit.add(P.box(width, 0.059, 0.065, 0.029, 2), {
+        color: C.chrome, metal: 0.85, gloss: 0.84, outline: 0, matrix: at(-0.2 + sign * (0.52 + width * 0.5), 0.74 - i * 0.149, -2.955),
+      });
+    }
+  }
+  // Crown of short gas jets under the main pot, reflected in the enamel cooktop.
+  kit.add(P.torus(1.135, 0.046, 8, 64), { color: C.iron, gloss: 0.62, metal: 0.75, matrix: at(0, 0.253, 0, [Math.PI / 2, 0, 0]) });
+  for (let n = 0; n < 36; ++n) {
+    const a = n * Math.PI / 18;
+    const point = (r: number, y: number) => at(r * Math.sin(a), y, r * Math.cos(a), [0, a, 0]);
+    if (n % 6 === 0) kit.add(P.box(0.12, 0.285, 0.56, 0.035, 2), { color: C.iron, metal: 0.7, matrix: point(1.016, 0.145) });
+    else kit.add(P.puck(0.045, 0.009, 0.154, 8, 0.007), { color: '#39aaff', emissive: 1.35, outline: 0, matrix: point(1.076, 0.093) });
+  }
 
   const clock = at(-0.2, 0.58, -2.95, [Math.PI / 2, 0, 0]);
   kit.add(P.puck(0.42, 0.38, 0.07, 40, 0.02), { color: C.chrome, gloss: 0.9, metal: 1, pattern: Pattern.Brushed, matrix: clock });
@@ -210,7 +229,7 @@ const KETTLE_AT = new THREE.Vector3(-2.75, 1.18, -3.18);
 const PEPPER_AT = new THREE.Vector3(1.55, 1.18, -3.12);
 const CLOCK_AT = new THREE.Vector3(-0.2, 0.58, -2.84);
 const pepperColor = new THREE.Color('#5a4d48');
-const CHEF_AT = new THREE.Vector3(-1.72, 0.01, 2.08);
+const CHEF_AT = new THREE.Vector3(-1.6, 0.01, 1.72);
 
 function addEveningProps(kit: Kit): void {
   // A strip light under the shelf, switched on once the evening comes in.
@@ -309,8 +328,9 @@ function potGeometry(): THREE.BufferGeometry {
     P.lathe(
       [
         [0, 0.3],
-        [1.08, 0.3],
-        [1.2, 0.42],
+        [1.025, 0.3],
+        [1.14, 0.345],
+        [1.2, 0.46],
         [o, r - 0.12],
         [o + 0.03, r - 0.04],
       ],
@@ -332,7 +352,7 @@ function potGeometry(): THREE.BufferGeometry {
       84,
       0.02,
     ),
-    { color: C.cream, gloss: 0.85 },
+    { color: '#ffeac3', gloss: 0.78, metal: 0.28 },
   );
   kit.add(
     P.lathe(
@@ -362,22 +382,38 @@ function potGeometry(): THREE.BufferGeometry {
     ),
     { color: C.cream, gloss: 0.9, outline: 0 },
   );
-  // Loop handles riveted to the wall. The wall leans in below the rim, so each loop is set by the
-  // wall's radius at its own height: placed by the rim's, it floated clear of the pot.
-  const earY = r - 0.3;
-  const wall = lerp(1.2, o, (earY - 0.42) / (r - 0.12 - 0.42));
-  const loop = 0.19;
-  const up = new THREE.Vector3(0, 1, 0);
+  // A rolled lip, copper heat spreader and pinstriping follow the taper of the enamel.
+  const brass = { color: '#ffbf60', gloss: 0.84, metal: 0.82, outline: 0 };
+  for (const [radius, y, gauge] of [[1.216, 0.486, 0.032], [1.233, 0.88, 0.011], [1.245, 1.145, 0.011], [1.273, 1.385, 0.019]] as const) {
+    kit.add(P.torus(radius, gauge, 8, 84), { ...brass, matrix: at(0, y, 0, [Math.PI / 2, 0, 0]) });
+  }
+  crest(kit, at(0, 0.938, 1.274, [0, 0, 0], 0.316));
+  // Three tapering speed lines, curved to sit flush on the pot instead of floating off the sides.
   for (const side of [-1, 1]) {
-    const ear = at(side * (wall - 0.03), earY, 0, [Math.PI / 2, 0, side > 0 ? -Math.PI / 2 : Math.PI / 2]);
-    kit.add(P.torus(loop, 0.05, 12, 28, Math.PI), { color: C.cream, gloss: 0.8, matrix: ear });
+    for (let row = 0; row < 3; ++row) {
+      const line = [];
+      for (let j = 0; j <= 5; ++j) {
+        const u = j / 5;
+        const theta = side * (0.2 + u * (0.56 - 0.11 * row));
+        const y = 1.041 - row * 0.09 + 0.096 * u;
+        const radius = y < 0.948 || y > 1.08 ? 1.24 : 1.262;
+        line.push(new THREE.Vector3(Math.sin(theta) * radius, y, Math.cos(theta) * radius));
+      }
+      kit.add(P.tube(line, 0.022 - row * 0.002, 16, 6), brass);
+    }
+    // Bent strap with an insulated, ribbed bakelite grip and flared ferrules.
+    const handle = [1, -1].map((sign) => new THREE.Vector3(side * 1.19, 1.13, sign * 0.31));
+    const bends = [handle[0]!, new THREE.Vector3(side * 1.53, 1.245, 0.32),
+      new THREE.Vector3(side * 1.63, 1.27, 0.225), new THREE.Vector3(side * 1.63, 1.27, -0.225),
+      new THREE.Vector3(side * 1.53, 1.245, -0.32), handle[1]!];
+    kit.add(P.tube(bends, 0.048, 32, 10), brass);
+    kit.add(P.capsule(0.092, 0.42, 6, 18), {
+      color: '#422137', pattern: Pattern.Knurl, gloss: 0.55, matrix: at(side * 1.636, 1.27, 0, [Math.PI / 2, 0, 0]),
+    });
     for (const end of [-1, 1]) {
-      const out = new THREE.Vector3(side * (wall - 0.03), 0, end * loop).normalize();
-      const turn = new THREE.Quaternion().setFromUnitVectors(up, out);
-      const seat = (lift: number): THREE.Matrix4 =>
-        new THREE.Matrix4().compose(out.clone().multiplyScalar(wall + lift).setY(earY), turn, new THREE.Vector3(1, 1, 1));
-      kit.add(P.puck(0.085, 0.072, 0.04, 18, 0.015), { color: C.cream, gloss: 0.8, outline: 0.5, matrix: seat(-0.012) });
-      kit.add(P.sphere(0.024, 10, 8), { color: '#e4b252', gloss: 0.84, metal: 1, outline: 0, detail: 1, matrix: seat(0.034) });
+      kit.add(P.puck(0.104, 0.087, 0.05, 18, 0.01), { ...brass, matrix: at(side * 1.63, 1.27, end * 0.192, [end * Math.PI / 2, 0, 0]) });
+      kit.add(P.puck(0.116, 0.088, 0.072, 18, 0.014), { ...brass, matrix: at(side * 1.17, 1.126, end * 0.31, [0, 0, -side * 1.25]) });
+      kit.add(P.sphere(0.045, 12, 8), { ...brass, matrix: at(side * 1.057, 1.126, end * 0.271) });
     }
   }
   return kit.build();
@@ -506,7 +542,7 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
   // A toy chef keeping an eye on the pot, wooden spoon in hand.
   const chef = toyFigure(pieces, root, { skin: '#ffd2ab', shirt: '#fbf7f0', pants: '#2b3d6b', hair: '#5a3a24', hat: 'chef' });
   chef.root.position.copy(CHEF_AT);
-  chef.root.scale.setScalar(0.62);
+  chef.root.scale.setScalar(0.82);
   chef.root.rotation.y = 0.55;
   pieces.part(spoonGeometry(), pieces.group(chef.armR, 0, -0.27, 0));
   const neon = pieces.group(root, NEON_AT.x, NEON_AT.y, NEON_AT.z);
@@ -760,7 +796,7 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
     const floor = Math.max(CHEF_AT.y, ctx.ground(CHEF_AT.x, CHEF_AT.z) - 0.02);
     chef.root.position.set(CHEF_AT.x + Math.sin(time * 61) * scared * 0.02, floor + hop * 0.12 + Math.abs(Math.sin(time * 3.1)) * 0.008, CHEF_AT.z);
     chef.head.rotation.y = Math.sin(time * 0.6) * 0.4 + 0.2 - scared * 0.2;
-    chef.head.rotation.x = Math.sin(time * 1.3) * 0.05 + hop * 0.2;
+    chef.head.rotation.x = -0.38 + Math.sin(time * 1.3) * 0.09 + hop * 0.2;
     // Stirs the air with the spoon; now and then waves; throws both arms up when it gets tense.
     const wave = smooth(0, 0.2, (time % 8.5) - 6.8) * (1 - smooth(1.1, 1.4, (time % 8.5) - 6.8));
     const cheer = Math.min(1, hop * 1.4 + scared);
@@ -788,7 +824,7 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
 export const stoveSpec: SceneSpec = {
   id: 0,
   light: {
-    sunDir: [0.42, 0.95, 0.56],
+    sunDir: [-0.78, 0.98, 0.44],
     sunColor: '#fff0d6',
     sunIntensity: 1.3,
     shadeTint: '#4d4580',
@@ -831,7 +867,7 @@ export const stoveSpec: SceneSpec = {
     target: new THREE.Vector3(0, 1.5, -0.4),
     fov: 27,
   },
-  close: { target: new THREE.Vector3(0, 1.0, 0), distance: 0.6, lift: 3.9 },
+  close: { target: new THREE.Vector3(0, 1.0, 0), distance: 0.545, lift: 3.35 },
   focusPoint: new THREE.Vector3(0, 1, 0),
   focusRange: 3.8,
   aoRadius: 0.42,

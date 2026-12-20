@@ -63,7 +63,19 @@ function organBody(): THREE.BufferGeometry {
   // Music desk with sheet music and a retro brass & emerald-glass banker's lamp.
   kit.add(P.box(0.94, 0.5, 0.04, 0.02, 1), { ...wood, matrix: at(0, 1.36, 0.22, [-0.28, 0, 0]) });
   kit.add(P.slab(0.68, 0.42, 0.012), { ...PAPER, matrix: at(0, 1.37, 0.25, [-0.28, 0, 0]) });
-  for (let row = 0; row < 4; row += 1) kit.add(P.slab(0.56, 0.008, 0.004), { ...M.dark, outline: 0, detail: 2, matrix: at(0, 1.5 - row * 0.09, 0.27 - row * 0.025, [-0.28, 0, 0]) });
+  // Print the melody in the same tilted plane as the paper.
+  const paper = at(0, 1.37, 0.25, [-0.28, 0, 0]);
+  for (let bar = 0; bar < 2; ++bar) {
+    const y = 0.091 - bar * 0.178;
+    for (let n = -2; n <= 2; ++n) {
+      kit.add(P.slab(0.58, 0.004, 0.002), { ...M.dark, detail: 2, matrix: paper.clone().multiply(at(0, y + n * 0.022, 0.008)) });
+    }
+    for (let i = 0; i < 6; ++i) {
+      const x = i * 0.092 - 0.25, note = y + Math.sin(i * 1.42 + bar) * 0.032;
+      kit.add(P.sphere(0.019, 6, 4), { ...M.dark, detail: 1, matrix: paper.clone().multiply(at(x, note, 0.012, [0, 0, 0.29], [1, 0.76, 0.24])) });
+      kit.add(P.slab(0.006, 0.06, 0.003), { ...M.dark, detail: 1, matrix: paper.clone().multiply(at(x + 0.015, note + 0.029, 0.012)) });
+    }
+  }
   // Banker's music lamp perched atop the music desk.
   for (const dx of [-0.18, 0.18]) rod(kit, V(dx, 1.56, 0.14), V(dx, 1.68, 0.24), 0.012, GOLD, 5);
   kit.add(P.capsule(0.046, 0.36, 4, 10), { color: '#1f8a58', gloss: 0.9, coat: 0.6, outline: 0.25, fixedColor: true, matrix: at(0, 1.69, 0.25, [0, 0, Math.PI / 2]) });
@@ -205,6 +217,12 @@ function locoBody(): THREE.BufferGeometry {
   kit.add(P.puck(0.34, 0.3, 0.06, 16, 0.02), { ...M.darkIron, gloss: 0.6, matrix: at(1.5, 0.92, 0, [0, 0, -Math.PI / 2]) });
   kit.add(P.sphere(0.042, 7, 5), { ...M.brass, matrix: at(1.58, 0.92, 0) });
   for (const y of [0.78, 1.06]) kit.add(P.slab(0.02, 0.024, 0.38), { ...M.brass, outline: 0, matrix: at(1.565, y, 0) });
+  // Two live-steam lines follow the curve of the boiler down to the cylinders.
+  for (const side of [-1, 1]) {
+    kit.add(P.tube([V(-0.55, 0.82, side * 0.344), V(0.06, 0.7, side * 0.349), V(0.87, 0.69, side * 0.36),
+      V(1.15, 0.65, side * 0.423), V(1.14, 0.44, side * 0.428)], 0.026, 22, 6), M.copper);
+    for (const x of [0.04, 0.74]) kit.add(P.torus(0.03, 0.009, 5, 10), { ...M.brass, matrix: at(x, 0.7, side * 0.35, [0, Math.PI / 2, 0]) });
+  }
   // Flared smokestack, brass steam dome, sand dome, and brass steam whistle.
   kit.add(P.lathe([[0.1, 0], [0.12, 0], [0.12, 0.28], [0.22, 0.5], [0.2, 0.52], [0.09, 0.32], [0.08, 0.02]], 14, 0.02, 1), { ...M.darkIron, matrix: at(1.2, 1.26, 0) });
   kit.add(P.torus(0.21, 0.02, 4, 14), { ...M.brass, outline: 0, matrix: at(1.2, 1.77, 0, [Math.PI / 2, 0, 0]) });
@@ -403,8 +421,8 @@ function trainTrack(path: UnitPath): THREE.BufferGeometry[] {
 const HOVER = 1.25;
 
 const cloudTop = new THREE.Color('#fffaf2');
-const cloudMid = new THREE.Color('#d2dceb');
-const cloudBelly = new THREE.Color('#6f82a3');
+const cloudMid = new THREE.Color('#899dcf');
+const cloudBelly = new THREE.Color('#324878');
 const cloudSpray = new THREE.Color('#b6cce2');
 
 /** Volumetric cumulonimbus paint: deep slate storm belly rising smoothly to sunlit ivory-white cloud tops. */
@@ -418,7 +436,7 @@ const cloud = (outline: number, heightBoost = 0): Parameters<Kit['add']>[1] => (
     const sky = smooth(-0.45, 0.65, n.y);
     const alt = smooth(-0.25, 1.15, p.y + heightBoost);
     out.lerpColors(cloudBelly, cloudMid, smooth(0, 0.65, sky * 0.65 + alt * 0.45));
-    out.lerp(cloudTop, smooth(0.35, 0.95, sky * 0.6 + alt * 0.55));
+    out.lerp(cloudTop, smooth(0.55, 1.07, sky * 0.6 + alt * 0.55));
   },
   ao: (p, n) => 0.72 + 0.28 * smooth(-0.5, 0.8, n.y * 0.6 + p.y * 0.45),
 });
@@ -430,6 +448,16 @@ function typhoonArms(): THREE.BufferGeometry {
     seed = (seed * 9301 + 49297) % 233280;
     return seed / 233280;
   };
+  // Streamers curl upwards into the eye, below the rain bands.
+  for (let arm = 0; arm < 3; arm++) {
+    const path = [];
+    for (let i = 0; i <= 26; ++i) {
+      const t = i / 26, a = arm * 2.0944 + t * 5.2;
+      const r = 2.6 - 1.87 * t;
+      path.push(V(r * Math.cos(a), -0.21 + t * 0.44, r * Math.sin(a)));
+    }
+    kit.add(P.tube(path, 0.037, 36, 5), { color: '#7bdcff', emissive: 0.62, outline: 0, fixedColor: true });
+  }
   // Three sculptural cumulonimbus spiral bands climbing from low outer inflow up to towering anvil crests.
   // Interior puffs omit outlines so cauliflower lobes merge cleanly into lush 3D cloud volume.
   for (let arm = 0; arm < 3; arm += 1) {

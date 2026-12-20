@@ -4,7 +4,7 @@ import { globals } from '../core/globals.ts';
 import type { Stage } from '../core/stage.ts';
 import { SpriteKind } from '../fx/sprites.ts';
 import { ToyRig } from '../geometry/rig.ts';
-import { at, Kit, M, P, paint, type Paint } from '../machines/common.ts';
+import { at, Kit, M, P, Pattern, paint, type Paint } from '../machines/common.ts';
 import type { SceneContext } from './types.ts';
 
 /** Seconds a bought decoration takes to pop into place. */
@@ -147,6 +147,13 @@ function figureBody(look: FigureLook, kit = new Kit(), m = new THREE.Matrix4(), 
   }
   kit.add(P.lathe([[0, 0.23], [0.15, 0.24], [0.172, 0.36], [0.158, 0.51], [0.11, 0.6], [0, 0.625]], seg(20, q), 0.04, q < 1 ? 2 : 3), { ...shirt, matrix: m });
   kit.add(P.torus(0.165, 0.017, 6, 22), { color: '#3a2a24', gloss: 0.6, outline: 0, fixedColor: true, matrix: put(at(0, 0.33, 0, [Math.PI / 2, 0, 0])) });
+  if (look.hat === 'chef') {
+    const scarf = { ...M.red, outline: 0, gloss: 0.25, pattern: Pattern.Fabric };
+    kit.add(P.torus(0.122, 0.027, 7, 16), { ...scarf, matrix: put(at(0, 0.584, 0, [1.67, 0, 0])) });
+    for (const sign of [-1, 1]) {
+      kit.add(P.sphere(0.048, 10, 6), { ...scarf, matrix: put(at(sign * 0.042, 0.545, 0.15, [0, 0, sign * 0.72], [0.58, 1.42, 0.5])) });
+    }
+  }
   for (const y of [0.43, 0.5]) kit.add(P.sphere(0.017, 6, 4), { ...M.brass, outline: 0, matrix: put(at(0, y, 0.158)) });
   return kit;
 }
@@ -162,14 +169,21 @@ function figureHead(look: FigureLook, kit = new Kit(), m = new THREE.Matrix4(), 
     kit.add(P.sphere(0.03, 8, 6), { color: '#ff9c9c', gloss: 0.2, outline: 0, fixedColor: true, matrix: put(at(side * 0.1, 0.135, 0.132, [0, 0, 0], [1, 0.7, 0.4])) });
   }
   kit.add(P.torus(0.045, 0.01, 4, 10, Math.PI), { color: '#5a2a2a', outline: 0, fixedColor: true, matrix: put(at(0, 0.125, 0.158, [0.25, 0, Math.PI])) });
+  if (q === 1 && look.hat !== 'helmet') {
+    for (const sign of [-1, 1]) {
+      kit.add(P.sphere(0.035, 10, 7), { ...skin, outline: 0.4, matrix: put(at(sign * 0.163, 0.164, 0)) });
+      kit.add(P.sphere(0.007, 7, 5), { ...M.bulb, matrix: put(at(sign * 0.062 - 0.006, 0.208, 0.172)) });
+    }
+  }
   const hat = { color: look.hatColor ?? '#ffffff', gloss: 0.5, fixedColor: true };
   if (look.hair && look.hat !== 'helmet') kit.add(P.sphere(0.18, seg(16, q), seg(10, q)), { color: look.hair, gloss: 0.45, fixedColor: true, matrix: put(at(0, 0.26, -0.02, [0, 0, 0], [1.02, 0.62, 1.02])) });
   switch (look.hat) {
     case 'chef':
       kit.add(P.puck(0.14, 0.15, 0.14, 18, 0.02), { ...hat, pattern: 5.3, matrix: put(at(0, 0.3, -0.01)) });
-      for (let i = 0; i < 4; i += 1) {
-        const a = (i / 4) * Math.PI * 2;
-        kit.add(P.sphere(0.1, 12, 8), { ...hat, pattern: 5.3, matrix: put(at(Math.cos(a) * 0.06, 0.48, Math.sin(a) * 0.06 - 0.01)) });
+      kit.add(P.torus(0.143, 0.012, 6, 20), { ...M.red, matrix: put(at(0, 0.32, -0.01, [Math.PI / 2, 0, 0])) });
+      for (let i = 0; i < 6; i += 1) {
+        const a = (i / 6) * Math.PI * 2;
+        kit.add(P.sphere(0.1, 12, 8), { ...hat, pattern: 5.3, matrix: put(at(Math.cos(a) * 0.093, 0.46, Math.sin(a) * 0.093 - 0.01)) });
       }
       break;
     case 'cap':

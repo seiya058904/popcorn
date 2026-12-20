@@ -154,15 +154,15 @@ vec3 popcornShadeFull(vec3 N, vec3 V, vec3 P, float crease, float core, float po
 
   vec3 base = mix(shade, cream, band);
   base = mix(base * mix(uPopCool, vec3(1.0), sat(N.y * 0.6 + 0.66)), base, band);
-  float crevice = sat(crease * (1.0 - band * 0.5));
+  float crevice = sat(crease * (1.0 - band * 0.34));
   // Folds take a warm tint; only the deepest of them toast, so the white never turns to gravel.
-  base = mix(base, deep, pow(crevice, 1.5) * 0.6);
-  base = mix(base, hull, smoothstep(0.4, 0.88, core));
+  base = mix(base, deep, pow(crevice, 1.6) * 0.74);
+  base = mix(base, hull, smoothstep(0.24, 0.74, core));
   flavorEffect(wave > 0.5 ? uEffect.y : uEffect.x, base, N, V, P, band, shadow);
   // A bright band rides the leading edge of a new flavor as it spreads.
   float front = smoothstep(0.42, 0.0, abs(length(P.xz - uWave.xy) - uWave.z)) * step(0.0, uWave.z);
   base += cream * front * 0.3;
-  base *= mix(vec3(0.78, 0.62, 0.46), vec3(1.0), ao);
+  base *= mix(vec3(0.64, 0.45, 0.34), vec3(1.0), ao);
 
   // Light comes through thin puffs, and through the wings most of all when the sun is behind them.
   float back = pow(sat(dot(V, -uSunDir)), 3.0);
@@ -195,6 +195,10 @@ vec3 popcornShadeFull(vec3 N, vec3 V, vec3 P, float crease, float core, float po
     base += vec3(1.4, 1.1, 0.6) * step(0.985, grain) * uFrenzy * mix(0.5, 1.0, shadow) * (1.0 - crevice);
   }
 
+  // Once the hull has opened, its blend weight is exactly zero.
+  vec3 heat = vec3(1.0, 0.72, 0.4) * smoothstep(0.15, 0.45, pop) * glow * 0.9;
+  if (pop >= 0.5) return base + heat;
+
   // The unpopped kernel: golden at the crown, deepening to toasted orange toward the pointed tip,
   // where the pale little cap that held it to the cob sits.
   float kernelBand = toonBand(min(sat(ndl * 0.5 + 0.5), mix(0.25, 1.0, shadow)));
@@ -207,15 +211,14 @@ vec3 popcornShadeFull(vec3 N, vec3 V, vec3 P, float crease, float core, float po
   float dh = sat(dot(N, H));
   kernel += vec3(1.0, 0.94, 0.8) * smoothstep(0.2, 0.6, pow(dh, 160.0)) * 1.2 * mix(0.3, 1.0, shadow);
   kernel += vec3(1.0, 0.86, 0.6) * pow(dh, 14.0) * 0.1 * shadow;
+  // A softbox reflection follows the curved side as the kernel rolls.
+  kernel += vec3(1.0, 0.84, 0.48) * studioSoft(reflect(-V, N), 0.085) * (0.08 + 0.28 * rim);
   kernel += uRimColor * rim * 0.5;
   // Heat deepens the color instead of washing it out, so the swell stays a saturated ember.
   kernel = mix(kernel, kernel * vec3(1.05, 0.46, 0.14), glow * 0.9);
   kernel += vec3(0.95, 0.2, 0.015) * glow * (0.04 + 0.62 * pow(1.0 - ndv, 1.8));
 
-  vec3 col = mix(kernel, base, smoothstep(0.12, 0.5, pop));
-  // The burst itself is briefly hotter than the finished flake.
-  col += vec3(1.0, 0.72, 0.4) * smoothstep(0.15, 0.45, pop) * glow * 0.9;
-  return col;
+  return mix(kernel, base, smoothstep(0.12, 0.5, pop)) + heat;
 }
 
 vec3 popcornShade(vec3 N, vec3 V, vec3 P, float crease, float core, float pop, float glow, float shadow, float ao) {
@@ -229,6 +232,10 @@ vec3 popcornShade(vec3 N, vec3 V, vec3 P, float crease, float core, float pop, f
  */
 const flakeAtlas = /* glsl */ `
 uniform highp sampler2D tFlakes;
+// Release the crown first. Endpoints and the overshoot of the spring stay intact.
+float opening(float pop, float axial) {
+  return pop + (0.5 - axial) * pop * max(0.0, 1.0 - pop) * 1.42;
+}
 vec3 flakeRow(int shape, int row) { return texelFetch(tFlakes, ivec2(gl_VertexID, shape * 5 + row), 0).xyz; }
 float flakeAxial(int shape) { return texelFetch(tFlakes, ivec2(gl_VertexID, shape * 5 + 4), 0).w; }
 `;
@@ -246,7 +253,7 @@ void main() {
   vAxial = flakeAxial(shape);
   vGold = iState.w;
   vec3 flakePos = flakeRow(shape, 0);
-  float pop = iState.x;
+  float pop = opening(iState.x, vAxial);
   vec3 p = mix(flakeRow(shape, 2), flakePos, pop);
   vec3 n = normalize(mix(flakeRow(shape, 3), flakeRow(shape, 1), sat(pop * 1.6)));
   mat4 world = modelMatrix * instanceMatrix;
@@ -257,7 +264,7 @@ void main() {
   vRotation = normalMat;
   vObject = flakePos;
   vShade = flakeRow(shape, 4);
-  vPop = iState.xy;
+  vPop = vec2(pop, iState.y);
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -281,7 +288,9 @@ void main() {
     // Gold leaf: the piece's own light and shade, recolored, with a hard bright sheen.
     float light = dot(col, vec3(0.3, 0.55, 0.15));
     float sheen = pow(sat(dot(N, normalize(uSunDir + V))), 30.0);
-    col = vec3(1.0, 0.72, 0.2) * (0.3 + 1.3 * light) + vec3(1.0, 0.92, 0.6) * smoothstep(0.2, 0.6, sheen) * 1.4 * mix(0.4, 1.0, shadow);
+    vec3 gilding = mix(vec3(0.85, 0.24, 0.02), vec3(1.0, 0.72, 0.16), smoothstep(0.1, 0.95, light));
+    float edge = pow(1.0 - sat(dot(N, V)), 3.0);
+    col = gilding * (0.32 + 1.26 * light) + vec3(1.0, 0.78, 0.28) * edge + vec3(1.0, 0.92, 0.6) * smoothstep(0.2, 0.6, sheen) * 1.4 * mix(0.4, 1.0, shadow);
   }
   // Popped flakes catch the ring from a click too; kernels waiting in the pot do not.
   col = withRipple(col, vWorld, 0.8 * step(0.15, vPop.x));
@@ -294,7 +303,7 @@ ${flakeAtlas}
 attribute vec4 iState;
 void main() {
   int shape = int(iState.z + 0.5);
-  vec3 p = mix(flakeRow(shape, 2), flakeRow(shape, 0), iState.x);
+  vec3 p = mix(flakeRow(shape, 2), flakeRow(shape, 0), opening(iState.x, flakeAxial(shape)));
   gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(p, 1.0);
 }
 `;
@@ -380,13 +389,15 @@ void main() {
     N = normalize(N - normalize(g + 1e-5) * min(length(g), 3.0) * 0.07 * (1.0 - vShade.y));
   }
   // Leaning every flake toward the heap normal makes the whole mound read as one lit form.
-  vec3 lightN = normalize(N * 0.7 + normalize(vPileNormal) * 0.62);
+  vec3 lightN = normalize(N * 0.84 + normalize(vPileNormal) * 0.46);
   float shadow = sunShadow(vWorld + vPileNormal * 0.1 * uPieceK, vPileNormal);
   // Flakes seated deeper in the heap sit in each other's shade.
   float ao = smoothstep(-0.11, 0.02, vBury / uPieceK) * (1.0 - vShade.x * 0.3);
   ao *= mix(0.62, 1.0, smoothstep(0.0, 0.42, vDepth / uPieceK));
   vec3 col = popcornShadeFull(lightN, V, vWorld, vShade.x, vShade.y, 1.0, 0.0, shadow, ao, smoothstep(0.55, 1.0, vShade.z), 0.0);
-  col *= mix(vec3(1.0, 0.95, 0.87), vec3(1.04, 1.03, 1.0), vTone);
+  // Vary the toast per whole flake, with a little more warmth in the valleys.
+  col *= mix(vec3(0.98, 0.89, 0.75), vec3(1.06, 1.04, 1.02), vTone);
+  col *= mix(vec3(0.78, 0.61, 0.48), vec3(1.0), smoothstep(-0.9, 0.3, dot(N, vPileNormal)));
   col = withRipple(col, vWorld, 0.8);
   gl_FragColor = vec4(applyFog(col, dist), 1.0);
 }

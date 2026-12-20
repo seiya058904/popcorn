@@ -22,8 +22,20 @@ function toasterBody(): THREE.BufferGeometry {
   kit.add(P.box(1.62, 0.11, 0.98, 0.05, 2), { ...BAKELITE, matrix: at(0, 0.1, 0) });
   kit.add(P.box(1.56, 0.03, 0.93, 0.015, 1), { ...POLISHED, outline: 0.3, matrix: at(0, 0.165, 0) });
   kit.add(P.box(1.5, 0.95, 0.88, 0.3, 4), { ...POLISHED, ao: (p) => 0.72 + 0.28 * smooth(0.15, 0.5, p.y), matrix: at(0, 0.625, 0) });
+  // Curved lacquer inset over the mirror shell. Leave a chrome return at every edge.
+  for (const side of [-1, 1]) {
+    const face = new THREE.PlaneGeometry(1.32, 0.665, 24, 12);
+    const pos = face.getAttribute('position');
+    for (let i = 0; i < pos.count; ++i) {
+      const dx = Math.max(0, Math.abs(pos.getX(i)) - 0.45);
+      const dy = Math.max(0, Math.abs(pos.getY(i)) - 0.175);
+      pos.setZ(i, 0.148 + Math.sqrt(0.09 - dx * dx - dy * dy));
+    }
+    face.computeVertexNormals();
+    kit.add(face, { ...M.teal, color: '#147575', outline: 0, matrix: at(0, 0.625, 0, [0, side < 0 ? Math.PI : 0, 0]) });
+  }
   // Three-tier 1950s Art Deco stepped speed-ribs wrapping front and back faces, with bakelite end accents.
-  for (const z of [-0.442, 0.442]) {
+  for (const z of [-0.452, 0.452]) {
     const sign = z > 0 ? 1 : -1;
     for (const [y, width, thick] of [[0.32, 0.78, 0.024], [0.405, 1.04, 0.034], [0.49, 0.9, 0.026]] as const) {
       kit.add(P.box(width, 0.026, thick, 0.012, 1), { ...POLISHED, outline: 0.3, matrix: at(-0.1, y, z) });
@@ -185,6 +197,15 @@ function mixerHead(): THREE.BufferGeometry {
     kit.add(P.slab(0.03, 0.018, rAtY * 0.92), { ...M.darkIron, outline: 0, detail: 1, matrix: at(0.02 - rAtY * 0.98, 0.06 + dy, 0) });
   }
   kit.add(P.box(0.54, 0.026, 0.085, 0.012, 1), { ...POLISHED, outline: 0.3, matrix: at(0.4, 0.335, 0) });
+  // Ribbed side covers travel with the hinge. Two rails guard a warm backlit vent.
+  for (const side of [-1, 1]) {
+    for (const j of [-1, 1]) {
+      kit.add(P.capsule(0.013, 0.53, 3, 7), { ...M.brass, matrix: at(0.36, 0.06 + j * 0.09, side * 0.241, [0, 0, Math.PI / 2]) });
+    }
+    for (let i = 0; i < 7; ++i) {
+      kit.add(P.box(0.038, 0.119, 0.02, 0.01, 1), { ...M.darkIron, outline: 0, matrix: at(0.164 + 0.066 * i, 0.06, side * 0.255, [0, 0, -0.24]) });
+    }
+  }
   // Planetary socket under the head.
   kit.add(P.puck(0.078, 0.064, 0.065, 14, 0.012), { ...POLISHED, matrix: at(SOCKET[0], SOCKET[1] + 0.02, 0) });
   return kit.build();

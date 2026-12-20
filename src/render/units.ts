@@ -72,7 +72,7 @@ class Track {
 
   constructor(stage: Stage, parent: THREE.Object3D, pieces: THREE.BufferGeometry[]) {
     this.centers = pieces.map((geometry) => {
-      geometry.computeBoundingBox();
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
       return geometry.boundingBox!.getCenter(new THREE.Vector3());
     });
     this.rig = new PartRig(stage, parent, pieces.map((geometry) => ({ geometry, ink: true, shadow: true })), 1);
@@ -124,6 +124,7 @@ export class UnitRig {
   private readonly radius: number;
   /** Index of the silver rosette; the gold one follows it. -1 without one. */
   private readonly badgePart: number;
+  private readonly badgeMount = new THREE.Matrix4();
   private readonly path: UnitPath | null;
   private readonly track: Track | null;
   private travel = 0;
@@ -271,7 +272,26 @@ export class UnitRig {
 
   /** Leaves one copy on show, so it can be inspected without its neighbors in the way. */
   keepOnlyFirst(): void {
+    if (!__QA__) return;
     this.states.length = Math.min(this.states.length, 1);
+    const show = new Set<THREE.Object3D>([...this.rig.all, ...this.signs]);
+    for (const child of this.rig.body.parent!.children) {
+      if (!show.has(child)) child.visible = false;
+    }
+  }
+
+  /** Surface frame for the inspection camera, including the curved ground on Earth. */
+  inspectionFrame() {
+    const slot = this.slots[0]!;
+    const up = slot.up ?? UP;
+    const center = new THREE.Vector3(slot.x, slot.y, slot.z);
+    center.addScaledVector(up, ((this.height + this.lowest) / 2) * (slot.scale ?? 1));
+    const rotation = slot.rotation ?? 0;
+    // Account for instruments, mixer head and rising toast above the unposed bounds.
+    const rise = this.def === UNIT_DEFS.organ ? 0.54 : this.def === UNIT_DEFS.mixer ? 0.4 : this.def === UNIT_DEFS.toaster ? 1.05 : 0;
+    center.addScaledVector(up, rise * 0.5 * (slot.scale ?? 1));
+    const size = Math.max(this.height - this.lowest + rise, this.reach * (this.def === UNIT_DEFS.microwave ? 1.95 : 1.62)) * (slot.scale ?? 1);
+    return { center, rotation, size, up };
   }
 
   hide(): void {
@@ -379,7 +399,12 @@ export class UnitRig {
     const entrance = calm ? CALM_ENTRANCE : this.entrance;
     const followHover = 1 - Math.exp(-dt * 14);
     let shown = 0;
-    const put = (part: number, matrix: THREE.Matrix4): void => rig.setMatrix(shown, part, matrix);
+    const put = (part: number, matrix: THREE.Matrix4): void => {
+      rig.setMatrix(shown, part, matrix);
+      // The chassis can move within the slot (truck, airship, station). The train uses
+      // part 0 for the engine and part 1 for each wagon.
+      if (part === 0 && this.badgePart >= 0 && this.tier >= 2) this.badgeMount.copy(matrix === HIDDEN ? this.base : matrix);
+    };
     const tints = this.tints;
     const tintedCopies = this.tintedCopies;
     let colorsChanged = false;
@@ -519,7 +544,7 @@ export class UnitRig {
     const [x, y, z] = badge.at;
     for (const part of [silver, gold]) {
       if (part !== shownPart || grow <= 0) put(part, HIDDEN);
-      else putLocal(this.base, put, part, x, y, z, badge.rx ?? 0, badge.ry ?? 0, 0, badge.size * grow);
+      else putLocal(this.badgeMount, put, part, x, y, z, badge.rx ?? 0, badge.ry ?? 0, 0, badge.size * grow);
     }
   }
 }

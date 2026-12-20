@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { star } from '../geometry/insignia.ts';
 import { SIGN_TEXT } from '../../content/signs.ts';
 import { at, cycleOf, glassCase, HIDDEN, Kit, M, P, paint, Pattern, puffs, putIf, putLocal, rivets, rod, smooth, spokedWheel, V, windUp, type UnitDef, type UnitState } from './common.ts';
 import { CART_STOPS, MICROWAVE_DOOR_OPENS, PAN_LID_LANDS } from './entrances.ts';
@@ -23,6 +24,9 @@ function panShell(): THREE.BufferGeometry {
   kit.add(P.torus(0.725, 0.022, 7, 38), { ...M.steel, outline: 0, matrix: at(0, 0.6, 0, [Math.PI / 2, 0, 0]) });
   kit.add(P.torus(0.67, 0.018, 6, 36), { ...M.brass, outline: 0, matrix: at(0, 0.11, 0, [Math.PI / 2, 0, 0]) });
   puffs(kit, 0, 0.2, 0, 0.42, 0.42, 6, 0.105, 3);
+  // A rolled band, a spout-side loop and a warm contrast stripe seen above the burner.
+  kit.add(P.torus(0.7, 0.017, 6, 36), { ...M.deepRed, outline: 0, matrix: at(0, 0.488, 0, [Math.PI / 2, 0, 0]) });
+  kit.add(P.tube([V(-0.64, 0.36, 0.16), V(-0.86, 0.38, 0.17), V(-0.89, 0.38, 0), V(-0.86, 0.38, -0.17), V(-0.64, 0.36, -0.16)], 0.033, 16, 7), M.copper);
   // Riveted bracket, brass ferrule, bakelite heat-guard ring, and wooden grip with hanging hole.
   kit.add(P.box(0.2, 0.2, 0.17, 0.04, 2), { ...M.steel, matrix: at(0.75, 0.44, 0, [0, 0, -0.14]) });
   rivets(kit, V(0.72, 0.5, 0.09), V(0.72, 0.38, 0.09), 2, 0.024);
@@ -49,13 +53,27 @@ function panLid(): THREE.BufferGeometry {
   return kit.build();
 }
 
+function panRegulator(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.lathe([[0, 0], [0.087, 0], [0.077, 0.04], [0.043, 0.055], [0.044, 0.13], [0.079, 0.135], [0.084, 0.156], [0, 0.156]], 14, 0.008, 1), M.brass);
+  kit.add(P.sphere(0.066, 12, 7), { ...M.red, matrix: at(0, 0.163, 0) });
+  kit.add(P.capsule(0.027, 0.19, 3, 8), { ...M.darkWood, matrix: at(0, 0.087, 0, [0, 0, Math.PI / 2]) });
+  return kit.build();
+}
+
 // Microwave ----------------------------------------------------------------------
 
 const HINGE: [number, number, number] = [-1.0, 0.68, 0.565];
 
 function microwaveBody(): THREE.BufferGeometry {
   const kit = new Kit();
-  const shell = paint(M.cream, {});
+  const shell = paint(M.teal, { color: '#5cc6ad' });
+  // An insulated rim and a rack for the roller ring inside the cavity.
+  for (const y of [0.19, 1.16]) {
+    kit.add(P.box(1.468, 0.048, 0.052, 0.019, 1), { ...M.chrome, matrix: at(-0.25, y, 0.532) });
+    kit.add(P.box(1.52, 0.092, 0.063, 0.03, 2), { ...M.cream, matrix: at(-0.25, y + (y < 1 ? -0.078 : 0.078), 0.552) });
+  }
+  kit.add(P.torus(0.392, 0.022, 6, 24), { ...M.copper, matrix: at(-0.25, 0.186, 0, [Math.PI / 2, 0, 0]) });
   // A real hollow oven: five walls around a lit cavity.
   kit.add(P.box(2.1, 0.07, 1.12, 0.03, 2), { ...shell, matrix: at(0, 1.25, 0) });
   kit.add(P.box(2.1, 0.07, 1.12, 0.03, 2), { ...shell, matrix: at(0, 0.11, 0) });
@@ -127,6 +145,9 @@ function microwaveTray(): THREE.BufferGeometry {
 
 function microwaveTrim(): THREE.BufferGeometry {
   const kit = new Kit();
+  for (const side of [-1, 1]) {
+    kit.add(P.tube([V(0.68, 1.56, -0.26), V(0.45, 1.57, side * 0.18), V(-0.46, 1.42, side * 0.18), V(-0.59, 1.31, side * 0.18)], 0.036, 14, 6), M.copper);
+  }
   // Earned at 25: a brass nameplate, a ring of gold and a little heat chimney.
   kit.add(P.slab(2.14, 0.035, 1.16), { ...M.brass, outline: 0, matrix: at(0, 1.3, 0) });
   kit.add(P.puck(0.14, 0.1, 0.34, 14, 0.02), { ...M.chrome, matrix: at(0.68, 1.31, -0.26) });
@@ -201,6 +222,11 @@ function cartKettle(): THREE.BufferGeometry {
 
 function cartTrim(): THREE.BufferGeometry {
   const kit = new Kit();
+  // A rooftop finial on a pair of sprung scrolls.
+  for (const side of [-1, 1]) {
+    kit.add(P.tube([V(side * 0.68, 2.61, 0), V(side * 0.49, 2.72, 0), V(side * 0.26, 2.71, 0), V(0, 2.92, 0)], 0.028, 16, 6), M.brass);
+  }
+  kit.add(star(5, 0.54), { ...M.brass, emissive: 0.3, matrix: at(0, 2.87, 0.018, [0, 0, 0], 0.27) });
   // Earned at 25: a string of bulbs along the awning.
   for (let i = 0; i < 9; i += 1) {
     const x = -0.92 + i * 0.23;
@@ -255,6 +281,16 @@ export function cannonDrum(): THREE.BufferGeometry {
       const a = (i / 10) * Math.PI * 2 + ring;
       kit.add(P.sphere(0.024, 6, 4), { ...M.brass, outline: 0, detail: 1, matrix: at(ring ? 0.25 : -0.25, Math.cos(a) * 0.53, Math.sin(a) * 0.53) });
     }
+  }
+  // Helical copper heat exchanger around the spinning drum.
+  const coil: THREE.Vector3[] = [];
+  for (let i = 0; i <= 60; ++i) {
+    const a = i * Math.PI / 10;
+    coil.push(V(-0.188 + i * 0.0063, Math.cos(a) * 0.51, Math.sin(a) * 0.51));
+  }
+  kit.add(P.tube(coil, 0.019, 72, 6), { ...M.copper, outline: 0 });
+  for (const end of [-1, 1]) {
+    kit.add(P.torus(0.485, 0.018, 6, 28), { ...M.brass, matrix: at(end * 0.582, 0, 0, [0, Math.PI / 2, 0]) });
   }
   // Iconic T-shaped pressure-lock crossbar yoke + clamping screw wrench at the muzzle mouth.
   for (const sy of [-1, 1]) {
@@ -326,20 +362,22 @@ function arrivingLid(st: UnitState): { y: number; rx: number; rz: number } {
 
 export const HOME_MACHINES: Record<'pan' | 'microwave' | 'cart' | 'cannon', UnitDef> = {
   pan: {
-    parts: [panShell, panLid],
+    parts: [panShell, panLid, panRegulator],
     inkParts: 2,
     interval: [2.2, 4.2],
     tints: ['#fff0d2', '#ffc94f', '#8fe0c8', '#8cc4ff', '#ffa9a0', '#f2e7ff', '#ffd9a3', '#b8ecd9', '#c3dcff', '#ffc6bd'],
     muzzle: [0, 0.72, 0],
     badge: { at: [0, 0.34, 0.715], size: 0.24 },
-    pose(st, time, index, _tier, base, put) {
+    pose(st, time, index, tier, base, put) {
       put(0, base);
       const arc = 4 * st.kick * (1 - st.kick);
       // The lid chatters more and more as the next batch gets ready to pop.
       const chatter = windUp(st, 0.6) * 0.014 * Math.sin(time * 58 + index);
       const lift = arc * (st.lidSpin !== 0 ? 1.15 : 0.16);
       const landing = arrivingLid(st);
-      putLocal(base, put, 1, 0, 0.64 + Math.abs(chatter) + lift + landing.y, 0, arc * 0.32 + chatter * 2 + landing.rx, time * 0.1 + index, st.lidSpin * arc * 0.3 - chatter + landing.rz);
+      const lid = putLocal(base, put, 1, 0, 0.64 + Math.abs(chatter) + lift + landing.y, 0, arc * 0.32 + chatter * 2 + landing.rx, time * 0.1 + index, st.lidSpin * arc * 0.3 - chatter + landing.rz);
+      if (tier >= 1) putLocal(lid, put, 2, 0.38, 0.11, 0, 0, st.spin * 2, chatter * 6);
+      else put(2, HIDDEN);
     },
     fire(st, host, x, y, z, s) {
       const gag = host.rng.next() < 0.3;

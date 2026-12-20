@@ -5,6 +5,8 @@ import { PopcornSnow } from '../fx/snow.ts';
 import { SpriteKind } from '../fx/sprites.ts';
 import { addLightBeam } from '../fx/beam.ts';
 import { addToy, at, Kit, P, Pattern, smoothLatheSeam } from '../geometry/kit.ts';
+import { crest } from '../geometry/insignia.ts';
+import { M } from '../machines/common.ts';
 import { globals, lightGroup } from '../core/globals.ts';
 import { GLSL_LIGHT_PARS, GLSL_UTIL } from '../materials/glsl.ts';
 import { POPCORN_SHADING, popcornUniforms } from '../materials/popcorn.ts';
@@ -183,7 +185,9 @@ void main() {
   float small = smoothstep(0.16, 0.05, worley(grid * 3.3 + 7.0).x) * 0.55;
   float cityPattern = max(big, small);
   float snowEdge = fbm(d * 5.0);
-  gl_FragColor = vec4(ice, cityPattern, snowEdge, 1.0);
+  // Reuse the fourth channel for a fine relief map. It turns with the geography.
+  float relief = fbm(d * 38.0 + 11.2);
+  gl_FragColor = vec4(ice, cityPattern, snowEdge, relief);
 }
 `;
 
@@ -230,7 +234,8 @@ void main() {
   // Seamless cubemap lookup replaces ~16 static 3D gnoise + 2 static Worley calls per pixel.
   vec4 geo = textureCube(tPlanetGeo, d);
   vec4 aux = textureCube(tPlanetAux, d);
-  float height = geo.r;
+  float relief = aux.a - 0.5;
+  float height = geo.r + relief * 0.042;
   float peaksHeight = geo.g;
   float desertBase = geo.b;
   float meadow = geo.a;
@@ -249,22 +254,33 @@ void main() {
   ocean = mix(ocean, vec3(0.08, 0.62, 0.66), smoothstep(0.455, 0.5, height) * 0.8);
   // Land by climate: forest and meadow, a belt of dry country either side of the tropics.
   float desert = desertBase * inland;
-  vec3 ground = mix(vec3(0.13, 0.42, 0.2), vec3(0.36, 0.6, 0.26), meadow);
+  // Thin bands of breaking waves over the continental shelf.
+  float surf = smoothstep(0.45, 0.489, height) * (1.0 - smoothstep(0.49, 0.503, height));
+  ocean += vec3(0.22, 0.36, 0.32) * surf * (0.5 + 0.5 * cos(height * 346.0 - uTime * 1.5)) * (1.0 - smoothstep(0.003, 0.012, hw));
+  vec3 ground = mix(vec3(0.036, 0.23, 0.145), vec3(0.33, 0.61, 0.19), meadow + relief * 0.32);
   ground = mix(ground, vec3(0.8, 0.64, 0.36), desert);
   ground = mix(ground, vec3(0.48, 0.4, 0.38), peaks * 0.8);
   ground = mix(ground, vec3(0.95, 0.96, 1.0), smoothstep(0.69, 0.74, height) * 0.9);
   ground = mix(ground, vec3(0.96, 0.87, 0.64), beach);
   vec3 albedo = mix(mix(ocean, ground, land), vec3(0.92, 0.96, 1.0), ice);
-  float gloss = mix(0.86, 0.1, max(land, ice));
+  // Painted graticule: meridians converge around the miniature city at the pole.
+  vec2 atlas = vec2(atan(d.z, d.x), asin(clamp(d.y, -1.0, 1.0))) * 3.8197186;
+  vec2 lineWidth = max(fwidth(atlas), vec2(0.001));
+  vec2 grid = 1.0 - smoothstep(vec2(0.0), lineWidth * 1.25 + 0.003, abs(fract(atlas + 0.5) - 0.5));
+  grid *= 1.0 - smoothstep(vec2(0.024), vec2(0.09), lineWidth);
+  albedo += vec3(0.14, 0.23, 0.28) * max(grid.x, grid.y) * (1.0 - land) * (1.0 - ice);
+  albedo *= 1.0 + relief * 0.5 * land;
+  float gloss = mix(0.78, 0.1, max(land, ice));
 
   vec3 cloudP = d * 3.4 + vec3(uTime * 0.03, 0.0, uTime * 0.018);
   float cloudShape = fbm(cloudP) + gnoise(cloudP * 3.1) * 0.06 + gnoise(cloudP * 7.3) * 0.025;
   float cw = fwidth(cloudShape) * 0.5;
-  float cloud = smoothstep(0.54 - cw, 0.68 + cw, cloudShape);
+  float cloud = smoothstep(0.56 - cw, 0.665 + cw, cloudShape);
   // Clouds throw a soft shadow onto the ground beneath them.
   float cloudShade = smoothstep(0.54, 0.66, fbm(cloudP + uSunDir * 0.12));
   albedo *= 1.0 - cloudShade * 0.32;
-  albedo = mix(albedo, vec3(0.98), cloud * 0.85);
+  vec3 vapor = mix(vec3(0.48, 0.69, 0.88), vec3(1.08, 1.03, 0.94), smoothstep(0.57, 0.69, cloudShape - cloudShade * 0.055));
+  albedo = mix(albedo, vapor, cloud * 0.82);
   gloss = mix(gloss, 0.08, cloud);
 
   vec3 N = normalize(vNormal);
@@ -273,7 +289,7 @@ void main() {
   float dist = length(toCam);
   vec3 V = toCam / dist;
   // Relief on land: ranges catch the light on one side and fall into shade on the other.
-  N = bumpBy(N, height * 0.55 * land * (1.0 - cloud) * (1.0 - ice));
+  N = bumpBy(N, (height * 1.32 + relief * 0.046) * land * (1.0 - cloud) * (1.0 - ice));
   // Small moving waves break the sun's reflection on the sea into a glinting path.
   float wet = smoothstep(0.15, 0.55, dot(Ng, V)) * (1.0 - land) * (1.0 - cloud) * (1.0 - ice);
   float waves = wet > 0.001 ? gnoise(d * 90.0 + vec3(uTime * 0.25, 0.0, uTime * 0.18)) + gnoise(d * 170.0 - vec3(0.0, uTime * 0.3, 0.0)) * 0.35 : 0.0;
@@ -398,6 +414,26 @@ function* craterGeometry(): Generator<void, THREE.BufferGeometry, void> {
     emissiveFn: () => lava * 0.82,
     ao: (p) => 0.74 + 0.26 * smooth(sphereY(s), r, p.y),
   });
+  // At planetary scale the very first saucepan returns as a caldera.
+  for (const radius of [6.12, 6.58]) {
+    kit.add(P.torus(radius, 0.126, 8, 96), { ...M.brass, matrix: at(0, coneY(radius) + 0.18, 0, [Math.PI / 2, 0, 0]) });
+  }
+  for (let n = 0; n < 20; ++n) {
+    const a = n * Math.PI * 0.1;
+    const anchor = at(Math.sin(a) * 6.36, coneY(6.36) + 0.2, Math.cos(a) * 6.36, [0, a, 0]);
+    kit.add(P.box(0.46, 0.29, 0.94, 0.12, 2), { ...M.iron, matrix: anchor.clone().multiply(at(0, 0, 0, [0.57, 0, 0])) });
+    kit.add(P.sphere(0.132, 8, 6), { ...M.coal, matrix: anchor.multiply(at(0, 0.16, 0)) });
+  }
+  yield;
+  crest(kit, at(0, coneY(8.1) + 0.42, 8.1, [-0.625, 0, 0], 1.36));
+  for (const side of [-1, 1]) {
+    const pipes = [6.42, 7.96, 9.8, 10.8, 12.35].map((radius, j) => {
+      const a = side * (0.5 + 0.035 * j);
+      return new THREE.Vector3(Math.sin(a) * radius, coneY(radius) + 0.26, Math.cos(a) * radius);
+    });
+    kit.add(P.tube(pipes, 0.134, 22, 8), M.copper);
+    for (const p of pipes) kit.add(P.sphere(0.228, 10, 8), { ...M.brass, matrix: at(...p.toArray()) });
+  }
   // Scattered angular basalt boulders resting around the caldera base skirt.
   for (let b = 0; b < 14; b += 1) {
     const a = (b / 14) * Math.PI * 2 + 0.22;
@@ -415,15 +451,28 @@ function* craterGeometry(): Generator<void, THREE.BufferGeometry, void> {
 
 function moonGeometry(): THREE.BufferGeometry {
   const kit = new Kit();
-  kit.add(P.sphere(MOON_R, 44, 30), {
-    color: '#fff1c4',
-    gloss: 0.1,
-    colorFn: (p, _n, out) => {
-      const x = p.x / MOON_R;
-      const y = p.y / MOON_R;
-      const crater = Math.max(0, 1 - Math.hypot(x - 0.28, y - 0.32) / 0.28) * 0.2 + Math.max(0, 1 - Math.hypot(x + 0.34, y + 0.14) / 0.2) * 0.2 + Math.max(0, 1 - Math.hypot(x - 0.16, y + 0.46) / 0.15) * 0.18;
-      out.multiplyScalar(1 - crater);
-    },
+  // Sculpt actual basins and a raised lip on the moon's face. Preserve the back
+  // and the top of the sphere where the astronaut and flag are planted.
+  const impact = [[0.28, 0.32, 0.27], [-0.34, -0.14, 0.205], [0.16, -0.46, 0.146],
+    [0.59, -0.13, 0.12], [-0.43, 0.42, 0.1], [-0.076, 0.064, 0.08]] as const;
+  const moon = new THREE.SphereGeometry(MOON_R, 96, 60);
+  const position = moon.getAttribute('position');
+  const point = new THREE.Vector3();
+  for (let j = 0; j < position.count; ++j) {
+    point.fromBufferAttribute(position, j).divideScalar(MOON_R);
+    if (point.z < 0.38) continue;
+    let depth = 0;
+    for (const [x, y, size] of impact) {
+      const d = Math.hypot(point.x - x, point.y - y) / size;
+      const rim = 1 - smooth(0.04, 0.25, Math.abs(d - 0.93));
+      depth += size * (0.32 * (1 - smooth(0.42, 0.95, d)) - 0.095 * rim);
+    }
+    position.setXYZ(j, ...point.multiplyScalar(MOON_R * (1 - depth)).toArray());
+  }
+  moon.computeVertexNormals();
+  kit.add(moon, {
+    color: '#fff1c4', gloss: 0.16,
+    colorFn: (p, _n, out) => out.multiplyScalar(0.54 + 0.46 * smooth(0.946, 1, p.length() / MOON_R)),
   });
   return kit.build();
 }
@@ -467,8 +516,23 @@ void main() {
   float n2 = sfbm(d * 4.2 + 7.0);
   col += vec3(0.32, 0.08, 0.42) * smoothstep(0.48, 0.85, n) * 0.22;
   col += vec3(0.04, 0.2, 0.32) * smoothstep(0.55, 0.9, n2) * 0.16;
-  float band = exp(-pow(dot(d, normalize(vec3(0.3, 1.0, 0.45))) * 3.2, 2.0));
-  col += vec3(0.22, 0.17, 0.34) * band * (0.2 + 0.5 * n2);
+  // A tilted galactic plane crosses the play camera and opens out behind the moon.
+  float axis = dot(d, normalize(vec3(-0.38, 1.0, -0.11))) + (n2 - 0.5) * 0.18;
+  float band = exp(-axis * axis * 59.0);
+  col += mix(vec3(0.02, 0.21, 0.53), vec3(0.44, 0.065, 0.27), n) * band * (0.15 + 0.86 * n2);
+  // Project the nearby stars onto the dome. A plane of scattered points, unlike
+  // a slice through volume noise, stays legible at final camera distance.
+  vec2 field = vec2(atan(d.z, d.x), asin(clamp(d.y, -1.0, 1.0))) * 66.845076;
+  vec2 id = floor(field);
+  vec2 random = hash22(id);
+  vec2 uv = abs(fract(field) - (0.22 + random * 0.56));
+  float radius = 0.027 + 0.036 * random.y;
+  float aa = max(0.012, min(0.12, length(fwidth(field)) * 0.42));
+  float point = 1.0 - smoothstep(radius - aa, radius + aa, length(uv));
+  float crossStar = 1.0 - smoothstep(0.09, 0.2, max(uv.x, uv.y) + min(uv.x, uv.y) * 5.5);
+  float blink = 0.78 + 0.22 * sin(uTime * 1.9 + random.y * 72.0);
+  col += mix(vec3(0.58, 0.8, 1.0), vec3(1.0, 0.76, 0.39), random.y)
+    * (point + crossStar * step(0.977, random.x) * 1.75) * step(0.78 - 0.32 * band, random.x) * blink * 1.75;
   col += starLayer(d, 70.0, 0.06, 0.0);
   col += starLayer(d, 150.0, 0.05 + band * 0.12, 31.0) * 0.6;
   gl_FragColor = vec4(col, 1.0);
@@ -489,7 +553,8 @@ function spaceMesh(): THREE.Mesh {
     }),
   );
   mesh.frustumCulled = false;
-  mesh.renderOrder = -1;
+  // Let opaque surfaces reject the expensive star field at early depth test.
+  mesh.renderOrder = 1;
   return mesh;
 }
 
@@ -1155,12 +1220,14 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
       const heat = smooth(HEAT_START, POP_AT - 0.75, t);
       setBeams(popped ? 0 : heat * 0.5);
       if (!popped) {
-        const tremble = heat * heat * 0.9;
+        // Hold the moon still for the silence in the score before it bursts.
+        const tremble = heat * heat * 0.9 * (1 - smooth(POP_AT - 0.75, POP_AT - 0.45, t));
         const swell = 1 + heat * heat * 0.42;
         moon.position.lerpVectors(MOON_PLAY, MOON_HOME, easeInOutCubic(clamp01(t / MOON_GLIDE)));
         moon.position.x += Math.sin(t * 61) * tremble;
         moon.position.y += Math.cos(t * 53) * tremble;
-        moon.scale.setScalar(swell);
+        const squeeze = 0.16 * smooth(POP_AT - 0.32, POP_AT - 0.09, t);
+        moon.scale.set(swell / Math.sqrt(1 - squeeze), swell * (1 - squeeze), swell / Math.sqrt(1 - squeeze));
         if (t >= POP_AT) {
           popped = true;
           moon.visible = false;
@@ -1308,7 +1375,7 @@ export const earthSpec: SceneSpec = {
       grade: { exposure: 1.03, contrast: 1.09, saturation: 1.08, vignette: 0.42, bloom: 0.92, shadowTint: '#eaeeff', highlightTint: '#fff8ee', aoTint: '#08082a' },
     },
   },
-  tiltShift: 0.35,
+  tiltShift: 0.19,
   grade: {
     exposure: 1.02,
     contrast: 1.08,
@@ -1326,7 +1393,7 @@ export const earthSpec: SceneSpec = {
   },
   close: { target: new THREE.Vector3(0, 3, 0), distance: 0.34, lift: 12 },
   focusPoint: new THREE.Vector3(0, 0, 8),
-  focusRange: 70,
+  focusRange: 90,
   aoRadius: 2,
   // No reflective floor in space: disable SSR completely on Earth.
   reflections: false,

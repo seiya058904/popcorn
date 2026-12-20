@@ -152,17 +152,28 @@ export function createFlakeGeometry(shape: number, detail: number): THREE.Buffer
     const wrinkle =
       Math.pow(blister, 2) * (mushroom ? 0.22 : 0.17) - 0.05 + (valueNoise3(dir.x * 11 + seed, dir.y * 11, dir.z * 11) - 0.5) * (mushroom ? 0.09 : 0.06) + crinkle;
     const hullDot = dot(dir, hull);
-    const core = hullDot <= 0.87 ? 0 : smooth(0.87, 0.97, hullDot) * (0.65 + 0.35 * valueNoise3(dir.x * 16, dir.y * 16 + seed, dir.z * 16));
+    // Two torn half-shells curl away from a pale split down the germ.
+    const across = dot(dir, side);
+    const through = dot(dir, face);
+    const seam = Math.abs(through + nx * 0.15);
+    const hullPatch = smooth(0.7, 0.91, hullDot + 0.06 * ny - across * across * 0.32);
+    const core = hullPatch * smooth(0.018, 0.14, seam) * (0.78 + 0.22 * blister);
     // A mushroom is a round head: its lobes are pulled in toward one even ball.
-    const body = mushroom ? 0.42 + 0.58 * field : 0.27 + 0.8 * field;
+    // A puff rolls back on itself at the join. Keep a substantial central pad even
+    // on the most open butterflies, so their wings don't taper into needles.
+    const cleft = 1 - smooth(0, 0.19, best - second);
+    const fold = cleft * smooth(0.2, 0.64, second);
+    const body = mushroom ? 0.52 + 0.51 * field : 0.39 + 0.71 * field;
     let radius = body + wrinkle * smooth(0.25, 0.6, field);
     radius *= 1 - (mushroom ? 0.18 : 0.34) * smooth(0.6, 0.98, hullDot);
-    pos.setXYZ(i, dir.x * radius, dir.y * radius, dir.z * radius);
+    radius += core * 0.115 - fold * (mushroom ? 0.044 : 0.086);
+    // Bend the tips out around the hull. This shear is shared by hero and pile meshes.
+    const roll = (mushroom ? 0.04 : 0.18) * field * (across * across - through * through * 0.48);
+    pos.setXYZ(i, dir.x * radius + hull.x * roll, dir.y * radius + hull.y * roll, dir.z * radius + hull.z * roll);
 
     // Folds between lobes and low valleys both toast darker; butterfly wings get slightly deeper crease contrast.
-    const fold = 1 - smooth(0, mushroom ? 0.16 : 0.195, best - second);
     const valley = 1 - smooth(0.22, 0.62, field);
-    shade[i * 4] = Math.min(1, Math.max(fold * smooth(0.1, 0.5, best) * (mushroom ? 0.82 : 0.88), valley * 0.92));
+    shade[i * 4] = Math.min(1, Math.max(cleft * smooth(0.1, 0.5, best) * (mushroom ? 0.86 : 0.98), valley * 0.92));
     shade[i * 4 + 1] = core;
     shade[i * 4 + 2] = field;
     // Where along the kernel this point lies, crown 0 to tip 1, for the kernel's own colouring.
@@ -171,8 +182,6 @@ export function createFlakeGeometry(shape: number, detail: number): THREE.Buffer
     // Kernel: a plump, smooth popping-corn grain — rounded broad crown tapering gently to a short
     // blunt tip cap without a pinched lightbulb neck, fuller front-to-back with a faint embryo dimple.
     const axial = hullDot;
-    const across = dot(dir, side);
-    const through = dot(dir, face);
     const taper = smooth(-0.62, 0.96, axial);
     const width = 0.525 * (1 - 0.34 * taper);
     const depth = width * (0.82 - 0.08 * taper);
@@ -180,7 +189,7 @@ export function createFlakeGeometry(shape: number, detail: number): THREE.Buffer
     const tip = 0.052 * Math.pow(Math.max(0, axial), 5);
     // Slightly flattened crown with a subtle dried-kernel crown dimple and a gentle germ groove on one face.
     const crown = 1 - 0.06 * smooth(-0.76, -1, axial);
-    const germ = 0.032 * smooth(0.25, 0.85, through) * smooth(-0.35, 0.2, axial) * (1 - smooth(0.25, 0.78, axial)) * (1 - smooth(0.15, 0.6, Math.abs(across)));
+    const germ = 0.065 * smooth(0.25, 0.85, through) * smooth(-0.35, 0.2, axial) * (1 - smooth(0.25, 0.78, axial)) * (1 - smooth(0.15, 0.6, Math.abs(across)));
     const dent = 0.01 * Math.sin(dir.x * 7 + seed) * Math.sin(dir.z * 6);
     const kernelRadius = ellipse * crown + tip - germ + dent;
     kernel[i * 3] = dir.x * kernelRadius;

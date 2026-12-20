@@ -5,6 +5,7 @@ import type { Stage } from '../core/stage.ts';
 import { SpriteKind } from '../fx/sprites.ts';
 import { addLightBeam } from '../fx/beam.ts';
 import { addToy, at, Kit, P, Pattern } from '../geometry/kit.ts';
+import { swag, star } from '../geometry/insignia.ts';
 import { blendSky, skyMaterial, skyUniforms, type SkyLook } from '../materials/sky.ts';
 import { toyMaterials } from '../materials/toy.ts';
 import type { SceneContext, SceneBuild, SceneSpec, UnitSlot } from './types.ts';
@@ -22,8 +23,8 @@ const RADIO_AT = new THREE.Vector3(-10.4, GROUND, 9.2);
 const noteColor = new THREE.Color(2, 1.6, 0.9);
 
 const C = {
-  wall: '#e39aa2',
-  wallAlt: '#dc8f99',
+  wall: '#92bfbe',
+  wallAlt: '#83b4b6',
   wainscot: '#f0dcb8',
   trim: '#fff0d4',
   floorA: '#5a3450',
@@ -80,6 +81,14 @@ function* addRoom(kit: Kit): Generator<void, void, void> {
       matrix: at(i * 2.4, 6.4, -17.5),
     });
   }
+  // A screen-printed wallpaper repeat, kept behind the window and cupboard fronts.
+  const floret = star(4, 0.32);
+  for (let x = -11; x <= 11; x++) {
+    for (let j = 0; j < 7; ++j) {
+      const y = 0.5 + j * 2 + (x & 1);
+      kit.add(floret, { color: '#d3e3c6', gloss: 0.08, outline: 0, detail: 1, matrix: at(x * 2.4, y, -17.33, [0, 0, 0], [0.135, 0.27, 0.01]) });
+    }
+  }
   // Wainscot and rails.
   kit.add(P.box(74, 4.6, 0.3, 0.05, 1), { color: C.wainscot, gloss: 0.3, pattern: Pattern.Wood, outline: 0, matrix: at(0, GROUND + 2.3, -17.3) });
   kit.add(P.box(74, 0.26, 0.42, 0.08, 2), { color: C.trim, gloss: 0.45, outline: 0.6, matrix: at(0, GROUND + 4.72, -17.2) });
@@ -89,6 +98,18 @@ function* addRoom(kit: Kit): Generator<void, void, void> {
 }
 
 function addTable(kit: Kit): void {
+  const gold = { color: '#ffc565', gloss: 0.85, metal: 0.72, outline: 0 };
+  for (const [radius, y, gauge] of [[5.15, -0.31, 0.066], [0.606, -4.1, 0.088], [0.57, -1.6, 0.074], [1.98, -5.12, 0.072]] as const) {
+    kit.add(P.torus(radius, gauge, 7, 64), { ...gold, matrix: at(0, y, 0, [Math.PI / 2, 0, 0]) });
+  }
+  // Layered pie-crust edge around the rotating pattern on the table.
+  for (let n = 0; n < 32; n++) {
+    const a = n * Math.PI / 16;
+    kit.add(P.sphere(0.55, 12, 8), {
+      color: n % 2 ? '#13847c' : C.cream, gloss: 0.36, pattern: Pattern.Fabric, outline: 0,
+      matrix: at(Math.sin(a) * 5.055, -0.31, Math.cos(a) * 5.055, [0, a, 0], [1.02, 0.88, 0.21]),
+    });
+  }
   kit.add(P.puck(5.1, 5.2, 0.34, 72, 0.1), {
     color: C.cream,
     gloss: 0.7,
@@ -269,12 +290,34 @@ function addWindow(kit: Kit): void {
   kit.add(P.box(0.4, h + 0.4, 0.5, 0.12, 2), { ...frame, matrix: at(x + w / 2 + 0.1, y, -17) });
   kit.add(P.box(0.18, h, 0.26, 0.05, 1), { ...frame, matrix: at(x, y, -17.05) });
   kit.add(P.box(w, 0.18, 0.26, 0.05, 1), { ...frame, matrix: at(x, y + 0.3, -17.05) });
+  // Soft linen gathered on a rail, loosely tied back just above the sill.
+  const red = { color: '#b62b38', gloss: 0.16, pattern: Pattern.Fabric, sheen: 0.45, outline: 0 };
+  const piping = { color: C.cream, gloss: 0.3 };
+  for (const side of [-1, 1]) {
+    const pin = x + side * (w / 2 - 0.28);
+    for (let i = -2; i <= 2; i++) {
+      const pleat = new THREE.Vector3();
+      const shape = new THREE.PlaneGeometry(0.58, h, 6, 12);
+      const position = shape.getAttribute('position');
+      for (let j = 0; j < position.count; j++) {
+        pleat.fromBufferAttribute(position, j);
+        const t = pleat.y / h + 0.5;
+        const spread = 0.33 + 1.62 * Math.abs(t - 0.36);
+        position.setXYZ(j, (pleat.x + i * 0.55) * spread + side * (0.32 - spread * 0.48),
+          pleat.y + Math.sin(i * 2) * 0.07, spread * 0.19 * Math.cos(pleat.x * 10));
+      }
+      shape.computeVertexNormals();
+      kit.add(shape, { ...red, matrix: at(pin, y, -16.34) });
+    }
+    kit.add(P.box(1.13, 0.29, 0.42, 0.14, 2), { ...piping, matrix: at(pin + side * 0.13, y - 0.91, -16.32, [0, 0, side * 0.12]) });
+    swag(kit, at(x + side * 2.4, y + h / 2 + 0.38, -16.04), 4.88, 1.45, red, piping);
+  }
   // Scalloped valance.
   for (let i = -5; i <= 5; i += 1) {
     kit.add(P.sphere(0.56, 14, 10), {
       color: i & 1 ? C.butter : C.cream,
       gloss: 0.15,
-      matrix: at(x + i * 0.92, y + h / 2 - 0.25, -16.75, [0, 0, 0], [1, 0.88, 0.45]),
+      matrix: at(x + i * 0.92, y + h / 2 + 0.37, -16.41, [0, 0, 0], [1, 0.88, 0.45]),
     });
   }
 }
@@ -395,10 +438,20 @@ function bowlGeometry(): THREE.BufferGeometry {
   );
   kit.add(P.lathe([[o + 0.03, r - 0.05], [o + 0.1, r + 0.02], [o + 0.03, r + 0.08], [i, r + 0.06], [i - 0.03, r - 0.05]], 84, 0.03), { color: C.cream, gloss: 0.9 });
   kit.add(P.lathe([[i, r], [i - 0.25, f + 0.5], [i - 0.8, f], [0, f]], 84, 0.2), { color: C.navy, gloss: 0.4, outline: 0, ao: (p) => 0.4 + 0.6 * smooth(f, r, p.y) });
+  // Inlaid porcelain, with a narrow gilt foot and a fan of painted petals.
+  for (const [radius, y] of [[1.345, 0.34], [2.148, 1.758], [2.209, 1.933]] as const) {
+    kit.add(P.torus(radius, 0.036, 7, 72), { color: '#ffbf56', metal: 0.68, gloss: 0.8, outline: 0, matrix: at(0, y, 0, [Math.PI / 2, 0, 0]) });
+  }
+  const petal = star(4, 0.4);
+  for (let n = 0; n < 16; ++n) {
+    const a = (n + 0.5) * Math.PI / 8;
+    const pose = at(1.99 * Math.sin(a), 1.27, 1.99 * Math.cos(a), [0, a, 0]);
+    kit.add(petal, { color: '#fff0b3', gloss: 0.65, outline: 0, matrix: pose.multiply(at(0, 0, 0, [0.32, 0, 0], [0.23, 0.36, 0.13])) });
+  }
   // Painted dots around the belly.
   for (let n = 0; n < 16; n += 1) {
     const a = (n / 16) * Math.PI * 2;
-    kit.add(P.sphere(0.13, 10, 7), { color: C.cream, gloss: 0.8, outline: 0, matrix: at(Math.cos(a) * 1.87, 1.25, Math.sin(a) * 1.87, [0, -a, 0], [0.3, 1, 1]) });
+    kit.add(P.sphere(0.13, 10, 7), { color: C.cream, gloss: 0.8, outline: 0, matrix: at(Math.cos(a) * 1.97, 1.25, Math.sin(a) * 1.97, [0, -a, 0], [0.3, 1, 1]) });
   }
   return kit.build();
 }
@@ -796,7 +849,7 @@ export const kitchenSpec: SceneSpec = {
   },
   story: {
     mid: {
-      light: { sunDir: [0.46, 0.86, 0.4], sunColor: '#ffe4c4', sunIntensity: 1.32, shadeTint: '#5a3f7a', sky: '#c79ad0', skyIntensity: 0.25, ground: '#d88a60', groundIntensity: 0.17, rim: '#ffb070', rimIntensity: 0.72, rimDir: [-0.6, 0.3, -0.72], fog: '#3a1a2c', fogRange: [66, 130], pool: [0, 0, 1, 15], poolFloor: 0.55 },
+      light: { sunDir: [0.78, 0.82, 0.22], sunColor: '#ffe0ba', sunIntensity: 1.26, shadeTint: '#5a3f7a', sky: '#c79ad0', skyIntensity: 0.25, ground: '#d88a60', groundIntensity: 0.17, rim: '#ffb070', rimIntensity: 0.72, rimDir: [-0.6, 0.3, -0.72], fog: '#3a1a2c', fogRange: [66, 130], pool: [0, 0, 1, 15], poolFloor: 0.55 },
       grade: { exposure: 1, contrast: 1.05, saturation: 1.08, vignette: 0.34, bloom: 0.62, shadowTint: '#fff2f2', highlightTint: '#fff4e4', aoTint: '#2a0f22' },
     },
     late: {

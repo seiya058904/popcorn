@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { argValue, startHarness } from './lib/harness.ts';
+import { argValue, hasFlag, startHarness } from './lib/harness.ts';
 import { qa, totalAt } from './shot-presets.ts';
 
 /**
- * Close-up review of every machine: one copy, four views across its front, on a sheet per machine.
- * Usage: node tools/turntable.ts [--only=pan,cart] [--owned=26] [--size=800x600]
+ * Close-up review of every machine: one copy, four views across its front or back, on a sheet per machine.
+ * Usage: node tools/turntable.ts [--only=pan,cart] [--owned=26] [--size=800x600] [--rear] [--out=dir]
  * --owned sets how many are bought, which decides the milestone trim on show.
  */
 const MACHINES = [
@@ -27,10 +27,11 @@ const MACHINES = [
   ['typhoon', 14, 4],
 ] as const;
 
+const heading = hasFlag('rear') ? Math.PI : 0;
 const only = argValue('only')?.split(',');
 const owned = Number(argValue('owned') ?? 26);
 const [width, height] = (argValue('size') ?? '800x600').split('x').map(Number);
-const outDir = join('artifacts', 'turntable');
+const outDir = argValue('out') ?? join('artifacts', 'turntable');
 mkdirSync(outDir, { recursive: true });
 
 const harness = await startHarness();
@@ -42,16 +43,20 @@ try {
     await qa(
       page,
       (api, value: { stage: number; unit: number; owned: number; total: number }) => {
-        api.set({ stage: value.stage, totalEarned: value.total, popcorn: 1e24 });
+        // A hundred machines can break out before the inspection starts.
+        const sim = api.game.sim as unknown as { checkStage(): void };
+        sim.checkStage = () => { api.game.sim.state.totalEarned = value.total; };
+        api.set({ stage: value.stage, totalEarned: value.total, popcorn: 1e30 });
         api.advance(0.2);
         api.buy(value.unit, value.owned);
         api.set({ popcorn: 0 });
         api.advance(3.6);
+        if (api.game.world.current?.spec.id !== value.stage) throw new Error('Wrong machine scene');
       },
       { stage, unit, owned, total: totalAt(stage, 0.02) },
     );
     const files: string[] = [];
-    // Machines stand against walls and beside the heap, so the views sweep across the front.
+    // Sweep both flanks with the same camera height and distance.
     for (let side = 0; side < 4; side += 1) {
       await qa(
         page,
@@ -59,7 +64,7 @@ try {
           api.viewMachine(value.kind, value.angle);
           api.advance(1 / 60);
         },
-        { kind, angle: [-1.05, -0.35, 0.35, 1.05][side]! },
+        { kind, angle: heading + [-1.05, -0.35, 0.35, 1.05][side]! },
       );
       const file = join(outDir, `${kind}-${side}.png`);
       await page.screenshot({ path: file, animations: 'disabled' });

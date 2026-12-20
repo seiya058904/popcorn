@@ -470,14 +470,20 @@ export class SceneRuntime {
     const x = this.spec.pile.centerX;
     const z = this.spec.pile.centerZ;
     const top = this.pile.heightAt(x, z) + 0.2 * k;
+    if (this.calmEntrances) {
+      this.sprites.spawn({ x, y: top, z, sizeStart: k, sizeEnd: 1.25 * k, life: 0.32, color: tierColor(tier, hue, burstColor), alpha: 0.42, additive: 1, kind: SpriteKind.Ring });
+      return;
+    }
     const rings = tier >= 4 ? 3 : tier >= 3 ? 2 : 1;
     for (let i = 0; i < rings; i += 1) {
       this.sprites.spawn({ x, y: top, z, sizeStart: (0.5 + i * 0.3) * k, sizeEnd: (2 + power + i * 0.8) * k, life: 0.42 + i * 0.08, color: tierColor(tier, hue + i / 3, burstColor), alpha: 0.75, additive: 1, kind: SpriteKind.Ring });
     }
+    // A turning crown of six spokes. Each new tier adds a lower arc on each spoke.
     for (let i = 0; i < (tier - 1) * 6; i += 1) {
-      const a = this.rng.range(0, Math.PI * 2);
-      const speed = this.rng.range(2.5, 5) * k;
-      this.sprites.spawn({ x, y: top, z, vx: Math.cos(a) * speed, vy: this.rng.range(3, 6) * k, vz: Math.sin(a) * speed, gravity: 12 * k, drag: 0.8, sizeStart: 0.12 * k, sizeEnd: 0.04 * k, life: this.rng.range(0.45, 0.75), color: tierColor(tier, hue + i / 7, burstColor), alpha: 1.2, additive: 1, kind: SpriteKind.Spark });
+      const arc = Math.floor(i / 6);
+      const a = hue * Math.PI * 2 + i * Math.PI / 3 + arc * 0.24 + this.rng.range(-0.06, 0.06);
+      const speed = (this.rng.range(2.8, 3.4) + arc * 0.86) * k;
+      this.sprites.spawn({ x, y: top, z, vx: Math.cos(a) * speed, vy: (this.rng.range(5, 5.8) - arc) * k, vz: Math.sin(a) * speed, gravity: 12 * k, drag: 0.8, sizeStart: 0.12 * k, sizeEnd: 0.04 * k, life: this.rng.range(0.45, 0.75), color: tierColor(tier, hue + i / 6, burstColor), alpha: 1.2, additive: 1, kind: arc === 0 ? SpriteKind.Star : SpriteKind.Spark });
     }
     for (let i = 0; i < 4 + power * 2; i += 1) this.popFromVessel(k);
   }
@@ -528,12 +534,13 @@ export class SceneRuntime {
   }
 
   /** QA: shows one copy of a machine alone and says where it is. */
-  isolateMachine(kind: UnitKindName): ReturnType<UnitRig['firstCopy']> {
+  isolateMachine(kind: UnitKindName) {
+    if (!__QA__) return null;
     for (const [other, rig] of this.rigs) {
       if (other === kind) rig.keepOnlyFirst();
       else rig.hide();
     }
-    return this.rigs.get(kind)?.firstCopy() ?? null;
+    return this.rigs.get(kind)?.inspectionFrame() ?? null;
   }
 
   /** `animate` when something was just bought, rather than a save loaded. */

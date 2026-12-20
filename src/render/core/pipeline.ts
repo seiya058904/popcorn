@@ -177,6 +177,8 @@ uniform vec3 uTilt;
 // the player's machines live there. Above and below a band across the picture, whatever is off the
 // focus distance goes soft sooner, the way a tilted lens makes a real place look like a model.
 float cocAt(float z, vec2 uv) {
+  // A depthless backdrop (the star field) has no surface to defocus.
+  if (z >= uNearFar.y * 0.999) return 0.0;
   float d = z - uFocus;
   float depth = clamp(((d > 0.0 ? d : -d * 0.45) - uRange * 0.35) / uRange, 0.0, 1.0);
   if (uTilt.x <= 0.0) return depth;
@@ -288,7 +290,9 @@ void main() {
   }
   vec2 border = min(uv, 1.0 - uv);
   float fade = found * smoothstep(0.0, 0.07, min(border.x, border.y)) * (1.0 - smoothstep(0.55, 1.0, travelled / (uRange * 1.9)));
-  gl_FragColor = vec4(min(textureLod(tColor, uv, 0.0).rgb, vec3(6.0)), mask * fade);
+  // Premultiply before bilinear filtering. Misses must not leak the ray's last sample.
+  float weight = mask * fade;
+  gl_FragColor = vec4(min(textureLod(tColor, uv, 0.0).rgb, vec3(6.0)) * weight, weight);
 }
 `;
 
@@ -508,8 +512,7 @@ void main() {
     mirror += texture2D(tReflect, uv + uMirrorPixel * vec2(-1.6, -0.7)) * 0.18;
     mirror += texture2D(tReflect, uv + uMirrorPixel * vec2(0.7, -2.4)) * 0.18;
     mirror += texture2D(tReflect, uv + uMirrorPixel * vec2(-0.7, 2.4)) * 0.18;
-    float amount = clamp(mirror.a, 0.0, 1.0);
-    if (amount > 0.001) col = mix(col, mirror.rgb / max(mirror.a, 0.001) * amount + col * (1.0 - amount), amount);
+    col = col * (1.0 - mirror.a) + mirror.rgb;
   }
   if (uHasAo > 0.5) {
     float ao = mix(1.0, aoAt(uv, baseZ), uAoStrength);

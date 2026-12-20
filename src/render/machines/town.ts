@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { star } from '../geometry/insignia.ts';
 import { SIGN_TEXT } from '../../content/signs.ts';
 import { at, glassCase, Kit, M, P, paint, Pattern, puffs, putIf, putLocal, rod, smooth, V, windUp, type UnitDef } from './common.ts';
 import { CINEMA_TOP } from './entrances.ts';
@@ -54,6 +55,15 @@ function cinemaBody(): THREE.BufferGeometry {
     kit.add(P.sphere(0.055, 8, 6), { ...M.brass, matrix: at(side * 1.18, 3.66, 0.1) });
   }
   kit.add(P.lathe([[0, 0], [0.24, 0], [0.16, 0.14], [0.05, 0.22], [0, 0.32]], 12, 0.025, 1), { ...M.brass, matrix: at(0, 3.8, 0.1) });
+  // Matching fins on the miniature palace and its counter machines.
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; ++i) {
+      const x = side * (1.194 + i * 0.088);
+      kit.add(P.box(0.103, 1.03 - i * 0.18, 0.32, 0.042, 2), { ...M.navy, matrix: at(x, 3.221, 0.09) });
+      kit.add(P.capsule(0.025, 0.82 - i * 0.18, 3, 7), { ...M.glow, matrix: at(x, 3.221, 0.246) });
+    }
+    kit.add(star(4, 0.44), { ...M.bulb, matrix: at(0.551 * side, 3.655, 0.229, [0, 0, 0], 0.117) });
+  }
   // Striped paper bags hanging ready on a brass rail at the side.
   rod(kit, V(1.17, 1.16, -0.45), V(1.17, 1.16, 0.45), 0.014, M.brass, 5);
   for (const z of [-0.3, 0, 0.3]) {
@@ -105,9 +115,18 @@ function truckBody(): THREE.BufferGeometry {
   kit.add(P.box(3.76, 0.1, 1.86, 0.03, 1), { ...M.brass, matrix: at(-0.5, 2.58, 0) });
   kit.add(P.box(3.76, 0.08, 1.8, 0.025, 1), { ...M.brass, matrix: at(-0.5, 0.82, 0) });
   kit.add(P.slab(1.9, 0.86, 0.04), { ...M.dark, matrix: at(-0.45, 1.78, 0.865) });
-  kit.add(P.slab(1.74, 0.72, 0.02), { color: '#ffd28d', emissive: 0.6, outline: 0, fixedColor: true, matrix: at(-0.45, 1.78, 0.872) });
+  kit.add(P.slab(1.74, 0.72, 0.02), { color: '#ffd28d', emissive: 0.6, outline: 0, fixedColor: true, matrix: at(-0.45, 1.78, 0.889) });
   puffs(kit, -0.45, 1.46, 0.92, 0.72, 0.06, 7, 0.12, 4);
   kit.add(P.box(2.06, 0.06, 0.26, 0.02, 1), { ...M.steel, matrix: at(-0.45, 1.34, 1) });
+  // A tiny soda counter in the serving hatch. Keep the lip of each cup open.
+  for (let n = 0; n < 3; ++n) {
+    const x = -1.11 + n * 0.22;
+    kit.add(P.lathe([[0, 0], [0.072, 0], [0.1, 0.276], [0.081, 0.276], [0.06, 0.052], [0, 0.05]], 12, 0.007, 1), {
+      ...(n % 2 ? M.red : M.teal), matrix: at(x, 1.37, 1.018),
+    });
+    kit.add(P.torus(0.095, 0.014, 5, 12), { ...M.cream, matrix: at(x, 1.637, 1.018, [Math.PI / 2, 0, 0]) });
+    rod(kit, V(x, 1.52, 1.018), V(x + 0.067, 1.805, 1.018), 0.014, M.cream, 5);
+  }
   // Far side menu board in cream frame.
   kit.add(P.box(1.9, 0.9, 0.04, 0.03, 1), { ...M.cream, matrix: at(-0.5, 1.7, -0.875) });
   kit.add(P.slab(1.74, 0.74, 0.03), { color: '#2a1a22', gloss: 0.4, outline: 0, fixedColor: true, matrix: at(-0.5, 1.7, -0.89) });
@@ -251,6 +270,15 @@ function factoryBody(): THREE.BufferGeometry {
   for (const [cy, cr] of [[4.2, 0.45], [4.95, 0.42], [5.38, 0.5]] as const) {
     kit.add(P.torus(cr, 0.036, 5, 18), { ...M.concrete, outline: 0, matrix: at(-1.6, cy, -0.7, [Math.PI / 2, 0, 0]) });
   }
+  // The caramel works' service catwalk wraps the main stack, fed from the roof.
+  kit.add(P.lathe([[0.43, 0], [0.73, 0], [0.73, 0.074], [0.43, 0.074]], 22, 0.012, 1), { ...M.iron, matrix: at(-1.6, 4.13, -0.7) });
+  kit.add(P.torus(0.706, 0.033, 6, 24), { ...M.brass, matrix: at(-1.6, 4.538, -0.7, [Math.PI / 2, 0, 0]) });
+  for (let i = 0; i < 10; i++) {
+    const x = -1.6 + 0.7 * Math.sin(i * Math.PI / 5), z = -0.7 + 0.7 * Math.cos(i * Math.PI / 5);
+    rod(kit, V(x, 4.16, z), V(x, 4.55, z), 0.021, M.brass, 5);
+  }
+  for (const x of [-1.75, -1.45]) rod(kit, V(x, 2.53, 0.017), V(x, 4.55, 0.017), 0.026, M.steel, 5);
+  for (let i = 0; i < 8; ++i) rod(kit, V(-1.75, 2.66 + 0.23 * i, 0.017), V(-1.45, 2.66 + 0.23 * i, 0.017), 0.02, M.copper, 5);
   // Tread-plate ramp up to loading door and shift notice pinned beside it.
   kit.add(P.slab(1.04, 0.05, 0.56), { ...M.steel, pattern: Pattern.Tread + 0.2, matrix: at(1.62, 0.15, 1.7, [0.12, 0, 0]) });
   kit.add(P.slab(0.34, 0.24, 0.015), { color: '#fff4dc', gloss: 0.12, pattern: Pattern.Paper, outline: 0.4, fixedColor: true, detail: 1, matrix: at(0.92, 1.05, 1.43) });
