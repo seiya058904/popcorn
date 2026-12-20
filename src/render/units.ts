@@ -287,10 +287,14 @@ export class UnitRig {
     const center = new THREE.Vector3(slot.x, slot.y, slot.z);
     center.addScaledVector(up, ((this.height + this.lowest) / 2) * (slot.scale ?? 1));
     const rotation = slot.rotation ?? 0;
-    // Account for instruments, mixer head and rising toast above the unposed bounds.
-    const rise = this.def === UNIT_DEFS.organ ? 0.54 : this.def === UNIT_DEFS.mixer ? 0.4 : this.def === UNIT_DEFS.toaster ? 1.05 : 0;
+    // Allow for parts raised by their pose and the oven door swinging towards the camera.
+    let rise = 0;
+    if (this.def === UNIT_DEFS.organ) rise = 0.54;
+    if (this.def === UNIT_DEFS.mixer) rise = 0.7;
+    if (this.def === UNIT_DEFS.cannon) rise = 0.42;
+    if (this.def === UNIT_DEFS.toaster) rise = 1.05;
     center.addScaledVector(up, rise * 0.5 * (slot.scale ?? 1));
-    const size = Math.max(this.height - this.lowest + rise, this.reach * (this.def === UNIT_DEFS.microwave ? 1.95 : 1.62)) * (slot.scale ?? 1);
+    const size = Math.max(this.height - this.lowest + rise, this.reach * (this.def === UNIT_DEFS.microwave ? 2.85 : 1.62)) * (slot.scale ?? 1);
     return { center, rotation, size, up };
   }
 
