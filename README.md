@@ -148,9 +148,10 @@ The game is made for a desktop screen and a mouse. Phones and small windows get 
 
 ## 💾 Saves and Settings
 
-- Saves are automatic: every 30 seconds and whenever the page is hidden or closed. They live in IndexedDB, falling back to `localStorage` and then to memory.
-- A backup copy is kept, and a damaged save is restored from it. Export a text copy from the pause menu to take your game elsewhere. Imports and restarts keep the current run if the browser cannot commit the new save.
-- Time away earns a capped share of normal production. Moving the system clock backward earns nothing.
+- The game saves every 30 seconds during play and when you leave. It uses IndexedDB, then `localStorage`, then memory. If saving fails or progress lasts only until you close the page, the menu warns you to download a copy.
+- On browsers with Web Locks, only one tab at a time can use the same save. To switch tabs, close the original and reload the other one.
+- A backup copy is kept, and a damaged save is restored from it. Download a file or copy the text from the save menu. To restore it, select the file or paste the text, check the preview, then choose **导入**. Imports and restarts keep the current run if the browser cannot commit the new save.
+- Time away earns a capped share of normal production, including time spent in a background tab before closing it. Moving the system clock backward earns nothing.
 - Settings: master, music, effects and interface volume, haptic feedback (on devices that vibrate), graphics quality (automatic or four fixed tiers), show speed, reduced camera motion and screen shake. The system's reduced-motion preference is honored on first launch.
 
 <a id="run-locally"></a>

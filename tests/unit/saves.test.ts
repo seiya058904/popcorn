@@ -3,7 +3,7 @@ import { EventBus } from '../../src/events/bus.ts';
 import type { GameEvents } from '../../src/events/game-events.ts';
 import { SaveManager } from '../../src/platform/saves.ts';
 import { memoryStore, type KeyValueStore } from '../../src/platform/storage.ts';
-import { checksum } from '../../src/sim/save.ts';
+import { checksum, serializeSave } from '../../src/sim/save.ts';
 import { createState } from '../../src/sim/state.ts';
 import { Simulation } from '../../src/sim/simulation.ts';
 
@@ -19,7 +19,7 @@ function dyingStore(store: KeyValueStore): KeyValueStore {
   return {
     read: (slot) => store.read(slot),
     write: () => new Promise(() => undefined),
-    remove: (slot) => store.remove(slot),
+    clearSaves: () => store.clearSaves(),
     writeRescue: (text) => store.writeRescue(text),
     readRescue: () => store.readRescue(),
     clearRescue: () => store.clearRescue(),
@@ -135,12 +135,27 @@ describe('saving as the page goes away', () => {
     expect(sim.cannonHeld).toBe(false);
   });
 
-  it('a wipe removes the copy too', async () => {
+  it('a failed wipe keeps the exit copy and allows saving again', async () => {
     const store = memoryStore();
+    store.clearSaves = async () => { throw new Error('aborted'); };
+    const { sim, saves } = session(store);
+    store.writeRescue(saves.exportText());
+    expect(await saves.wipe()).toBe(false);
+    expect(store.readRescue()).not.toBeNull();
+    sim.state.popcorn = 42;
+    await saves.save(T0);
+    expect(await store.read('main')).toBe(serializeSave(sim.state));
+  });
+
+  it('a wipe removes the copy too, but keeps settings', async () => {
+    const store = memoryStore();
+    await store.write('settings', 'keep');
     const { saves } = session(store);
     saves.saveForExit(T0);
-    saves.disable();
-    await saves.wipe();
+    expect(await saves.wipe()).toBe(true);
+    expect(await store.read('main')).toBeNull();
+    expect(await store.read('backup')).toBeNull();
+    expect(await store.read('settings')).toBe('keep');
     expect(store.readRescue()).toBeNull();
     saves.saveForExit(T0 + 1);
     expect(store.readRescue()).toBeNull();

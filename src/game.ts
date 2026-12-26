@@ -110,7 +110,7 @@ export class Game {
   lastFrameCpuMs = 0;
   paused = false;
   /** True behind the title screen: the world idles and the economy waits. */
-  attract = false;
+  attract = true;
   private store!: KeyValueStore;
   private readonly uiRoot: HTMLElement;
   private readonly fixedQuality: boolean;
@@ -119,6 +119,7 @@ export class Game {
   private lastTimestamp = 0;
   /** Wall-clock time of the last frame that ran the economy, so a stall is paid from there. */
   private lastActive = 0;
+  private away = false;
   private running = false;
   private clickActivity = 0;
   /** Where the mouse is being held down, and how long until the next pop. */
@@ -215,10 +216,7 @@ export class Game {
       },
       exportSave: () => this.saves.exportText(),
       importSave: (text) => this.saves.importText(text),
-      wipeSave: async () => {
-        this.saves.disable();
-        await this.saves.wipe();
-      },
+      wipeSave: () => this.saves.wipe(),
       reload: () => location.reload(),
       unlockAudio: () => this.audio.unlock(),
       enterPhoto: () => this.photo.enter(),
@@ -280,15 +278,31 @@ export class Game {
     options.uiRoot.addEventListener('pointerdown', () => this.audio.unlock());
 
     for (const type of ['stage_broken', 'flavor_unlocked', 'upgrade_purchased', 'ending_reached'] as const) {
-      this.bus.on(type, () => void this.saves?.save());
+      this.bus.on(type, () => {
+        if (!this.attract && !this.away) void this.saves.save();
+      });
     }
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') {
-        this.cancelInput();
-        this.saves?.saveForExit();
-      } else this.handleReturn();
+      if (document.visibilityState === 'hidden') this.saveBeforeLeaving();
+      else if (this.away) {
+        this.away = false;
+        this.handleReturn();
+      }
     });
-    window.addEventListener('pagehide', () => this.saves?.saveForExit());
+    window.addEventListener('pagehide', () => {
+      this.saveBeforeLeaving();
+      this.stop();
+      this.saves?.disable();
+    });
+  }
+
+  /** Closing a background tab must not move the start of its absence forward to closing time. */
+  saveBeforeLeaving(): void {
+    if (this.away) return;
+    this.away = true;
+    this.cancelInput();
+    // Loading and the idle title have no new play to save, even if the load itself paid a bonus.
+    if (!this.attract) this.saves.saveForExit();
   }
 
   private onBreakBeat(beat: BreakBeat, stage: number): void {
@@ -384,6 +398,10 @@ export class Game {
     }
     this.applySettings();
     this.saves = new SaveManager(this.sim, this.store);
+    if (!this.capture) {
+      if (this.store.persistent === false) this.menus.setSaveStatus('temporary');
+      else this.saves.onSave = (saved) => this.menus.setSaveStatus(saved ? 'ok' : 'failed');
+    }
     const [outcome] = await Promise.all([this.saves.load(), fonts]);
     performance.mark('boot:save');
     this.world.syncToSave();
@@ -443,7 +461,6 @@ export class Game {
 
   /** Shows the title over the idling world and waits for the player. */
   async showTitle(): Promise<void> {
-    this.attract = true;
     this.world.attract = true;
     this.world.snapInset(TITLE_INSET);
     await this.menus.showTitle(this.uiRoot, this.sim.state.stats.clicks > 0 || this.sim.state.totalEarned > 0);
@@ -452,6 +469,7 @@ export class Game {
   }
 
   startImmediately(): void {
+    this.attract = false;
     this.menus.startImmediately();
   }
 
@@ -465,12 +483,12 @@ export class Game {
     if (paused) this.cancelInput();
     this.audio.setPaused(paused);
     this.lastTimestamp = 0;
-    if (paused) void this.saves?.save();
+    if (paused && !this.attract && !this.away) void this.saves.save();
   }
 
   /** Time spent with the tab hidden or the machine asleep counts as being away. */
   private handleReturn(): void {
-    const report = this.saves?.resume(Date.now(), this.lastActive);
+    const report = this.attract ? null : this.saves.resume(Date.now(), this.lastActive);
     if (report) this.hud.showOffline(report.seconds, report.gained);
     this.lastTimestamp = 0;
     this.stepper.reset();
@@ -572,6 +590,10 @@ export class Game {
 
   private readonly tick = (timestamp: number): void => {
     if (!this.running) return;
+    if (this.away) {
+      requestAnimationFrame(this.tick);
+      return;
+    }
     const delta = this.lastTimestamp === 0 ? 0 : (timestamp - this.lastTimestamp) / 1000;
     this.lastTimestamp = timestamp;
     if (delta > SLEEP_GAP_SECONDS) this.handleReturn();

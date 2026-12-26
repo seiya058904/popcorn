@@ -57,9 +57,11 @@ export function bounce(node: HTMLElement, scale = 0.96): void {
   play(node, [{ transform: `scale(${scale})` }, { transform: 'scale(1)' }], MOTION.release);
 }
 
-export function pressable(node: HTMLElement, options: PressOptions): void {
+/** The owner can cancel a pending press when dismissing its panel. */
+export function pressable(node: HTMLElement, options: PressOptions): () => void {
   const scale = options.scale ?? 0.96;
   let pointer: number | null = null;
+  let keyHeld = false;
   let startX = 0;
   let startY = 0;
   let repeated = false;
@@ -102,6 +104,11 @@ export function pressable(node: HTMLElement, options: PressOptions): void {
   };
 
   const end = (): void => {
+    if (options.holdMs) {
+      window.removeEventListener('blur', end);
+      document.removeEventListener('visibilitychange', end);
+      keyHeld = false;
+    }
     if (pointer !== null) {
       try {
         node.releasePointerCapture(pointer);
@@ -127,18 +134,24 @@ export function pressable(node: HTMLElement, options: PressOptions): void {
     }, wait);
   };
 
-  const holdStep = (startedAt: number): void => {
-    frame = requestAnimationFrame(() => {
+  const startHold = (): void => {
+    // A suspended animation frame can resume past the entire confirmation interval.
+    window.addEventListener('blur', end);
+    document.addEventListener('visibilitychange', end);
+    const startedAt = performance.now();
+    const step = (): void => {
+      if (!node.isConnected || (node as HTMLButtonElement).disabled) return end();
       const progress = Math.min(1, (performance.now() - startedAt) / options.holdMs!);
       options.onHoldProgress?.(progress);
       if (progress < 1) {
-        holdStep(startedAt);
+        frame = requestAnimationFrame(step);
         return;
       }
       repeated = true;
       run();
       end();
-    });
+    };
+    frame = requestAnimationFrame(step);
   };
 
   const outside = (event: PointerEvent): boolean => {
@@ -147,7 +160,7 @@ export function pressable(node: HTMLElement, options: PressOptions): void {
   };
 
   node.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || pointer !== null || (node as HTMLButtonElement).disabled) return;
+    if (event.button !== 0 || pointer !== null || keyHeld || (node as HTMLButtonElement).disabled) return;
     pointer = event.pointerId;
     startX = event.clientX;
     startY = event.clientY;
@@ -160,7 +173,7 @@ export function pressable(node: HTMLElement, options: PressOptions): void {
     down();
     if (!options.quiet) feedback.press();
     if (options.repeat) repeatStep(REPEAT_AFTER_MS);
-    if (options.holdMs) holdStep(performance.now());
+    if (options.holdMs) startHold();
   });
 
   node.addEventListener('pointermove', (event) => {
@@ -189,19 +202,19 @@ export function pressable(node: HTMLElement, options: PressOptions): void {
 
   // A hold-to-confirm button is held with the keyboard the same way.
   if (options.holdMs) {
-    let keyHeld = false;
     const releaseKey = (): void => {
-      if (!keyHeld) return;
-      keyHeld = false;
-      end();
+      if (keyHeld) end();
     };
+    node.addEventListener('lostpointercapture', (event) => {
+      if (event.pointerId === pointer) end();
+    });
     node.addEventListener('keydown', (event) => {
-      if ((event.key !== 'Enter' && event.key !== ' ') || event.repeat || keyHeld || (node as HTMLButtonElement).disabled) return;
+      if ((event.key !== 'Enter' && event.key !== ' ') || event.repeat || keyHeld || pointer !== null || (node as HTMLButtonElement).disabled) return;
       event.preventDefault();
       keyHeld = true;
       repeated = false;
       down();
-      holdStep(performance.now());
+      startHold();
     });
     node.addEventListener('keyup', (event) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -209,4 +222,7 @@ export function pressable(node: HTMLElement, options: PressOptions): void {
     });
     node.addEventListener('blur', releaseKey);
   }
+  return () => {
+    if (pointer !== null || keyHeld) end();
+  };
 }

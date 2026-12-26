@@ -1,4 +1,5 @@
 import { Game } from './game.ts';
+import { claimSave } from './platform/storage.ts';
 import type { QualityTier } from './render/core/quality.ts';
 import { needsHandheldNotice, showHandheldNotice } from './ui/handheld.ts';
 
@@ -46,14 +47,26 @@ async function boot(): Promise<void> {
   const quality = __QA__ ? ((params.get('quality') as QualityTier | null) ?? undefined) : undefined;
   performance.mark('boot:script');
   bootProgress(0.3);
+  // A page restored from the back/forward cache no longer owns the save and its world is stale.
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) location.reload();
+  });
+  const release = capture ? undefined : await claimSave();
+  if (release === null) {
+    window.__bootFail?.('这锅已经开着啦', '请回到原来的标签页继续，或关闭那一页后在这里重新加载。');
+    return;
+  }
   let game: Game;
   try {
     game = new Game({ canvas, uiRoot, capture, quality });
   } catch (error) {
+    release?.();
     console.warn('Could not start the renderer', error);
     window.__bootFail?.('这口锅点不着火', '游戏需要 WebGL 2。请使用最新版 Chrome、Edge 或 Firefox，并打开硬件加速。', false);
     return;
   }
+  // Game registers its final save first, before the next tab can start reading.
+  if (release) window.addEventListener('pagehide', release, { once: true });
   performance.mark('boot:renderer');
   bootProgress(0.5, '把玉米倒进锅里…');
   window.addEventListener('resize', () => game.stage.resize());
@@ -61,7 +74,7 @@ async function boot(): Promise<void> {
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
     game.stop();
-    void game.saves.save();
+    game.saveBeforeLeaving();
     setTimeout(() => location.reload(), CONTEXT_RESTORE_WAIT_MS);
   });
   canvas.addEventListener('webglcontextrestored', () => location.reload());
@@ -71,9 +84,10 @@ async function boot(): Promise<void> {
     const { installDebug } = await import('./debug/index.ts');
     installDebug(game);
   }
-  game.start();
   // Automated sessions go straight into play.
   const skipTitle = __QA__ && (capture || params.has('play')) && !params.has('title');
+  if (skipTitle) game.startImmediately();
+  game.start();
   // The title goes up under the loading screen, which then fades to reveal it.
   const title = skipTitle ? null : game.showTitle();
   bootProgress(1);
@@ -82,7 +96,6 @@ async function boot(): Promise<void> {
   finishBoot(skipTitle);
   if (!skipTitle && needsHandheldNotice()) await showHandheldNotice(uiRoot);
   if (title) await title;
-  else game.startImmediately();
 }
 
 void boot();

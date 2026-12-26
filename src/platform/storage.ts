@@ -3,6 +3,27 @@ const STORE = 'saves';
 const FALLBACK_PREFIX = 'pop-popcorn:';
 const RESCUE_KEY = `${FALLBACK_PREFIX}rescue`;
 
+/**
+ * Only one live game may own the slots, including the synchronous exit copy.
+ * Don't queue another tab: it would take the save during an import or a restart's reload.
+ * Return a release function, or null when another page already owns the save.
+ */
+export async function claimSave(): Promise<(() => void) | null> {
+  const unlocked = () => undefined;
+  try {
+    if (!navigator.locks) return unlocked;
+    return await new Promise<(() => void) | null>((resolve, reject) => {
+      void navigator.locks.request(`${FALLBACK_PREFIX}game`, { ifAvailable: true }, (lock) => {
+        if (!lock) return resolve(null);
+        return new Promise<void>((release) => resolve(release));
+      }).catch(reject);
+    });
+  } catch {
+    // Some private contexts deny even access to the lock manager. Keep the storage fallbacks.
+    return unlocked;
+  }
+}
+
 export type SaveSlot = 'main' | 'backup' | 'settings';
 
 export interface KeyValueStore {
@@ -10,7 +31,7 @@ export interface KeyValueStore {
   readonly persistent?: boolean;
   read(slot: SaveSlot): Promise<string | null>;
   write(slot: SaveSlot, text: string): Promise<void>;
-  remove(slot: SaveSlot): Promise<void>;
+  clearSaves(): Promise<void>;
   /** A synchronous copy for a page going away, when an asynchronous write may never finish. */
   writeRescue(text: string): void;
   readRescue(): string | null;
@@ -119,8 +140,12 @@ class IndexedDbStore implements KeyValueStore {
     await this.run('readwrite', (store) => store.put(text, slot));
   }
 
-  async remove(slot: SaveSlot): Promise<void> {
-    await this.run('readwrite', (store) => store.delete(slot));
+  async clearSaves(): Promise<void> {
+    // A late abort must roll back both deletes together. Settings stay in this store.
+    await this.run('readwrite', (store) => {
+      store.delete('backup');
+      return store.delete('main');
+    });
   }
 }
 
@@ -137,8 +162,9 @@ class LocalStorageStore implements KeyValueStore {
     localStorage.setItem(FALLBACK_PREFIX + slot, text);
   }
 
-  async remove(slot: SaveSlot): Promise<void> {
-    localStorage.removeItem(FALLBACK_PREFIX + slot);
+  async clearSaves(): Promise<void> {
+    localStorage.removeItem(FALLBACK_PREFIX + 'backup');
+    localStorage.removeItem(FALLBACK_PREFIX + 'main');
   }
 }
 
@@ -167,8 +193,9 @@ class MemoryStore implements KeyValueStore {
     this.values.set(slot, text);
   }
 
-  async remove(slot: SaveSlot): Promise<void> {
-    this.values.delete(slot);
+  async clearSaves(): Promise<void> {
+    this.values.delete('backup');
+    this.values.delete('main');
   }
 }
 

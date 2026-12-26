@@ -1,5 +1,8 @@
+import { formatAmount } from '../content/format.ts';
+import { STAGES } from '../content/stages.ts';
 import { SHOW_SPEEDS, type QualityChoice, type Settings } from '../platform/settings.ts';
 import type { ImportError } from '../platform/saves.ts';
+import { migrationResetsRun, parseSave } from '../sim/save.ts';
 import { el, setClass } from './dom.ts';
 import { feedback } from './feedback.ts';
 import { glide, MOTION, motionPrefs, play } from './motion.ts';
@@ -17,7 +20,7 @@ export interface MenuHost {
   closeOverlay?(): boolean;
   exportSave(): string;
   importSave(text: string): Promise<ImportError | null>;
-  wipeSave(): Promise<void>;
+  wipeSave(): Promise<boolean>;
   reload(): void;
   unlockAudio(): void;
   /** Hands the screen over to photo mode. */
@@ -45,6 +48,21 @@ const CHEVRON_BACK = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" st
 const CHEVRON = '<svg class="menu-chevron" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>';
 /** How long "clear save" has to be held, so it never happens by accident. */
 const WIPE_HOLD_MS = 1200;
+const SAVE_WARNINGS = {
+  ok: '',
+  temporary: '关闭或刷新页面会丢失进度，请下载存档。',
+  failed: '自动保存失败，请下载存档。',
+};
+
+/** Preview only. The import still validates the exact text again before writing. */
+function savePreview(text: string): string {
+  if (!text.trim()) return '';
+  const parsed = parseSave(text.trim());
+  if (!parsed.ok) return LOAD_ERRORS[parsed.error];
+  if (migrationResetsRun(parsed.migratedFrom)) return '旧版存档，导入后会从头开始，保留成就和图鉴。';
+  const { stage, totalEarned } = parsed.state;
+  return `${STAGES[stage]?.name ?? '月亮'} · 累计 ${formatAmount(totalEarned)} 粒。导入将替换当前进度。`;
+}
 
 type Direction = 'push' | 'pop';
 
@@ -53,6 +71,9 @@ export class Menus {
   private readonly host: MenuHost;
   private readonly veil: HTMLElement;
   private readonly panel: HTMLElement;
+  private readonly menuButton: HTMLButtonElement;
+  private warning = '';
+  private cancelWipe?: () => void;
   private playing = false;
   private heightAnimation: Animation | null = null;
 
@@ -76,6 +97,7 @@ export class Menus {
       }
     });
     const button = el('button', 'menu-button', root);
+    this.menuButton = button;
     button.setAttribute('aria-label', '菜单');
     button.dataset.action = 'menu';
     button.innerHTML = '<svg viewBox="0 0 48 48" stroke="currentColor" stroke-width="4" stroke-linecap="round" fill="none"><path d="M10 14h28M10 24h28M10 34h28"/></svg>';
@@ -84,6 +106,22 @@ export class Menus {
 
   get isOpen(): boolean {
     return isSheetOpen(this.veil);
+  }
+
+  setSaveStatus(status: keyof typeof SAVE_WARNINGS): void {
+    if (this.warning === SAVE_WARNINGS[status]) return;
+    this.warning = SAVE_WARNINGS[status];
+    this.menuButton.title = this.warning;
+    this.menuButton.setAttribute('aria-label', this.warning ? `菜单，${this.warning}` : '菜单');
+    setClass(this.menuButton, 'has-warning', !!this.warning);
+    const note = this.panel.querySelector<HTMLElement>('[data-save-note]');
+    if (note) note.textContent = this.warning || note.dataset.saveNote!;
+  }
+
+  private saveNote(text: string): void {
+    const note = el('p', 'menu-sub', this.panel, this.warning || text);
+    note.dataset.saveNote = text;
+    note.setAttribute('role', 'status');
   }
 
   /** Resolves when the player chooses to start. */
@@ -102,7 +140,7 @@ export class Menus {
         const letter = el('span', '', rest, char);
         letter.style.animationDelay = `${0.32 + index * 0.05}s`;
       }
-      el('p', 'title-line', stack, '从一粒玉米开始，一路爆到月亮。');
+      el('p', 'title-line', stack, this.warning || '从一粒玉米开始，一路爆到月亮。');
       const start = el('button', 'btn is-large title-start', stack, hasProgress ? '继续这一锅' : '开锅');
       start.dataset.action = 'start';
       const row = el('div', 'title-row', stack);
@@ -153,6 +191,8 @@ export class Menus {
    * (going deeper) or the left (going back), while the card eases to its new height.
    */
   private page(direction: Direction, build: () => void): void {
+    this.cancelWipe?.();
+    this.cancelWipe = undefined;
     const wasOpen = this.isOpen;
     const before = wasOpen ? this.panel.getBoundingClientRect().height : 0;
     this.heightAnimation?.cancel();
@@ -187,6 +227,7 @@ export class Menus {
   }
 
   close(): void {
+    this.cancelWipe?.();
     this.heightAnimation?.cancel();
     this.heightAnimation = null;
     closeSheet(this.veil, this.panel);
@@ -221,7 +262,7 @@ export class Menus {
   showPause(direction: Direction = 'pop'): void {
     this.page(direction, () => {
       this.head('暂停一下', null);
-      el('p', 'menu-sub', this.panel, '锅还在，爆米花也不会跑。');
+      this.saveNote('锅还在，爆米花也不会跑。');
       pressable(el('button', 'btn is-large menu-resume', this.panel, '继续'), { scale: 0.98, action: () => this.close() });
       const list = this.group(null);
       list.classList.add('menu-list');
@@ -347,12 +388,18 @@ export class Menus {
   showSaves(fromPause: boolean): void {
     this.page('push', () => {
       this.head('存档管理', this.back(fromPause));
-      el('p', 'menu-sub', this.panel, '游戏会自动保存。导出的文本可以在其他浏览器里导入。');
+      this.saveNote('游戏会自动保存。下载存档可在其他浏览器继续。');
       const box = el('textarea', 'menu-text', this.panel);
       box.spellcheck = false;
-      box.placeholder = '在这里粘贴存档文本，然后点“导入”。';
+      box.placeholder = '粘贴存档文本或选择文件，核对后点“导入”。';
       box.setAttribute('aria-label', '存档文本');
       const status = el('p', 'menu-status', this.panel);
+      status.setAttribute('role', 'status');
+      let edit = 0;
+      box.addEventListener('input', () => {
+        edit += 1;
+        status.textContent = savePreview(box.value);
+      });
       const say = (text: string): void => {
         status.textContent = text;
         play(status, [{ opacity: 0, transform: 'translateY(-0.4rem)' }, { opacity: 1, transform: 'none' }], MOTION.fade);
@@ -364,12 +411,13 @@ export class Menus {
         return button;
       };
       add('导出', false, () => {
+        const current = ++edit;
         box.value = this.host.exportSave();
         box.select();
         say('存档已显示在上方。');
         void navigator.clipboard?.writeText(box.value).then(
-          () => say('存档已复制到剪贴板。'),
-          () => say('存档已显示在上方，可以手动复制。'),
+          () => current === edit && say('存档已复制到剪贴板。'),
+          () => current === edit && say('存档已显示在上方，可以手动复制。'),
         );
       }).dataset.action = 'export';
       add('下载文件', true, () => {
@@ -380,18 +428,40 @@ export class Menus {
         link.click();
         URL.revokeObjectURL(url);
       });
+      const picker = el('input', '', this.panel);
+      picker.type = 'file';
+      picker.accept = '.txt,text/plain';
+      picker.hidden = true;
+      add('选择文件', true, () => picker.click());
+      picker.addEventListener('change', async () => {
+        const file = picker.files?.[0];
+        if (!file) return;
+        picker.value = '';
+        const current = ++edit;
+        // Never leave the previous file ready for import while a new selection is being read.
+        box.value = '';
+        status.textContent = '';
+        // A complete save is a few KB. Don't read an unrelated large file into the text area.
+        if (file.size > 1024 * 1024) return say('文件太大，请选择下载的存档文件。');
+        try {
+          const text = await file.text();
+          if (current !== edit) return;
+          box.value = text;
+          say(savePreview(text) || '文件里没有存档。');
+        } catch {
+          if (current === edit) say('无法读取文件，请重新选择。');
+        }
+      });
       const importButton = add('导入', true, () => {
+        edit += 1;
         if (!box.value.trim()) {
-          say('先把存档文本粘贴到上面。');
+          say('请粘贴存档文本或选择文件。');
           return false;
         }
-        // Busy until the save is checked, so a second press cannot start a second import.
-        importButton.disabled = true;
-        importButton.setAttribute('aria-busy', 'true');
+        busy(true);
         void this.host.importSave(box.value).then((error) => {
           if (error) {
-            importButton.disabled = false;
-            importButton.removeAttribute('aria-busy');
+            busy(false);
             say(LOAD_ERRORS[error]);
             feedback.deny();
           } else this.host.reload();
@@ -402,15 +472,30 @@ export class Menus {
       const danger = el('div', 'menu-danger', this.panel);
       const wipe = el('button', 'btn is-quiet is-danger is-hold', danger, '按住清空存档');
       wipe.dataset.action = 'wipe';
-      pressable(wipe, {
+      const busy = (on: boolean): void => {
+        box.readOnly = on;
+        for (const button of row.querySelectorAll('button')) button.disabled = on;
+        wipe.disabled = on;
+        row.setAttribute('aria-busy', String(on));
+      };
+      this.cancelWipe = pressable(wipe, {
         holdMs: WIPE_HOLD_MS,
         action: () => {
+          busy(true);
           feedback.heavy();
-          void this.host.wipeSave().then(() => this.host.reload());
+          void this.host.wipeSave().then((cleared) => {
+            if (cleared) this.host.reload();
+            else {
+              busy(false);
+              say('清空失败，进度仍在。请检查浏览器权限后重试。');
+              feedback.deny();
+            }
+          });
         },
         onHoldProgress: (progress) => {
           wipe.style.setProperty('--hold', String(progress));
           if (progress > 0 && progress < 1) status.textContent = '清空后无法恢复，包括成就和图鉴。';
+          if (progress === 0) status.textContent = savePreview(box.value);
         },
       });
     });

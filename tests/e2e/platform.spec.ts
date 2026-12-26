@@ -65,6 +65,9 @@ test('a put that succeeds but whose transaction aborts keeps the rescue copy', a
     }
   });
   expect(rescue).toContain('pop-popcorn-save');
+  await expect(page.locator('.menu-button')).toHaveAttribute('title', /自动保存失败/);
+  await qa(page, ({ game }) => game.saves.save());
+  await expect(page.locator('.menu-button')).not.toHaveClass(/has-warning/);
 });
 
 test('a space charge ignores unrelated releases and cancels when the camera takes over', async ({ page }) => {
@@ -151,6 +154,31 @@ test('a hidden tab saves, and coming back pays for the time away exactly once', 
   expect(result.again).toBeLessThan(result.paid / 100);
 });
 
+test('closing a background tab preserves the whole absence through the next load', async ({ page }) => {
+  await open(page);
+  await earnAndBuy(page);
+  const { later, expected } = await qa(page, ({ game }) => {
+    const now = Date.now();
+    let time = now;
+    Date.now = () => time;
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+    time += 600_000;
+    const { baseRate, offlineRate } = game.sim.derived;
+    return { later: time, expected: baseRate * offlineRate * 600 };
+  });
+  // Real pagehide follows visibilitychange ten minutes later, with no intervening return.
+  await page.goto('about:blank');
+  await page.addInitScript((now) => { Date.now = () => now; }, later);
+  await open(page);
+  await expect(page.locator('.dialog h2')).toHaveText('欢迎回来');
+  expect(await qa(page, ({ game }) => game.sim.state.stats.offlineCollected)).toBeCloseTo(expected);
+  await page.reload();
+  await ready(page);
+  expect(await qa(page, ({ game }) => game.sim.state.stats.offlineCollected)).toBeCloseTo(expected);
+  await expect(page.locator('.dialog h2')).toHaveCount(0);
+});
+
 test('coming back to a busy late scene after ten minutes away is smooth: one welcome back, no long frames', async ({ page }, testInfo) => {
   await open(page);
   await qa(page, (api) => {
@@ -233,6 +261,7 @@ test('saving falls back to localStorage, then to memory, when storage is blocked
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(error.message));
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'locks', { get() { throw new DOMException('blocked', 'SecurityError'); } });
     Object.defineProperty(window, 'indexedDB', {
       get() {
         throw new DOMException('blocked', 'SecurityError');
@@ -257,6 +286,12 @@ test('saving falls back to localStorage, then to memory, when storage is blocked
     api.earn(100);
     return api.game.saves.save();
   });
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu-sub')).toContainText('请下载存档');
+  await page.locator('.menu-item', { hasText: '存档管理' }).click();
+  await expect(page.locator('.menu-sub')).toContainText('请下载存档');
+  await page.locator('[data-action="export"]').click();
+  await expect(page.locator('.menu-text')).toHaveValue(/pop-popcorn-save/);
   expect(problems).toEqual([]);
 });
 

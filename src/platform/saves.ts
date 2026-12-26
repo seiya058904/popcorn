@@ -48,6 +48,8 @@ function takeImportNote(): VersionChange | null {
 }
 
 export class SaveManager {
+  /** Reports commits to the main slot separately from the less frequent backup. */
+  onSave?: (saved: boolean) => void;
   private readonly sim: Simulation;
   private readonly store: KeyValueStore;
   private timer = AUTOSAVE_SECONDS;
@@ -138,7 +140,13 @@ export class SaveManager {
     const refreshBackup = this.saves % BACKUP_EVERY === 1;
     this.writing = this.writing
       .then(async () => {
-        await this.store.write('main', text);
+        try {
+          await this.store.write('main', text);
+        } catch (error) {
+          this.onSave?.(false);
+          throw error;
+        }
+        this.onSave?.(true);
         if (refreshBackup) await this.store.write('backup', text);
         // The copy has served its purpose, unless a newer one was made in the meantime.
         if (this.store.readRescue() === text) this.store.clearRescue();
@@ -194,10 +202,19 @@ export class SaveManager {
     this.enabled = false;
   }
 
-  async wipe(): Promise<void> {
-    await this.writing;
-    await this.store.remove('main');
-    await this.store.remove('backup');
-    this.store.clearRescue();
+  async wipe(): Promise<boolean> {
+    if (!this.enabled || this.replacing) return false;
+    this.replacing = true;
+    try {
+      await this.writing;
+      await this.store.clearSaves();
+      this.store.clearRescue();
+      this.disable();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.replacing = false;
+    }
   }
 }

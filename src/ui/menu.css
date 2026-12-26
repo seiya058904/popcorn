@@ -10,6 +10,19 @@
   height: 100%;
 }
 
+.menu-button.has-warning::after {
+  content: '!';
+  position: absolute;
+  top: -0.6rem;
+  right: -0.6rem;
+  width: 2.4rem;
+  line-height: 2.4rem;
+  border-radius: 50%;
+  background: var(--butter);
+  color: var(--ink);
+  font-size: var(--t-body);
+}
+
 .menu-veil {
   z-index: 30;
 }
@@ -333,8 +346,18 @@
 
 .menu-actions {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: var(--s-3);
+}
+
+.menu-actions .btn {
+  padding-inline: var(--s-2);
+}
+
+@media (max-width: 400px) {
+  .menu-actions {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 .menu-actions .btn,

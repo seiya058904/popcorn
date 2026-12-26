@@ -161,7 +161,7 @@
           if (!window.__booted) failed();
         });
         setTimeout(function () {
-          if (!window.__booted) window.__bootFail('还在热锅', '加载得比平时慢。可以再等一会儿，或者重新加载。');
+          if (!window.__booted && !boot.classList.contains('is-failed')) window.__bootFail('还在热锅', '加载得比平时慢。可以再等一会儿，或者重新加载。');
         }, 25000);
       })();
     </script>

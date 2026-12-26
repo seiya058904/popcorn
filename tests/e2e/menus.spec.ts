@@ -172,6 +172,35 @@ test('a save travels from Chromium to Firefox and back',async ({ page, browser, 
   }
 });
 
+test('dismissing the menu or losing focus cancels a held wipe', async ({ page }) => {
+  await page.goto('/?play=1');
+  await ready(page);
+  await qa(page, (api) => { api.earn(900); api.buy(0, 3); });
+  const wipe = page.locator('[data-action="wipe"]');
+  await page.keyboard.press('Escape');
+  await page.locator('.menu-item', { hasText: '存档管理' }).click();
+  await wipe.hover();
+  await page.mouse.down();
+  await expect(page.locator('.menu-status')).toContainText('无法恢复');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu-veil')).toBeHidden();
+  await page.waitForTimeout(1300);
+  await page.mouse.up();
+  expect(await qa(page, (api) => api.game.sim.state.owned[0])).toBe(3);
+
+  await page.keyboard.press('Escape');
+  await page.locator('.menu-item', { hasText: '存档管理' }).click();
+  await wipe.focus();
+  await page.keyboard.down('Space');
+  await expect(page.locator('.menu-status')).toContainText('无法恢复');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(page.locator('.menu-status')).toBeEmpty();
+  await page.keyboard.up('Space');
+  await page.reload();
+  await ready(page);
+  expect(await qa(page, (api) => api.game.sim.state.owned[0])).toBe(3);
+});
+
 test('wiping needs confirmation and really clears the save', async ({ page }) => {
   await page.goto('/?play=1');
   await ready(page);
@@ -185,7 +214,23 @@ test('wiping needs confirmation and really clears the save', async ({ page }) =>
   // A tap does nothing: clearing has to be held.
   await press(page, '[data-action="wipe"]');
   expect(await qa(page, (api) => api.game.sim.state.owned[0])).toBe(3);
+  // Abort after both deletes, before commit. The player can retry without reloading.
+  await page.evaluate(() => {
+    const remove = IDBObjectStore.prototype.delete;
+    IDBObjectStore.prototype.delete = function (key) {
+      const request = remove.call(this, key);
+      if (key === 'main') {
+        IDBObjectStore.prototype.delete = remove;
+        request.addEventListener('success', () => this.transaction.abort());
+      }
+      return request;
+    };
+  });
   await page.locator('[data-action="wipe"]').hover();
+  await page.mouse.down();
+  await expect(page.locator('.menu-status')).toContainText('清空失败');
+  await page.mouse.up();
+  expect(await qa(page, (api) => api.game.sim.state.owned[0])).toBe(3);
   await Promise.all([page.waitForNavigation(), (async () => {
     await page.mouse.down();
     await page.waitForTimeout(1500);

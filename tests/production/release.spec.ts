@@ -18,6 +18,14 @@ const press = async (page: Page, target: Locator): Promise<void> => {
 /** Tests that read the local build's files only make sense when the build is local. */
 const local = !process.env.E2E_BASE_URL;
 
+async function buyFirstPan(page: Page): Promise<void> {
+  for (let i = 0; i < 16; i += 1) await page.mouse.click(420, 400);
+  const unit = page.locator('[data-unit="0"]');
+  await expect(unit).toHaveClass(/is-ready/);
+  await press(page, unit);
+  await expect(unit.locator('.ticket-owned')).toHaveText('1');
+}
+
 test('the release build carries no debug tools and stays within budget', () => {
   test.skip(!local, 'reads the local build');
   const all = files('dist');
@@ -32,7 +40,7 @@ test('the release build carries no debug tools and stays within budget', () => {
   expect(total).toBeLessThan(8 * 1048576);
 });
 
-test('a player can start, pop, buy, and come back to the same game', async ({ page }) => {
+test('a player can start, pop, buy, and come back to the same game', async ({ page, context }) => {
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('console', (message) => {
@@ -46,11 +54,13 @@ test('a player can start, pop, buy, and come back to the same game', async ({ pa
   await press(page, page.locator('[data-action="start"]'));
   await expect(page.locator('.title')).toHaveCount(0);
 
-  for (let i = 0; i < 16; i += 1) await page.mouse.click(420, 400);
-  const unit = page.locator('[data-unit="0"]');
-  await expect(unit).toHaveClass(/is-ready/);
-  await press(page, unit);
-  await expect(unit.locator('.ticket-owned')).toHaveText('1');
+  // This second page used to keep a blank game and save it over the first one on exit.
+  const duplicate = await context.newPage();
+  await duplicate.goto('./');
+  await expect(duplicate.locator('.boot-note')).toContainText('原来的标签页');
+  await expect(duplicate.locator('.title')).toHaveCount(0);
+  await page.bringToFront();
+  await buyFirstPan(page);
 
   await page.keyboard.press('Escape');
   await expect(page.locator('.dialog.menu h2')).toHaveText('暂停一下');
@@ -61,7 +71,39 @@ test('a player can start, pop, buy, and come back to the same game', async ({ pa
   await expect(page.locator('[data-action="start"]')).toHaveText('继续这一锅');
   await press(page, page.locator('[data-action="start"]'));
   await expect(page.locator('[data-unit="0"] .ticket-owned')).toHaveText('1');
+  await page.close();
+  await duplicate.bringToFront();
+  await duplicate.locator('.boot-retry').click();
+  await expect(duplicate.locator('[data-action="start"]')).toHaveText('继续这一锅');
+  await press(duplicate, duplicate.locator('[data-action="start"]'));
+  await expect(duplicate.locator('[data-unit="0"] .ticket-owned')).toHaveText('1');
   expect(problems).toEqual([]);
+});
+
+test('a downloaded file previews before import and restores the run in another profile', async ({ page, browser }) => {
+  await page.goto('./');
+  await press(page, page.locator('[data-action="start"]'));
+  await expect(page.locator('.title')).toHaveCount(0);
+  await buyFirstPan(page);
+  await page.keyboard.press('Escape');
+  await page.locator('.menu-item', { hasText: '存档管理' }).click();
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByText('下载文件').click()]);
+  expect(download.suggestedFilename()).toBe('popcorn-save.txt');
+  const fresh = await browser.newPage();
+  try {
+    await fresh.goto(page.url());
+    await fresh.locator('.title-row').getByText('存档').click();
+    const [picker] = await Promise.all([fresh.waitForEvent('filechooser'), fresh.getByText('选择文件').click()]);
+    await picker.setFiles(await download.path());
+    await expect(fresh.locator('.menu-status')).toContainText('灶台 · 累计');
+    await expect(fresh.locator('[data-action="start"]')).toHaveText('开锅');
+    await fresh.locator('[data-action="import"]').click();
+    await expect(fresh.locator('[data-action="start"]')).toHaveText('继续这一锅');
+    await press(fresh, fresh.locator('[data-action="start"]'));
+    await expect(fresh.locator('[data-unit="0"] .ticket-owned')).toHaveText('1');
+  } finally {
+    await fresh.close();
+  }
 });
 
 test('the page can be shared: a card image, a description and an icon', async ({ page, request }) => {
