@@ -50,6 +50,7 @@ export class HeroCannon {
     this.size = pose.scale;
     this.group.position.copy(pose.position);
     this.group.rotation.y = pose.rotation;
+    if (pose.up) this.group.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(this.group.up, pose.up));
     this.group.scale.setScalar(pose.scale);
     parent.add(this.group);
     // Frame, drum and cap move separately but are drawn together.

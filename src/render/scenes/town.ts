@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Postbird } from './postbird.ts';
+import { cinemaSpec } from './cinema.ts';
 import { driveAngle, tangentYaw } from './traffic.ts';
 import { fountainTrim, waterDance } from './square.ts';
 import { boatingLake, flotilla, inPark } from './pond.ts';
@@ -31,6 +32,11 @@ const splashColor = new THREE.Color('#bfe6ff');
 const BOARD_R = 104;
 const RING_ROAD = 27;
 const STROLLERS = 18;
+// The marquee, sign and pigeons move together with the miniature auditorium.
+const theatre = cinemaSpec.nest!;
+const frontScale = theatre.scale / 0.2;
+const frontZ = theatre.position.z + 87 * theatre.scale;
+const perch = (x: number, y: number): THREE.Vector3 => new THREE.Vector3(theatre.position.x + x * frontScale, y * frontScale, frontZ);
 
 const C = {
   grass: '#7fcf8e',
@@ -95,7 +101,8 @@ function addStreetProps(kit: Kit): void {
     kit.add(P.sphere(0.32, 12, 8), { ...red, matrix: place(0, 0.92, 0, [0, 0, 0]) });
     for (const side of [-1, 1]) kit.add(P.puck(0.12, 0.12, 0.2, 10, 0.03), { color: '#e4b252', gloss: 0.85, metal: 1, matrix: place(side * 0.34, 0.6, 0, [0, 0, side * Math.PI / 2]) });
   });
-  facing(5.55, 19, (place) => {
+  // Keep the roof and backboard clear of passing cabs, including the upgraded canopy.
+  facing(5.55, 18, (place) => {
     for (const side of [-1, 1]) kit.add(P.puck(0.1, 0.1, 3.2, 8, 0.02), { color: '#5a6478', gloss: 0.6, metal: 0.6, matrix: place(side * 1.8, 0, -0.5) });
     kit.add(P.box(4.4, 0.16, 1.8, 0.06, 1), { color: '#2f9e87', gloss: 0.7, coat: 0.4, matrix: place(0, 3.25, 0) });
     kit.add(P.box(3.4, 0.14, 0.7, 0.04, 1), { color: '#ad6f3e', gloss: 0.35, pattern: Pattern.Wood, matrix: place(0, 1, -0.4) });
@@ -335,9 +342,8 @@ function* addTown(kit: Kit, houseKits: [Kit, Kit]): Generator<void, void, void> 
 }
 
 function addCinemaFront(kit: Kit): void {
-  // The old auditorium, roof off, seen as the town's picture palace.
-  const x = -25;
-  const z = -7.1;
+  const x = 0;
+  const z = 0;
   kit.add(P.box(25.6, 11.5, 0.8, 0.2, 2), { color: '#a62435', gloss: 0.3, pattern: Pattern.Plaster, matrix: at(x, 5.75, z) });
   kit.add(P.box(15, 3.2, 3, 0.3, 2), { color: C.gold, gloss: 0.75, metal: 0.9, wear: 0.3, matrix: at(x, 7, z + 1.5) });
   // Radiating fins and a ribbed crown carry the theatre silhouette out of the auditorium.
@@ -491,7 +497,9 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
   const frontKit = new Kit();
   addCinemaFront(frontKit);
   const front = addToy(stage, root, frontKit.build());
-  addSign(front, SIGN_TEXT.theatre, { background: '#fff3cf', color: '#a31d28', glow: 0.9 }, 13.2, 1.9, at(-25, 7, -4.02));
+  front.position.set(theatre.position.x, 0, frontZ);
+  front.scale.setScalar(frontScale);
+  addSign(front, SIGN_TEXT.theatre, { background: '#fff3cf', color: '#a31d28', glow: 0.9 }, 13.2, 1.9, at(0, 7, 3.08));
   yield;
   const pieces = new SetPieces(root);
   const fountain = pieces.part(fountainGeometry());
@@ -646,7 +654,7 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
     },
     enter(u) {
       const rise = Math.min(1, Math.max(0, (u - 0.66) / 0.3));
-      front.scale.y = Math.max(0.001, rise * rise * (3 - 2 * rise));
+      front.scale.y = frontScale * Math.max(0.001, rise * rise * (3 - 2 * rise));
     },
     blast(ctx) {
       // The flash covers the moment the sky gives way to space.
@@ -817,10 +825,10 @@ export const townSpec: SceneSpec = {
   steamY: FOUNTAIN.rimY,
   spreadRadius: 95,
   nest: {
-    position: new THREE.Vector3(14.5, -5.55, 11.5),
+    position: new THREE.Vector3(17, -7.46, 12.8),
     scale: 0.058,
     rise: 0.3,
-    tilt: new THREE.Vector3(14.5, 28.45, 11.5),
+    tilt: new THREE.Vector3(17, 26.54, 12.8),
   },
   slots: {
     cinema: [slot(-44, 6, 0.8, 4.2), slot(-7, -36, 0.1, 4.2), slot(34, 10, -1, 4.2), slot(37, -14, -1.9, 4.2)],
@@ -836,14 +844,10 @@ export const townSpec: SceneSpec = {
   },
   // A ring of track between the plaza and the ring road; each one bought is another car.
   paths: { train: ringPath(0, 0, 20.8, 0.06, { spacing: 6.6, speed: 3, scale: 2.1, capacity: 12 }) },
-  cannon: { position: new THREE.Vector3(32, 0.05, 14), rotation: Math.PI - 0.45, scale: 5.5 },
+  cannon: { position: new THREE.Vector3(-12.7, 0.05, 35.85), rotation: 1.48, scale: 4.1 },
   perches: [
     new THREE.Vector3(20, 37.6, -40),
-    new THREE.Vector3(-34, 11.8, -7),
-    new THREE.Vector3(-29, 11.8, -7),
-    new THREE.Vector3(-24, 11.8, -7),
-    new THREE.Vector3(-19, 11.8, -7),
-    new THREE.Vector3(-15, 11.8, -7),
+    perch(-11.52, 12.1), perch(-5.6, 11.8), perch(0, 11.8), perch(5.6, 11.8), perch(11.52, 12.1),
   ],
   build: buildTown,
 };

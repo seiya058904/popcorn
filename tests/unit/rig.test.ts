@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Rng } from '../../src/motion/rng.ts';
 import type { Stage } from '../../src/render/core/stage.ts';
-import { at, Kit, P } from '../../src/render/geometry/kit.ts';
+import { at, Kit, P, roundProfile } from '../../src/render/geometry/kit.ts';
 import { FLAKE_DETAIL_LOW, FLAKE_SHAPES } from '../../src/render/geometry/popcorn.ts';
 import { PartRig, RIG_HIDDEN, ToyRig } from '../../src/render/geometry/rig.ts';
 import { ATLAS_ROWS, flakeAtlas, lowFlake } from '../../src/render/popcorn/batches.ts';
+import * as signs from '../../src/render/materials/sign.ts';
+import { planetRingPath, ringPath } from '../../src/render/scenes/paths.ts';
 import { UnitRig, type UnitHost } from '../../src/render/units.ts';
 
 /** Just enough of a stage for building rigs: nothing is drawn in these tests. */
@@ -31,6 +33,24 @@ function readPart(rig: PartRig, copy: number, part: number): THREE.Matrix4 {
 }
 
 describe('kit geometry', () => {
+  it('drops only collapsed cap triangles and keeps every corner of a sloping pole', () => {
+    const profile: [number, number][] = [[0, 0], [0.9, 0], [1, 2], [0, 2]];
+    const original = new THREE.LatheGeometry(roundProfile(profile, 0.03), 16);
+    const packed = P.puck(0.9, 1, 2, 16);
+    const index = original.getIndex()!.array;
+    const vertices = original.getAttribute('position');
+    const visible: number[] = [];
+    const at = (i: number) => new THREE.Vector3().fromBufferAttribute(vertices, index[i]!);
+    for (let i = 0; i < index.length; i += 3) {
+      if (!at(i).equals(at(i + 1))) visible.push(index[i]!, index[i + 1]!, index[i + 2]!);
+    }
+    expect(visible).toHaveLength(index.length - 2 * 16 * 3);
+    expect(Array.from(packed.getIndex()!.array)).toEqual(visible);
+    expect(packed.getAttribute('normal').array).toEqual(original.getAttribute('normal').array);
+    profile[3] = [0, 2.5];
+    expect(P.lathe(profile, 16).getIndex()!.count).toBe(index.length - 16 * 3);
+  });
+
   it('preserves seam positions, exact tile phase and the last light bank when baked or joined', () => {
     const kit = new Kit();
     kit.add(P.box(0.234, 0.765, 1.43), {
@@ -188,15 +208,73 @@ describe('toy rigs', () => {
 });
 
 describe('machine copies', () => {
-  it('packs buried copies without reassigning the remaining machine’s paint or hit target', () => {
-    let buried = false;
+  function machineHost(calm = false): UnitHost {
     const quiet = (): void => {};
-    const host: UnitHost = {
-      calm: false, rng: new Rng(7),
-      heightAt: (x) => buried && x < 0 ? 10 : 0,
+    return {
+      calm, rng: new Rng(7), heightAt: () => -100,
       launch: quiet, flash: quiet, smoke: quiet, caramel: quiet, ember: quiet,
       dust: quiet, sparkle: quiet, thump: quiet, onCannonFired: quiet, sound: quiet,
     };
+  }
+
+  it('keeps the working drum pointed up the same axis while it spins', () => {
+    const unit = new UnitRig(fakeStage(), new THREE.Group(), 'cannon', [{ x: 0, y: 0, z: 0 }], machineHost());
+    unit.sync(1, false);
+    for (let i = 1; i <= 60; i++) {
+      unit.update(1 / 60, i / 60, 1);
+      const axis = new THREE.Vector3(1, 0, 0).transformDirection(readPart(unit['rig'], 0, 1));
+      expect(axis.z).toBeCloseTo(0, 6);
+      expect(axis.y).toBeGreaterThan(0.24);
+    }
+  });
+
+  it('keeps the lid seated through the reduced-motion entrance', () => {
+    const unit = new UnitRig(fakeStage(), new THREE.Group(), 'pan', [{ x: 0, y: 0, z: 0 }], machineHost(true));
+    unit.sync(1, true);
+    for (let i = 1; i <= 16; i++) {
+      unit.update(1 / 60, i / 60, 1);
+      const lid = readPart(unit['rig'], 0, 0).invert().multiply(readPart(unit['rig'], 0, 1));
+      expect(lid.elements[13]).toBeCloseTo(0.64, 1);
+    }
+  });
+
+  it('brings the engine and wagons in on the curve, turning the wheels as they arrive', () => {
+    const opts = { spacing: 6.6, speed: 3, scale: 2.1, capacity: 2 };
+    // No canvas in the unit runner. Only the two painted labels need it.
+    const label = vi.spyOn(signs, 'signMaterial').mockReturnValue(new THREE.ShaderMaterial());
+    try {
+      for (const path of [ringPath(0, 0, 20.8, 0.06, opts), planetRingPath(34, 14.4, 0, { ...opts, scale: 1.4, spacing: 4.4 })]) {
+        const train = new UnitRig(fakeStage(), new THREE.Group(), 'train', [], machineHost(), undefined, path);
+        train.sync(2, true);
+        const stop = train.firstCopy()!;
+        for (let i = 1; i <= 12; i++) {
+          train.update(0.1, i / 10, 1);
+          for (const copy of [0, 1]) {
+            const car = readPart(train['rig'], copy, copy);
+            const p = new THREE.Vector3().setFromMatrixPosition(car);
+            const forward = new THREE.Vector3(1, 0, 0).transformDirection(car);
+            expect(Math.hypot(p.x, p.z)).toBeCloseTo(path.length / (2 * Math.PI), 4);
+            expect(p.x * forward.x + p.z * forward.z).toBeCloseTo(0, 4);
+            if (!copy) {
+              const aim = stop.center.clone().add(stop.approach);
+              expect(aim.distanceTo(train.firstCopy()!.center)).toBeLessThan(0.001);
+            }
+            const axle = car.invert().multiply(readPart(train['rig'], copy, 2));
+            const spin = new THREE.Vector3(1, 0, 0).transformDirection(axle);
+            const travel = Math.atan2(p.z, p.x) * path.length / (2 * Math.PI * path.scale);
+            expect(spin.y).toBeCloseTo(-Math.sin(travel / (copy ? 0.2 : 0.3)), 4);
+          }
+        }
+      }
+    } finally {
+      label.mockRestore();
+    }
+  });
+
+  it('packs buried copies without reassigning the remaining machine’s paint or hit target', () => {
+    let buried = false;
+    const host = machineHost();
+    host.heightAt = (x) => buried && x < 0 ? 10 : 0;
     const space = new THREE.Group();
     const unit = new UnitRig(fakeStage(), space, 'pan', [{ x: -10, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }], host, [boxPart(1), boxPart(0.5)]);
     const body = space.children[0] as THREE.InstancedMesh;

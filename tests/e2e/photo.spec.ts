@@ -217,6 +217,34 @@ test('a letter unlocks a portrait, and the macro lens survives a trip to the stu
   await expect(ui(page)).not.toHaveClass(/is-photo/);
 });
 
+test('quality changes keep the output canvas and a resting photo wakes on a DPR change alone', async ({ page }) => {
+  await open(page);
+  const scaling = await qa(page, ({ game: { stage } }) => {
+    const canvas = stage.renderer.domElement;
+    const changes = new MutationObserver(() => {});
+    changes.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
+    stage.setQuality('high');
+    stage.setDynamicScale(0.85);
+    const inner = stage.post.sceneTarget.width;
+    stage.setQuality('ultra');
+    const writes = changes.takeRecords().length;
+    changes.disconnect();
+    return { writes, inner, width: stage.outputWidth, full: stage.post.sceneTarget.width };
+  });
+  expect(scaling).toEqual({ writes: 0, inner: 1088, width: 1280, full: 1280 });
+  await page.keyboard.press('p');
+  await expect.poll(() => qa(page, ({ game }) => game.stage.viewShiftX)).toBe(0);
+  for (const ratio of [1.25, 1]) {
+    // A display swap need not resize the CSS viewport or dispatch a resize.
+    await page.evaluate((value) => {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value });
+    }, ratio);
+    await expect.poll(() => qa(page, ({ game: { stage } }) => [
+      stage.outputWidth, stage.outputHeight, stage.post.sceneTarget.width, stage.post.sceneTarget.height,
+    ])).toEqual([1280 * ratio, 720 * ratio, 1280 * ratio, 720 * ratio]);
+  }
+});
+
 test('a still photo stops drawing, wakes on edits, and releases the camera for offline earnings', async ({ page }) => {
   await open(page);
   await page.keyboard.press('p');

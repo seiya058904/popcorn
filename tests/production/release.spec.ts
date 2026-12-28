@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { parseSave } from '../../src/sim/save.ts';
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -92,13 +93,30 @@ test('a downloaded file previews before import and restores the run in another p
   const fresh = await browser.newPage();
   try {
     await fresh.goto(page.url());
-    await fresh.locator('.title-row').getByText('存档').click();
+    await expect(fresh.locator('[data-action="start"]')).toHaveText('开锅');
+    await press(fresh, fresh.locator('[data-action="start"]'));
+    await expect(fresh.locator('.title')).toHaveCount(0);
+    await fresh.keyboard.press('Escape');
+    await fresh.locator('.menu-item', { hasText: '存档管理' }).click();
     const [picker] = await Promise.all([fresh.waitForEvent('filechooser'), fresh.getByText('选择文件').click()]);
     await picker.setFiles(await download.path());
     await expect(fresh.locator('.menu-status')).toContainText('灶台 · 累计');
-    await expect(fresh.locator('[data-action="start"]')).toHaveText('开锅');
+    // The active game's pagehide can write a rescue copy. Delay the incoming
+    // document so a stale page has time to overwrite the import if unguarded.
+    await fresh.route(fresh.url(), async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      await route.continue();
+    }, { times: 1 });
     await fresh.locator('[data-action="import"]').click();
-    await expect(fresh.locator('[data-action="start"]')).toHaveText('继续这一锅');
+    await expect(fresh.locator('[data-action="start"]')).toHaveText('继续这一锅', { timeout: 30000 });
+    await fresh.locator('.title-row').getByText('存档').click();
+    const [copy] = await Promise.all([fresh.waitForEvent('download'), fresh.getByText('下载文件').click()]);
+    const from = parseSave(readFileSync(await download.path(), 'utf8'));
+    const to = parseSave(readFileSync(await copy.path(), 'utf8'));
+    if (!from.ok || !to.ok) throw new Error('Invalid download');
+    expect(to.state).toEqual({ ...from.state, savedAt: to.state.savedAt });
+    await fresh.keyboard.press('Escape');
+    await expect(fresh.locator('.menu-veil')).toBeHidden();
     await press(fresh, fresh.locator('[data-action="start"]'));
     await expect(fresh.locator('[data-unit="0"] .ticket-owned')).toHaveText('1');
   } finally {

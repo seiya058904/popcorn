@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Postbird } from './postbird.ts';
 import { ovenGlove } from './oven.ts';
 import { nimbus, weatherStation } from './orbit.ts';
-import { endingCamera, FINALE_END, GRAB_AT, HAND_IN, HEAT_START, PLANET_RADIUS, POP_AT } from './ending.ts';
+import { endingCamera, FINALE_END, GRAB_AT, HAND_IN, HEAT_START, PLANET_RADIUS, POP_AT, standOnMoon } from './ending.ts';
 import { clamp01, easeInOutCubic, easeOutBack, easeOutCubic, lerp, Spring } from '../../motion/ease.ts';
 import type { Stage } from '../core/stage.ts';
 import { PopcornSnow } from '../fx/snow.ts';
@@ -51,6 +51,9 @@ const smooth = (a: number, b: number, x: number): number => {
 };
 
 export const sphereY = (r: number): number => Math.sqrt(Math.max(0, R * R - r * r)) - R;
+// A vacant slope between the railway and the hillside lots. Set the skid
+// just into the surface so the outer corners meet the curved ground.
+const cannonAt = new THREE.Vector3(18.2, sphereY(Math.hypot(18.2, 2.9)) - 0.19, -2.9);
 
 const coneY = (r: number): number => lerp(CRATER.rimY, sphereY(CRATER.skirtR), smooth(CRATER.outerR, CRATER.skirtR, r) ** 0.8);
 
@@ -442,13 +445,13 @@ function* craterGeometry(): Generator<void, THREE.BufferGeometry, void> {
   // Scattered angular basalt boulders resting around the caldera base skirt.
   for (let b = 0; b < 14; b += 1) {
     const a = (b / 14) * Math.PI * 2 + 0.22;
-    const rr = s - 0.4 + (b % 3) * 0.45;
+    const rr = s - 0.5 + (b % 3) * 0.27;
     const sz = 0.42 + (b % 3) * 0.16;
     kit.add(P.box(sz * 1.4, sz * 0.8, sz, 0.06, 1), {
       color: b % 2 ? '#4d3645' : '#644a58',
       gloss: 0.1,
       detail: 1,
-      matrix: at(Math.cos(a) * rr, sphereY(rr) + sz * 0.2, Math.sin(a) * rr, [0.15, -a + 0.4, -0.18]),
+      matrix: at(Math.cos(a) * rr, groundAt(rr) + sz * 0.2, Math.sin(a) * rr, [0.15, -a + 0.4, -0.18]),
     });
   }
   return kit.build();
@@ -1114,8 +1117,11 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
   let story = 0;
   const carried = new THREE.Vector3();
   const astronautVelocity = new THREE.Vector3();
-  const standing = new THREE.Quaternion().setFromUnitVectors(UP, ASTRONAUT_ON);
-  const faceCamera = new THREE.Quaternion().setFromAxisAngle(UP, 0.55);
+  const flagOn = ASTRONAUT_ON.clone().applyAxisAngle(UP, 0.32);
+  const placeCrew = (): void => {
+    standOnMoon(astronaut.root, moon, ASTRONAUT_ON, MOON_R - 0.1, Math.max(0, astronautHop.value) * 1.4);
+    standOnMoon(flag, moon, flagOn, MOON_R - 0.15, 0);
+  };
 
   const tell = (u: number, dt: number, instant: boolean, calm: boolean): void => {
     story = u;
@@ -1130,13 +1136,8 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
   const updateAstronaut = (dt: number): void => {
     const hop = Math.max(0, astronautHop.update(dt));
     if (!popped) {
-      const scale = moon.scale.x;
-      astronaut.root.position.copy(ASTRONAUT_ON).multiplyScalar((MOON_R - 0.1) * scale + hop * 1.4).add(moon.position);
-      astronaut.root.quaternion.copy(standing).multiply(faceCamera);
-      astronaut.root.scale.setScalar(2.5 * scale);
-      flag.position.copy(v.copy(ASTRONAUT_ON).applyAxisAngle(UP, 0.32)).multiplyScalar((MOON_R - 0.15) * scale).add(moon.position);
-      flag.quaternion.copy(standing).multiply(faceCamera);
-      flag.scale.setScalar(2.5 * scale);
+      // The finale moves the moon *after* this update. Pose its passengers there.
+      if (finaleTime < 0) placeCrew();
       if (Math.floor(time / 6.5) !== Math.floor((time - dt) / 6.5)) astronautHop.kick(4);
     } else {
       // Thrown clear when the moon goes pop, tumbling off into space.
@@ -1144,7 +1145,6 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
       astronaut.root.position.addScaledVector(astronautVelocity, dt);
       astronaut.root.rotateX(dt * 2.2);
       astronaut.root.rotateZ(dt * 1.3);
-      flag.visible = false;
     }
     const wave = smooth(0, 0.2, (time % 9) - 6) * (1 - smooth(1.6, 1.9, (time % 9) - 6));
     astronaut.armR.rotation.set(0, 0, lerp(0.15, 2.7 + Math.sin(time * 10) * 0.3, wave));
@@ -1203,9 +1203,10 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
         moon.position.y += Math.cos(t * 53) * tremble;
         const squeeze = 0.16 * smooth(POP_AT - 0.32, POP_AT - 0.09, t);
         moon.scale.set(swell / Math.sqrt(1 - squeeze), swell * (1 - squeeze), swell / Math.sqrt(1 - squeeze));
+        placeCrew();
         if (t >= POP_AT) {
           popped = true;
-          moon.visible = false;
+          moon.visible = flag.visible = false;
           astronautVelocity.copy(ASTRONAUT_ON).multiplyScalar(26).add(v.set(6, 4, 8));
           for (let i = 0; i < 50; i += 1) {
             const a = ctx.rng.range(0, 6.28);
@@ -1258,6 +1259,7 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
       moon.visible = astronaut.root.visible = flag.visible = true;
       moon.position.copy(MOON_PLAY);
       moon.scale.setScalar(1);
+      astronautHop.value = astronautHop.velocity = 0;
       astronautVelocity.setScalar(0);
       updateAstronaut(0);
       bank.dim(LIT.lunar, 0);
@@ -1439,7 +1441,7 @@ export const earthSpec: SceneSpec = {
   },
   // Round the crater's skirt, leaning with the planet as it goes.
   paths: { train: planetRingPath(R, 14.4, 0, { spacing: 4.4, speed: 2.2, scale: 1.4, capacity: 10 }) },
-  cannon: { position: new THREE.Vector3(10.5, sphereY(13) + 0.1, 8), rotation: Math.PI - 0.7, scale: 2.5 },
+  cannon: { position: cannonAt, up: planetUp(R, cannonAt.x, cannonAt.y, cannonAt.z), rotation: Math.PI + 0.16, scale: 2.25 },
   perches: [],
   build: buildEarth,
 };

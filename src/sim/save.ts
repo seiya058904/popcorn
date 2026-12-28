@@ -1,6 +1,6 @@
 import { ACHIEVEMENTS } from '../content/achievements.ts';
 import { FLAVORS } from '../content/flavors.ts';
-import { PRODUCERS } from '../content/producers.ts';
+import { PRICE_GROWTH, PRODUCERS } from '../content/producers.ts';
 import { EGG_IDS } from '../content/props.ts';
 import { POT_SKINS } from '../content/skills.ts';
 import { STAGES } from '../content/stages.ts';
@@ -110,6 +110,17 @@ const SWARM_LIMIT = 12;
 /** Rebuilds a trusted state field by field; unknown or broken values fall back to safe defaults. */
 function sanitize(raw: Json): GameState | null {
   if (!Array.isArray(raw.owned) || typeof raw.totalEarned !== 'number' || !Number.isFinite(raw.totalEarned)) return null;
+  const owned = PRODUCERS.map(({ id }) => whole((raw.owned as unknown[])[id], 0, Number.MAX_SAFE_INTEGER));
+  // The last machine bought must have had a finite price. Larger counts can
+  // overflow even the production rate, destroying the next autosave.
+  if (PRODUCERS.some(({ id, baseCost }) => !Number.isFinite(baseCost * PRICE_GROWTH ** (owned[id]! - 1)))) return null;
+  // Older autosaves could land between stage_broken and ending_reached.
+  // An unfinished run past the last stage can never trigger the ending again.
+  const totalEarned = finite(raw.totalEarned, 0);
+  let stage = whole(raw.stage, 0, STAGES.length);
+  if (stage === STAGES.length && raw.ended !== true && totalEarned < STAGES.at(-1)!.threshold) {
+    stage = STAGES.findIndex(scene => totalEarned < scene.threshold);
+  }
   const base = createState();
   const rawStats = isObject(raw.stats) ? raw.stats : {};
   const rawLegacy = isObject(raw.legacy) ? raw.legacy : {};
@@ -121,11 +132,11 @@ function sanitize(raw: Json): GameState | null {
   return {
     ...base,
     popcorn: finite(raw.popcorn, 0),
-    totalEarned: finite(raw.totalEarned, 0),
-    owned: PRODUCERS.map((producer) => whole((raw.owned as unknown[])[producer.id], 0, 100_000)),
+    totalEarned,
+    owned,
     flavors: whole(raw.flavors, 0, FLAVORS.length),
     upgrades: strings(raw.upgrades).filter((id) => UPGRADE_BY_ID.has(id)),
-    stage: whole(raw.stage, 0, STAGES.length),
+    stage,
     cannonCooldown: finite(raw.cannonCooldown, 0, 0, 3600),
     hopperTimer: finite(raw.hopperTimer, base.hopperTimer, 0, 3600),
     hopperVisible: finite(raw.hopperVisible, 0, 0, 60),
@@ -134,7 +145,7 @@ function sanitize(raw: Json): GameState | null {
     hopperSwarmSize: whole(raw.hopperSwarmSize, 0, SWARM_LIMIT),
     frenzy: finite(raw.frenzy, 0, 0, 600),
     rng: whole(raw.rng, base.rng, 0xffffffff),
-    ended: raw.ended === true,
+    ended: raw.ended === true || stage === STAGES.length,
     stats,
     legacy: {
       runs: whole(rawLegacy.runs, 0, 100_000),
@@ -168,9 +179,13 @@ export function parseSave(text: string): LoadResult {
   }
   if (!isObject(raw)) return { ok: false, error: 'invalid-data' };
 
-  let version = whole(raw.version, 1, Number.MAX_SAFE_INTEGER);
+  // Only prototype saves may omit their body version.
+  let version = raw.version === undefined && (envelope.version === undefined || envelope.version === 1) ? 1 : raw.version;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) return { ok: false, error: 'invalid-data' };
   const original = version;
   if (version > SAVE_VERSION) return { ok: false, error: 'future-version' };
+  // Validate before v1/v2 reset the current run and replace missing fields with defaults.
+  if (!Array.isArray(raw.owned) || !Number.isFinite(raw.totalEarned)) return { ok: false, error: 'invalid-data' };
   let current: Json = raw;
   while (version < SAVE_VERSION) {
     const migrate = MIGRATIONS[version];
@@ -180,7 +195,7 @@ export function parseSave(text: string): LoadResult {
   }
   const state = sanitize(current);
   if (!state) return { ok: false, error: 'invalid-data' };
-  const converted = isObject(current[CONVERTED]) ? (current[CONVERTED] as unknown as UpgradeConversion) : null;
+  const converted = original < SAVE_VERSION && isObject(current[CONVERTED]) ? (current[CONVERTED] as unknown as UpgradeConversion) : null;
   return { ok: true, state, migratedFrom: original === SAVE_VERSION ? null : original, converted };
 }
 

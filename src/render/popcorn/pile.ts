@@ -70,8 +70,8 @@ export class Pile {
   private readonly lumps: Float32Array;
   private readonly clear: Float32Array;
   private readonly fills: Float32Array;
-  private readonly coveredCells: Uint16Array;
-  private readonly coveredRowCounts: Uint16Array;
+  /** Union of cells touched by all spring steps since the last texture write. */
+  private readonly changed: Uint16Array;
   private readonly bump: Float32Array;
   private readonly velocity: Float32Array;
   private readonly texture: THREE.DataTexture;
@@ -108,8 +108,7 @@ export class Pile {
     this.lumps = new Float32Array(cells);
     this.clear = new Float32Array(cells);
     this.fills = new Float32Array(cells);
-    this.coveredCells = new Uint16Array(cells);
-    this.coveredRowCounts = new Uint16Array(res);
+    this.changed = new Uint16Array(res * 2);
     this.bump = new Float32Array(cells);
     this.velocity = new Float32Array(cells);
     this.live = new Int16Array(res * 2);
@@ -249,6 +248,9 @@ export class Pile {
     geometry.instanceCount = 0;
     const mesh = new THREE.Mesh(geometry, this.surfaceMaterial);
     mesh.frustumCulled = false;
+    // Draw opaque flakes first so the room and mound need only shade the
+    // gaps. The mound uses discard and is itself often hidden by the set.
+    mesh.renderOrder = -1;
     this.surface.add(mesh);
 
     const bounds = new Uint16Array(total * 4);
@@ -436,7 +438,7 @@ export class Pile {
   }
 
   private stepSprings(): void {
-    const { bump, velocity, res: r, live, nextLive } = this;
+    const { bump, velocity, res: r, live, nextLive, changed } = this;
     const stiffness = 210;
     const coupling = 150;
     const damping = 13;
@@ -456,6 +458,9 @@ export class Pile {
       const end = j * r + Math.min(r - 2, right + 1);
       nextLive[row] = start - j * r;
       nextLive[row + 1] = end - j * r;
+      // Include cells about to return to rest, even on a multi-step frame.
+      changed[row] = Math.min(changed[row]! || r, nextLive[row]!);
+      changed[row + 1] = Math.max(changed[row + 1]!, nextLive[row + 1]!);
       for (let c = start; c <= end; c += 1) {
         const b = bump[c]!;
         const around = (bump[c - 1]! + bump[c + 1]! + bump[c - r]! + bump[c + r]!) * 0.25;
@@ -495,7 +500,7 @@ export class Pile {
    * avoiding redundant 180x180 cliff recomputations on intermediate rows.
    */
   private refreshFills(): boolean {
-    const { res: r, fills, floors, rest, lumps, wobble, radii, shape, coveredCells, coveredRowCounts, texels, clear } = this;
+    const { res: r, fills, floors, rest, lumps, wobble, radii, shape, changed, texels, clear } = this;
     const level = Math.max(0, this.level);
     const full = Math.abs(level - this.filledLevel) > 0.02 || this.filledLevel < 0;
     const lumpGain = Math.min(1, level * 4);
@@ -506,15 +511,14 @@ export class Pile {
     for (let j = full ? 0 : this.rowPhase; j < r; j += full ? 1 : ROW_INTERLACE) {
       const start = j * r;
       const end = start + r;
-      let cursor = start;
+      changed[j * 2] = 0;
+      changed[j * 2 + 1] = r - 1;
       for (let c = start; c < end; c += 1) {
         fills[c] = mound(radii[c]!, wobble[c]!) + lumps[c]! * lumpGain;
         const floor = floors[c]!;
         const fill = fills[c]!;
         rest[c] = Math.max(fill, floor);
-        if (fill > floor) {
-          coveredCells[cursor++] = c;
-        } else {
+        if (fill <= floor) {
           const o = c * 4;
           texels[o] = floor;
           texels[o + 1] = 0;
@@ -522,7 +526,6 @@ export class Pile {
           texels[o + 3] = Math.max(clear[c]!, above);
         }
       }
-      coveredRowCounts[j] = cursor - start;
     }
     if (full) {
       this.filledLevel = level;
@@ -543,16 +546,17 @@ export class Pile {
 
   /** Only covered cells can show a ripple. Waves can travel through uncovered cells too. */
   private writeRipples(): void {
-    const { texels, fills, bump, velocity, clear, coveredCells, coveredRowCounts, res } = this;
+    const { texels, fills, floors, bump, velocity, clear, changed, res } = this;
     const k = this.shape.k;
     const wall = this.shape.wallHeight;
     const wallGap = 0.04 * k;
     const wallFade = 0.14 * k;
     for (let j = 0; j < res; j += 1) {
-      const start = j * res;
-      const end = start + coveredRowCounts[j]!;
-      for (let i = start; i < end; i += 1) {
-        const c = coveredCells[i]!;
+      const row = j * 2;
+      if (!changed[row + 1]) continue;
+      const end = j * res + changed[row + 1]!;
+      for (let c = j * res + changed[row]!; c <= end; c += 1) {
+        if (fills[c]! <= floors[c]!) continue;
         const o = c * 4;
         const height = fills[c]! + bump[c]!;
         texels[o] = height;
@@ -560,6 +564,7 @@ export class Pile {
         const above = Math.min(1, Math.max(0, (height - wall - wallGap) / wallFade));
         texels[o + 3] = Math.max(clear[c]!, above);
       }
+      changed[row] = changed[row + 1] = 0;
     }
     this.texture.needsUpdate = true;
   }

@@ -41,6 +41,23 @@ test('a bought machine’s ticket flies from the shop to its place, and the mach
   expect((await panArrival(page)).age).toBeGreaterThan(0);
 });
 
+test('the first pan lands with its rim inside the picture on a narrow desktop', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('/?capture=1');
+  await ready(page);
+  await qa(page, api => { api.earn(14); api.advance(1.3); });
+  await page.locator('.ticket[data-unit="0"]').click();
+  const left = await qa(page, api => {
+    api.advance(1.02);
+    const stove = api.game.world.current!;
+    const burner = stove.spec.slots.pan![0]!;
+    const rim = stove.root.position.clone().set(burner.x - 0.84, burner.y + 0.62, burner.z);
+    return rim.project(api.game.stage.camera).x;
+  });
+  expect(left).toBeGreaterThan(-0.98);
+  expect(left).toBeLessThan(0);
+});
+
 test('with reduced motion the ticket only fades where it is, and the machine does not wait for it', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page);
@@ -60,6 +77,26 @@ test('with reduced motion the ticket only fades where it is, and the machine doe
   // Only the usual short drop delay, not the flight.
   expect((await panArrival(page)).age).toBeGreaterThan(-0.3);
   await expect(ticket).toHaveCount(0);
+});
+
+test('simultaneous discoveries and awards slide into place without covering each other', async ({ page }) => {
+  await page.goto('/?capture=1');
+  await ready(page);
+  const gaps = await qa(page, api => {
+    const stack = document.querySelector<HTMLElement>('.toasts')!;
+    for (const title of ['第一锅', '发现彩蛋：放映机', '砰！', '金光一闪']) api.game.hud.toast('', title, '爆米花');
+    const transitions = stack.getAnimations({ subtree: true });
+    return [32, 64, 96, 128, 180, 320].map(time => {
+      for (const transition of transitions) {
+        transition.pause();
+        transition.currentTime = time;
+      }
+      const rows = [...stack.children].map(node => node.getBoundingClientRect());
+      return Math.min(rows[1]!.top - rows[0]!.bottom, rows[2]!.top - rows[1]!.bottom);
+    });
+  });
+  expect(Math.min(...gaps)).toBeGreaterThan(0);
+  await expect(page.locator('.toast b')).toHaveText(['发现彩蛋：放映机', '砰！', '金光一闪']);
 });
 
 test('each combo tier lights the marquee in its own color, and stepping up streams popcorn into the counter', async ({ page }) => {

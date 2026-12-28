@@ -821,7 +821,10 @@ describe('saves', () => {
     if (result.ok) {
       expect(result.state.popcorn).toBe(0);
       expect(result.state.flavors).toBe(12);
-      expect(result.state.stage).toBe(5);
+      // 98,765 belongs in the kitchen. Clamping to 5 left the run past
+      // the final threshold check, with no way to reach the credits.
+      expect(result.state.stage).toBe(1);
+      expect(result.state.ended).toBe(false);
       expect(result.state.upgrades).toEqual(['craft-1']);
       expect(result.state.owned).toEqual([1, 0, 0, 0, ...PRODUCERS.slice(4).map(() => 0)]);
       expect(result.state.hopperSwarm).toBeLessThanOrEqual(12);

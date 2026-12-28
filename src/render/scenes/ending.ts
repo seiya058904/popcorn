@@ -12,6 +12,19 @@ export const FINALE_END = 20.4;
 export const PLANET_RADIUS = 34;
 export const PALM = 46;
 const pi = Math.PI;
+const up = new THREE.Vector3(0, 1, 0);
+const lunarNormal = new THREE.Vector3();
+const faceCamera = new THREE.Quaternion().setFromAxisAngle(up, 0.55);
+
+/** The crew shares the moon's moving surface but keeps rigid proportions as
+ * the moon flattens. Offsets follow scale, surface normals follow its inverse. */
+export function standOnMoon(actor: THREE.Object3D, moon: THREE.Object3D, site: THREE.Vector3, radius: number, hop: number): void {
+  lunarNormal.copy(site).divide(moon.scale).normalize();
+  actor.position.copy(site).multiplyScalar(radius).multiply(moon.scale).addScaledVector(lunarNormal, hop)
+    .applyQuaternion(moon.quaternion).add(moon.position);
+  actor.quaternion.setFromUnitVectors(up, lunarNormal).multiply(faceCamera).premultiply(moon.quaternion);
+  actor.scale.setScalar(2.5 * moon.scale.x);
+}
 
 type Joint = { length: number; radius: number; angle: number };
 export type Grip = { x: number; y: number; z: number; joints: Joint[] };

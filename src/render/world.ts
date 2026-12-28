@@ -492,14 +492,6 @@ export class World {
   private finishJob(): void {
     const job = this.job;
     if (!job) return;
-    if (this.backgroundBuilds && job.probe) {
-      // Already uploaded. Carry the incremental capture across the cut instead
-      // of rendering up to eighteen extra views in the blast frame.
-      this.bootProbe = { runtime: job.runtime, steps: job.probe };
-      this.envFade = 0;
-      this.completeJob();
-      return;
-    }
     if (job.phase === 'build') {
       while (job.steps.next().done !== true);
       releaseSharedShapes();
@@ -509,8 +501,15 @@ export class World {
     } else if (job.phase !== 'probe') {
       this.stage.preload(job.runtime.root);
     }
-    const probe = job.probe ?? job.runtime.captureProbe(true);
-    while (probe.next().done !== true);
+    if (this.backgroundBuilds) {
+      // A timeout can also leave us in build, compile or upload. In every
+      // case spread the 18 reflection views over the new room's first frames.
+      this.bootProbe = { runtime: job.runtime, steps: job.probe ?? job.runtime.captureProbe(false) };
+      this.envFade = 0;
+    } else {
+      const probe = job.probe ?? job.runtime.captureProbe(true);
+      while (probe.next().done !== true);
+    }
     this.completeJob();
   }
 
@@ -584,6 +583,12 @@ export class World {
     if (!runtime) return;
     const points = runtime.machinePoints();
     if (points.length === 0) return;
+    // The pan's long handle points inwards. The symmetric bounds can be
+    // unreachable on the left even when the actual rim fits comfortably.
+    const burner = runtime.spec.id === 0 && runtime.spec.slots.pan?.[0];
+    if (burner && this.sim.state.owned[0]) {
+      points.push(new THREE.Vector3(burner.x - 0.84, burner.y + 0.62, burner.z));
+    }
     const camera = this.framingCamera;
     camera.copy(this.stage.camera);
     // Test the final projection, never yesterday's photo zoom, the title
@@ -1238,7 +1243,9 @@ export class World {
     // Settle exactly once the glide is invisible, instead of creeping on for many seconds.
     if (Math.abs(this.uiInset - this.shownInset) < 1e-4) this.shownInset = this.uiInset;
     if (Math.abs(this.uiInset - this.framedInset) > 0.01 || this.framedAspect !== this.stage.viewWidth / this.stage.viewHeight) this.updateFraming();
-    this.frameOpen += (this.wantedOpen - this.frameOpen) * (1 - Math.exp(-dt * 1.6));
+    // Make room during the ticket flight so the first pan lands in shot.
+    const glide = this.currentIndex === 0 && this.frameOpen < this.wantedOpen ? 3.4 : 1.6;
+    this.frameOpen += (this.wantedOpen - this.frameOpen) * (1 - Math.exp(-dt * glide));
     this.updateEventLights(dt);
     this.punch = Math.max(0, this.punch - dt / 0.9);
     this.applyView(dt);
@@ -1264,7 +1271,8 @@ export class World {
     const shadowTight = lerp(0.62, 1, t);
     const aspect = this.stage.viewWidth / this.stage.viewHeight;
     const room = aspect * (1 - Math.max(0, this.uiInset) * 0.92);
-    let fit = Math.max(1, (1.025 + 0.23 * t) / Math.max(0.34, room));
+    const wide = spec.id === 0 ? 1.42 : 1.255;
+    let fit = Math.max(1, lerp(1.025, wide, t) / Math.max(0.34, room));
     // Keep the lid inside the right edge on squarer screens, and the hot
     // kernels in the window between title and play button in portrait.
     if (spec.id === 0 && (this.attract || this.attractWeight > 0.001)) {

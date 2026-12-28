@@ -20,6 +20,26 @@ test('a new player can make the first purchase without any instructions', async 
   await expect(unit).not.toHaveClass(/is-next/);
 });
 
+test('the HUD exposes a single current count and only active prompts to screen readers', async ({ page }) => {
+  await page.goto('/?capture=1');
+  await ready(page);
+  const count = page.locator('.marquee-count');
+  expect(await count.ariaSnapshot()).toBe('- status "0"');
+  await qa(page, (api) => {
+    api.set({ popcorn: 123000 });
+    api.advance(0.5);
+    api.game.hud.floatGain(520, 400, 983);
+  });
+  expect(await count.ariaSnapshot()).toBe('- status "12.3万"');
+  await expect(page.locator('.float', { hasText: '+983' })).toHaveCount(1);
+  const hud = page.locator('#ui');
+  const snapshot = await hud.ariaSnapshot();
+  expect(snapshot).not.toContain('+983');
+  expect(snapshot).not.toContain('跳跳粒出现了');
+  await qa(page, (api) => { api.showHopper(); api.advance(0.2); });
+  expect(await hud.ariaSnapshot()).toContain('跳跳粒出现了');
+});
+
 for (const size of [
   { width: 1280, height: 720 },
   { width: 1920, height: 1080 },

@@ -8,8 +8,8 @@ import { MOTION, motionPrefs, play } from './motion.ts';
  * this: they act the moment they are pressed.
  */
 export interface PressOptions {
-  /** Runs on release inside the element. Returning false means it could not be done. */
-  action(): boolean | void;
+  /** A release is supplied for a tap, absent for repeats and keyboard activation. */
+  action(release?: PointerEvent): boolean | void;
   /** How far it sinks while held: 0.96 for buttons, 0.98 for big cards, 0.9 for small icons. */
   scale?: number;
   /** Holding keeps repeating the action, faster and faster. */
@@ -31,6 +31,14 @@ const REPEAT_AFTER_MS = 400;
 const REPEAT_FIRST_MS = 210;
 const REPEAT_FASTEST_MS = 55;
 const REPEAT_SPEEDUP = 0.82;
+
+// Pointer capture can outlive the panel it belonged to, even when the panel
+// becomes inert. Cancel the timer as well as the eventual release action.
+const pending = new Map<HTMLElement, () => void>();
+
+export function cancelPresses(within?: HTMLElement): void {
+  for (const [node, cancel] of pending) if (!within || within.contains(node)) cancel();
+}
 
 /**
  * The "no" shake, with its sound and buzz. It is added on top of whatever the element is doing,
@@ -70,6 +78,9 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
   let pressAnimation: Animation | null = null;
 
   const down = (): void => {
+    pending.set(node, end);
+    window.addEventListener('blur', end);
+    document.addEventListener('visibilitychange', end);
     node.classList.add('is-pressed');
     if (motionPrefs.reduced) return;
     const from = getComputedStyle(node).transform;
@@ -96,19 +107,18 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
     frame = 0;
   };
 
-  const run = (): boolean => {
-    const ok = options.action() !== false;
+  const run = (release?: PointerEvent): boolean => {
+    const ok = options.action(release) !== false;
     if (!ok) deny(node);
     else if (!options.quiet && !options.silentRelease) feedback.release();
     return ok;
   };
 
   const end = (): void => {
-    if (options.holdMs || options.repeat) {
-      window.removeEventListener('blur', end);
-      document.removeEventListener('visibilitychange', end);
-      keyHeld = false;
-    }
+    pending.delete(node);
+    window.removeEventListener('blur', end);
+    document.removeEventListener('visibilitychange', end);
+    keyHeld = false;
     if (pointer !== null) {
       try {
         node.releasePointerCapture(pointer);
@@ -131,14 +141,12 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
         stopTimers();
         return;
       }
-      repeatStep(wait === REPEAT_AFTER_MS ? REPEAT_FIRST_MS : Math.max(REPEAT_FASTEST_MS, wait * REPEAT_SPEEDUP));
+      // The purchase itself may have triggered a transition and cancelled us.
+      if (pointer !== null) repeatStep(wait === REPEAT_AFTER_MS ? REPEAT_FIRST_MS : Math.max(REPEAT_FASTEST_MS, wait * REPEAT_SPEEDUP));
     }, wait);
   };
 
   const startHold = (): void => {
-    // A suspended animation frame can resume past the entire confirmation interval.
-    window.addEventListener('blur', end);
-    document.addEventListener('visibilitychange', end);
     const startedAt = performance.now();
     const step = (): void => {
       if (!node.isConnected || (node as HTMLButtonElement).disabled) return end();
@@ -173,11 +181,7 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
     }
     down();
     if (!options.quiet) feedback.press();
-    if (options.repeat) {
-      window.addEventListener('blur', end);
-      document.addEventListener('visibilitychange', end);
-      if (typeof options.repeat !== 'function' || options.repeat()) repeatStep(REPEAT_AFTER_MS);
-    }
+    if (options.repeat && (typeof options.repeat !== 'function' || options.repeat())) repeatStep(REPEAT_AFTER_MS);
     if (options.holdMs) startHold();
   });
 
@@ -190,7 +194,7 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
     if (event.pointerId !== pointer) return;
     const act = !outside(event) && !repeated && !options.holdMs;
     end();
-    if (act) run();
+    if (act) run(event);
   });
 
   node.addEventListener('pointercancel', (event) => {

@@ -119,6 +119,7 @@
 .is-compact .shop-group-meta,
 .is-compact .shop .row-count { font-size: 12px; }
 .is-compact .ticket { --stub: 26%; min-height: 74px; }
+.is-compact .ticket.is-unit { --stub: max(26%, 86px); }
 .is-compact .ticket-name { font-size: 16px; }
 .is-compact .ticket-blurb { display: block; overflow: visible; font-size: 12px; }
 .is-compact .ticket-icon { width: 35px; height: 35px; margin-left: 6px; }
@@ -272,6 +273,19 @@
 .is-compact .dialog .btn,
 .is-compact .dialog .menu-back,
 .is-compact .dialog .seg-item { min-height: 41px; }
+
+/* The five quality choices take priority over the empty label column.
+   Leave the slider and switch columns aligned across the other groups. */
+.is-compact .menu-row:has(.menu-chips) {
+  grid-template-columns: minmax(max-content, 14rem) auto;
+  gap: var(--s-2);
+}
+
+.is-compact .menu-chips .seg-item {
+  font-size: max(12px, 1.7rem);
+  padding-inline: var(--s-2);
+  white-space: nowrap;
+}
 
 @media (orientation: landscape) and (max-height: 560px) {
   #ui.is-compact {

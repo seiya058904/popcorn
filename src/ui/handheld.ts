@@ -1,7 +1,7 @@
 import { el, setClass } from './dom.ts';
 import { feedback } from './feedback.ts';
 import { motionPrefs } from './motion.ts';
-import { pressable } from './press.ts';
+import { cancelPresses, pressable } from './press.ts';
 
 /** Keep the same shop, tickets, progress and tabs through rotation and resize.
  * On a narrow screen the tabs alone form a thumb-height dock. */
@@ -13,11 +13,19 @@ export class ShopDrawer {
   private readonly veil: HTMLElement;
   private readonly shop: HTMLElement;
   private opened = false;
+  private wide = false;
   /** Offset the projection while shopping, without measuring layout every frame. */
   readonly shift = { x: 0, y: 0 };
   private readonly watch = new ResizeObserver(([entry]) => {
     if (!entry || !this.opened) return;
     const wide = window.innerWidth > window.innerHeight && window.innerWidth >= 550 && window.innerHeight <= 560;
+    // A portrait scroll position can put the current shop completely below
+    // the fold in the short side drawer. Re-anchor once when the dock moves.
+    if (wide !== this.wide) {
+      this.wide = wide;
+      this.lastGroup = null;
+      this.reveal();
+    }
     const size = entry.borderBoxSize[0];
     const width = size?.inlineSize ?? entry.contentRect.width;
     const height = size?.blockSize ?? entry.contentRect.height;
@@ -79,6 +87,7 @@ export class ShopDrawer {
   };
 
   private set(open: boolean, resize = false): void {
+    if (!open) cancelPresses(this.shop);
     this.opened = open;
     setClass(this.ui, 'is-shopping', open);
     this.toggle.setAttribute('aria-expanded', String(open));

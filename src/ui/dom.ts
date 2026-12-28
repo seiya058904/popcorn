@@ -1,3 +1,5 @@
+import { cancelPresses } from './press.ts';
+
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className = '',
@@ -40,6 +42,7 @@ export function setClass(node: HTMLElement, name: string, on: boolean): void {
 /** A fade can run for almost a second. Let the keyboard change rooms immediately,
  * and leave the drawer and dialog bodies in charge of their own nested controls. */
 export function setPresentation(root: HTMLElement, mode: 'photo' | 'cinematic', active: boolean): void {
+  cancelPresses();
   setClass(root, 'is-' + mode, active);
   const camera = root.classList.contains('is-photo');
   const film = root.classList.contains('is-cinematic');

@@ -105,16 +105,14 @@ export class Stage {
     this.post.dynamicScale = 1;
     this.post.setQuality(this.quality);
     this.shadow.setSize(this.quality.shadowSize, this.quality.softShadows);
-    this.width = 0;
-    this.resize();
+    this.post.resize(this.outputWidth, this.outputHeight);
   }
 
   /** Renders the scene at a fraction of the tier's resolution; the output size stays the same. */
   setDynamicScale(scale: number): void {
     if (this.post.dynamicScale === scale) return;
     this.post.dynamicScale = scale;
-    this.width = 0;
-    this.resize();
+    this.post.resize(this.outputWidth, this.outputHeight);
   }
 
   get dynamicScale(): number {
@@ -159,8 +157,9 @@ export class Stage {
       this.width = width;
       this.height = height;
       this.ratio = ratio;
-      this.renderer.setPixelRatio(ratio);
-      this.renderer.setSize(width, height, false);
+      // setPixelRatio itself resizes to the previous dimensions. Commit the
+      // new size and DPR together so the canvas is only reallocated once.
+      this.renderer.setDrawingBufferSize(width, height, ratio);
       this.post.resize(this.outputWidth, this.outputHeight);
       globals.uResolution.value.set(this.outputWidth, this.outputHeight);
       globals.uOutlinePx.value = Math.max(0.9, this.outputHeight / 640);
@@ -169,7 +168,6 @@ export class Stage {
     this.appliedLift = this.viewShiftY;
     this.camera.aspect = width / height;
     this.camera.setViewOffset(width, height, width * this.viewShiftX, height * this.viewShiftY, width, height);
-    this.camera.updateProjectionMatrix();
   }
 
   setTime(time: number): void {
@@ -182,7 +180,14 @@ export class Stage {
     this.renderer.info.reset();
     this.camera.updateMatrixWorld();
     this.shadow.render(this.renderer, this.scene);
-    this.renderScene();
+    // The shadow pass just updated the whole tree. Nothing moves between
+    // light, opaque and glass passes. Leave independent probe draws alone.
+    this.scene.matrixWorldAutoUpdate = false;
+    try {
+      this.renderScene();
+    } finally {
+      this.scene.matrixWorldAutoUpdate = true;
+    }
     this.post.finish(this.camera, time, this.outputWidth, this.outputHeight);
     this.stats.drawCalls = this.renderer.info.render.calls;
     this.stats.triangles = this.renderer.info.render.triangles;

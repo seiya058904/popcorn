@@ -143,6 +143,10 @@ describe('the kernel and the heap', () => {
       floor: () => 0, moundAtLevel: () => () => 1, landingRadius: () => 20, density: () => 0, clearance: () => 1,
     };
     const pile = new Pile(stage, new THREE.Group(), shape, false);
+    const batched = new Pile(stage, new THREE.Group(), shape, false);
+    for (const _ of batched.build(stage)) void _;
+    batched.setLevel(0.5);
+    batched.update(0);
     for (const _ of pile.build(stage)) void _;
     pile.setLevel(0.5);
     pile.update(0);
@@ -150,11 +154,14 @@ describe('the kernel and the heap', () => {
     const v = new Float32Array(n * n);
     const rest = Float32Array.from(y, (_, c) => pile.heightAt(c % n - 25, Math.floor(c / n) - 25));
     let error = 0;
+    let batchedError = 0;
+    let steps = 0;
     for (let frame = 0; frame < 105; frame++) {
       if ([0, 13, 21, 55, 70].includes(frame)) {
         const x = (frame * 7) % (n - 2) + 1;
         const z = (frame * 11) % (n - 2) + 1;
         pile.impact(x - 25, z - 25, 2, 0.5);
+        batched.impact(x - 25, z - 25, 2, 0.5);
         v[x + z * n]! -= 2;
       }
       for (let j = 1; j < n - 1; j++) {
@@ -165,12 +172,21 @@ describe('the kernel and the heap', () => {
         }
       }
       pile.update(1 / 60);
+      // A slow presentation frame may step the spring up to four times.
+      // Flush before the next impact so both clocks see it at the same time.
+      const flush = ++steps === 3 || [13, 21, 55, 70, 105].includes(frame + 1);
+      if (flush) {
+        batched.update(steps / 60);
+        steps = 0;
+      }
       for (let c = 0; c < y.length; c++) {
         y[c]! += v[c]! / 60;
         const shown = pile.heightAt(c % n - 25, Math.floor(c / n) - 25);
+        if (flush) batchedError = Math.max(batchedError, Math.abs(shown - batched.heightAt(c % n - 25, Math.floor(c / n) - 25)));
         error = Math.max(error, Math.abs(rest[c]! + y[c]! - shown));
       }
     }
     expect(error).toBeLessThan(0.0001);
+    expect(batchedError).toBeLessThan(1e-6);
   });
 });

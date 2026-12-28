@@ -103,19 +103,37 @@ vec2 alongSurface(vec3 q, float level) {
 
 // Surface relief painted per pixel. Returns height; tone scales the paint.
 float surfacePattern(float id, vec3 q, float level, inout float tone, inout float finest, inout float fleck) {
+  // Choose coordinates first. Inlining the eight corner hashes at every
+  // individual paint recipe makes the driver compile dozens of copies.
+  vec3 aPos = q, bPos = q;
+  float thirdScale = 0.0;
+  int layers = 0;
+  if (id < 1.5) { aPos *= vec3(2.0, 70.0, 70.0); layers = 1; }
+  else if (id < 2.5) { aPos *= 20.0; bPos *= 46.0; layers = 2; }
+  else if (id < 3.5) { aPos *= vec3(1.6, 0.5, 1.6); bPos *= vec3(50.0, 3.0, 50.0); layers = 2; }
+  else if (id < 4.5) { aPos *= 18.0; bPos *= 30.0; layers = 2; }
+  else if (id == 6.0) { aPos *= 54.0; layers = 1; }
+  else if (id == 7.0) { aPos *= 2.4; bPos *= 9.0; thirdScale = 34.0; layers = 3; }
+  else if (id == 11.0) { aPos *= 13.0; bPos *= 2.5; thirdScale = 6.0; layers = 3; }
+  else if (id == 12.0) { aPos *= 44.0; bPos *= 5.0; thirdScale = 9.0; layers = 3; }
+  else if (id == 13.0) { aPos *= vec3(56.0, 9.0, 56.0); bPos *= 3.0; thirdScale = 56.0; layers = 3; }
+  else if (id == 14.0) { aPos *= 35.0; bPos = q * 60.0 + 7.0; thirdScale = 3.0; layers = 3; }
+  float n0 = layers > 0 ? noise3d(aPos) : 0.0;
+  float n1 = layers > 1 ? noise3d(bPos) : 0.0;
+  float n2 = layers > 2 ? noise3d(q * thirdScale) : 0.0;
   float h = 0.0;
   if (id < 1.5) { // brushed metal
     finest = 70.0;
-    h = noise3d(q * vec3(2.0, 70.0, 70.0));
+    h = n0;
     tone = 0.96 + h * 0.08;
   } else if (id < 2.5) { // baked enamel, a faint orange peel
     finest = 46.0;
-    h = noise3d(q * 20.0) * 0.6 + noise3d(q * 46.0) * 0.4;
+    h = n0 * 0.6 + n1 * 0.4;
   } else if (id < 3.5) { // wood grain
     finest = 50.0;
-    float rings = length(q.xz * vec2(1.0, 0.32)) * 20.0 + noise3d(q * vec3(1.6, 0.5, 1.6)) * 7.0;
+    float rings = length(q.xz * vec2(1.0, 0.32)) * 20.0 + n0 * 7.0;
     float g = 0.5 + 0.5 * sin(rings);
-    float fiber = noise3d(q * vec3(50.0, 3.0, 50.0));
+    float fiber = n1;
     tone = mix(0.76, 1.08, g) * (0.94 + fiber * 0.12);
     h = g * 0.45 + fiber * 0.55;
   } else if (id < 4.5) { // brick courses
@@ -127,8 +145,8 @@ float surfacePattern(float id, vec3 q, float level, inout float tone, inout floa
     vec2 edge = min(cell, 1.0 - cell) / vec2(1.0, 0.42);
     float brick = smoothstep(0.03, 0.09, min(edge.x, edge.y));
     float shade = hash21(vec2(floor(u), row));
-    tone = mix(1.32, 0.86 + shade * 0.26, brick) * (0.95 + noise3d(q * 18.0) * 0.1);
-    h = brick * (0.9 + noise3d(q * 30.0) * 0.1);
+    tone = mix(1.32, 0.86 + shade * 0.26, brick) * (0.95 + n0 * 0.1);
+    h = brick * (0.9 + n1 * 0.1);
   } else if (id < 5.5) { // woven cloth
     finest = 80.0;
     float a = sin(q.x * 80.0 + q.z * 80.0), b = sin(q.y * 80.0);
@@ -136,12 +154,12 @@ float surfacePattern(float id, vec3 q, float level, inout float tone, inout floa
     h = 0.5 + 0.25 * (a + b);
   } else if (id < 6.5) { // pebbled rubber
     finest = 54.0;
-    h = noise3d(q * 54.0);
+    h = n0;
     tone = 0.97 + h * 0.05;
   } else if (id < 7.5) { // painted plaster: soft mottling, so large walls are never one flat color
     finest = 34.0;
-    tone = 0.95 + noise3d(q * 2.4) * 0.07 + noise3d(q * 9.0) * 0.03;
-    h = noise3d(q * 34.0);
+    tone = 0.95 + n0 * 0.07 + n1 * 0.03;
+    h = n2;
   } else if (id < 8.5) { // knurling: two sets of diagonal grooves
     finest = 64.0;
     float a = abs(sin((q.x + q.y + q.z) * 64.0));
@@ -167,22 +185,22 @@ float surfacePattern(float id, vec3 q, float level, inout float tone, inout floa
     h = lozenge;
   } else if (id < 11.5) { // glaze: pooled color and a fine crackle
     finest = 16.0;
-    float crackle = 1.0 - smoothstep(0.0, 0.035, abs(noise3d(q * 13.0) - 0.5));
-    tone = 0.96 + noise3d(q * 2.5) * 0.08 - crackle * 0.07;
-    h = noise3d(q * 6.0) * 0.4 - crackle * 0.3;
+    float crackle = 1.0 - smoothstep(0.0, 0.035, abs(n0 - 0.5));
+    tone = 0.96 + n1 * 0.08 - crackle * 0.07;
+    h = n2 * 0.4 - crackle * 0.3;
   } else if (id < 12.5) { // leather: pebbled grain over soft creases
     finest = 44.0;
-    float grain = 1.0 - abs(noise3d(q * 44.0) * 2.0 - 1.0);
-    tone = 0.9 + noise3d(q * 5.0) * 0.12 + grain * 0.05;
-    h = grain * 0.7 + noise3d(q * 9.0) * 0.3;
+    float grain = 1.0 - abs(n0 * 2.0 - 1.0);
+    tone = 0.9 + n1 * 0.12 + grain * 0.05;
+    h = grain * 0.7 + n2 * 0.3;
   } else if (id < 13.5) { // paper: fibers and a slightly uneven press
     finest = 56.0;
-    tone = 0.95 + noise3d(q * vec3(56.0, 9.0, 56.0)) * 0.06 + noise3d(q * 3.0) * 0.04;
-    h = noise3d(q * 56.0) * 0.5;
+    tone = 0.95 + n0 * 0.06 + n1 * 0.04;
+    h = n2 * 0.5;
   } else if (id < 14.5) { // speckled enamel: pale flecks of all sizes floating in the glaze
     finest = 30.0;
-    fleck = smoothstep(0.78, 0.9, noise3d(q * 35.0)) * 0.24 + smoothstep(0.74, 0.88, noise3d(q * 60.0 + 7.0)) * 0.14;
-    tone = 0.96 + noise3d(q * 3.0) * 0.08;
+    fleck = smoothstep(0.78, 0.9, n0) * 0.24 + smoothstep(0.74, 0.88, n1) * 0.14;
+    tone = 0.96 + n2 * 0.08;
     h = noise3d(q * 30.0) * 0.2;
   } else { // water, laid flat around the model's origin: rings, a slow swell and light dancing through it
     vec2 p = q.xz;

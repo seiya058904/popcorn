@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { STAGES } from '../../src/content/stages.ts';
 import { EventBus } from '../../src/events/bus.ts';
 import type { GameEvents } from '../../src/events/game-events.ts';
 import { SaveManager } from '../../src/platform/saves.ts';
 import { memoryStore, type KeyValueStore } from '../../src/platform/storage.ts';
-import { checksum, serializeSave } from '../../src/sim/save.ts';
+import { checksum, parseSave, serializeSave } from '../../src/sim/save.ts';
 import { createState } from '../../src/sim/state.ts';
 import { Simulation } from '../../src/sim/simulation.ts';
 
@@ -24,6 +25,11 @@ function dyingStore(store: KeyValueStore): KeyValueStore {
     readRescue: () => store.readRescue(),
     clearRescue: () => store.clearRescue(),
   };
+}
+
+/** Memory backing with a persistent store's replacement and wipe semantics. */
+function diskStore(store: KeyValueStore): KeyValueStore {
+  return { ...dyingStore(store), write: (slot, text) => store.write(slot, text) };
 }
 
 describe('saving as the page goes away', () => {
@@ -63,6 +69,82 @@ describe('saving as the page goes away', () => {
     const next = session(store);
     await next.saves.load(T0 + 5000);
     expect(next.sim.state.popcorn).toBe(50);
+  });
+
+  it('retires the previous exit copy when a recovered run is saved after a clock rollback', async () => {
+    const store = memoryStore();
+    const old = session(dyingStore(store));
+    old.sim.state.owned[0] = 1;
+    old.saves.saveForExit(T0);
+    const resumed = session(store);
+    await resumed.saves.load(T0 - 10000);
+    expect(resumed.sim.state.owned[0]).toBe(1);
+    resumed.sim.state.owned[0] = 2;
+    await resumed.saves.save(T0 - 5000);
+    const reopened = session(store);
+    await reopened.saves.load(T0 - 5000);
+    expect(reopened.sim.state.owned[0]).toBe(2);
+    expect(store.readRescue()).toBeNull();
+  });
+
+  it.each(['before', 'during'])('a save cannot retire another session’s emergency copy made %s the write', async (when) => {
+    const store = memoryStore();
+    const first = session(store);
+    const latest = session(dyingStore(store));
+    latest.sim.state.owned[0] = 3;
+    if (when === 'before') latest.saves.saveForExit(T0 + 1);
+    const write = first.saves.save(T0);
+    if (when === 'during') latest.saves.saveForExit(T0 + 1);
+    await write;
+    const reopened = session(store);
+    await reopened.saves.load(T0 + 1);
+    expect(reopened.sim.state.owned[0]).toBe(3);
+  });
+
+  it('recovers an old backup taken between the last stage break and the ending event', async () => {
+    const store = memoryStore();
+    const last = createState();
+    last.stage = STAGES.length;
+    last.totalEarned = STAGES.at(-1)!.threshold;
+    await store.write('main', 'broken');
+    await store.write('backup', serializeSave(last));
+    const { sim, saves } = session(store);
+    expect(await saves.load()).toMatchObject({ source: 'backup', recovered: true });
+    sim.step(1 / 60);
+    expect(sim.state.ended).toBe(true);
+    expect(sim.state.legacy.achievements).toContain('moon');
+    expect(sim.nextRunState()?.legacy.runs).toBe(1);
+  });
+
+  it('can still finish an imported run with an impossible final stage', async () => {
+    const { sim, saves } = session(diskStore(memoryStore()));
+    const broken = { ...createState(), stage: STAGES.length, totalEarned: 100 };
+    expect(await saves.importText(serializeSave(broken))).toBeNull();
+    expect(sim.state).toMatchObject({ stage: 0, ended: false, totalEarned: 100 });
+    sim.state.totalEarned = STAGES.at(-1)!.threshold;
+    sim.step(1 / 60);
+    expect(sim.state.ended).toBe(true);
+    expect(sim.nextRunState()?.legacy.runs).toBe(1);
+  });
+
+  it('never turns incomplete or overflowing input into an accepted replacement', async () => {
+    const store = memoryStore();
+    const { sim, saves } = session(diskStore(store));
+    sim.state.popcorn = 42;
+    await saves.save(T0);
+    const before = await store.read('main');
+    for (const raw of [
+      {}, { version: 2 }, { ...createState(), version: undefined }, { ...createState(), version: '5' },
+      { ...createState(), owned: [100_000] },
+    ]) {
+      const body = JSON.stringify(raw);
+      const text = JSON.stringify({ format: 'pop-popcorn-save', version: 5, sum: checksum(body), body });
+      expect(await saves.importText(text)).toBe('invalid-data');
+      expect(await store.read('main')).toBe(before);
+      expect(sim.state.popcorn).toBe(42);
+    }
+    const extended = { ...createState(), __converted: { rungs: 'untrusted' } };
+    expect(parseSave(serializeSave(extended))).toMatchObject({ ok: true, converted: null });
   });
 
   it('says whether an older save kept its run or had to start over', async () => {
@@ -132,7 +214,7 @@ describe('saving as the page goes away', () => {
 
   it('commits the chosen enamel and the next run in one save', async () => {
     const store = memoryStore();
-    const { sim, saves } = session({ ...dyingStore(store), write: (slot, value) => store.write(slot, value) });
+    const { sim, saves } = session(diskStore(store));
     sim.state.ended = true;
     sim.state.legacy.runs = 2;
     sim.state.legacy.potSkin = 2;
@@ -146,7 +228,7 @@ describe('saving as the page goes away', () => {
 
   it.each(['restart', 'import'])('preserves the committed %s until a slow navigation finishes', async (kind) => {
     const store = memoryStore();
-    const { sim, saves } = session({ ...dyingStore(store), write: (slot, value) => store.write(slot, value) });
+    const { sim, saves } = session(diskStore(store));
     if (kind === 'restart') {
       sim.state.ended = true;
       expect(await saves.restartRun()).toBe(true);
@@ -167,6 +249,7 @@ describe('saving as the page goes away', () => {
     sim.cannonHeld = true;
     const text = saves.exportText();
     expect(await saves.importText(text)).toBe('storage');
+    expect(await saves.wipe()).toBe(false);
     sim.load(createState());
     expect(sim.cannonHeld).toBe(false);
   });
@@ -174,7 +257,7 @@ describe('saving as the page goes away', () => {
   it('a failed wipe keeps the exit copy and allows saving again', async () => {
     const store = memoryStore();
     store.clearSaves = async () => { throw new Error('aborted'); };
-    const { sim, saves } = session(store);
+    const { sim, saves } = session(diskStore(store));
     store.writeRescue(saves.exportText());
     expect(await saves.wipe()).toBe(false);
     expect(store.readRescue()).not.toBeNull();
@@ -186,7 +269,7 @@ describe('saving as the page goes away', () => {
   it('a wipe removes the copy too, but keeps settings', async () => {
     const store = memoryStore();
     await store.write('settings', 'keep');
-    const { saves } = session(store);
+    const { saves } = session(diskStore(store));
     saves.saveForExit(T0);
     expect(await saves.wipe()).toBe(true);
     expect(await store.read('main')).toBeNull();

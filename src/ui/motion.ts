@@ -73,7 +73,6 @@ export function setMotion(root: HTMLElement, reduced: boolean): void {
 }
 
 const running = new WeakMap<Element, Animation>();
-const flips = new WeakMap<Element, Animation>();
 
 /** Cancels this element's managed animation without committing mid-flight values into inline styles. */
 export function stopMotion(node: Element): void {
@@ -155,35 +154,4 @@ export function glide(node: HTMLElement | SVGElement, change: () => void, curve:
   };
   animation.onfinish = clear;
   animation.oncancel = clear;
-}
-
-/**
- * Smoothly moves list items to their new places after the list changed: records where each one
- * was, lets `change` reorder or hide things, then animates every item from its old spot.
- */
-export function flip(items: readonly HTMLElement[], change: () => void, curve: Curve = MOTION.slide): void {
-  const before = new Map(items.map((item) => [item, item.getBoundingClientRect()]));
-  for (const item of items) {
-    const previous = flips.get(item);
-    if (previous) {
-      flips.delete(item);
-      previous.cancel();
-    }
-  }
-  change();
-  if (motionPrefs.reduced) return;
-  for (const item of items) {
-    const old = before.get(item)!;
-    if (old.width === 0 || item.offsetParent === null) continue;
-    const now = item.getBoundingClientRect();
-    const dy = old.top - now.top;
-    if (Math.abs(dy) < 0.5) continue;
-    const animation = item.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: curve.duration, easing: curve.easing });
-    flips.set(item, animation);
-    const clear = (): void => {
-      if (flips.get(item) === animation) flips.delete(item);
-    };
-    animation.onfinish = clear;
-    animation.oncancel = clear;
-  }
 }

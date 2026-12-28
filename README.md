@@ -146,7 +146,7 @@ The interface is in Simplified Chinese. On a phone, tap or hold the scene to pop
 
 ## 💾 Saves and Settings
 
-- The game saves every 30 seconds during play and when you leave. It uses IndexedDB, then `localStorage`, then memory. If saving fails or progress lasts only until you close the page, the menu warns you to download a copy.
+- The game saves every 30 seconds during play and when you leave. It uses IndexedDB where available. A run saved in `localStorage` stays there when database access returns. If the browser temporarily blocks the database used for an existing run, the game warns you that new progress is temporary. Download a copy before leaving.
 - On browsers with Web Locks, only one tab at a time can use the same save. To switch tabs, close the original and reload the other one.
 - A backup copy is kept, and a damaged save is restored from it. Download a file or copy the text from the save menu. To restore it, select the file or paste the text, check the preview, then choose **导入**. Imports and restarts keep the current run if the browser cannot commit the new save. Once saved, the replacement is protected while the page reloads, even on a slow connection.
 - Time away earns a capped share of normal production, including time spent in a background tab before closing it. Moving the system clock backward earns nothing.
@@ -195,7 +195,7 @@ Install the test browsers with `npx playwright install chromium firefox`. Use fr
 - **Popcorn.** One instanced mesh draws ten varieties of near-camera kernels as they open. Airborne pieces tumble, land, skid and send ripples across a heightfield carpeted with instanced flakes. Golden ones check the camera before each launch.
 - **Light.** Three.js and WebGL 2 handle enamel, metals, soft shadows, ambient occlusion, glossy floors and refractive glass at higher quality settings. Room probes, tilt shift and a brief burst of motion blur tie the sets together.
 - **Sound.** A worker synthesizes the sound bank. A Web Audio mixer places the machines in stereo and layers a different instrumental part over the score in each set.
-- **Performance.** Shader preparation overlaps scene assembly. Static attributes use compact storage where their precision allows it. The shadow and outline passes skip parts that do not contribute. See the [latest measurements](docs/PREMIERE.md) and [earlier audit](docs/PERFORMANCE_AUDIT.md).
+- **Performance.** Shader preparation overlaps scene assembly. Materials share noise calculations, and surface ripples update the affected spans of the heap. The shadow and outline passes skip parts that do not contribute. See the [1.0.2 measurements and test conditions](docs/polish-metrics.json), [premiere report](docs/PREMIERE.md) and [earlier audit](docs/PERFORMANCE_AUDIT.md).
 - **Simulation.** The economy runs in `src/sim` at ten steps per second. The same rules drive [the balance study](docs/BALANCE.md), including a player who earns popcorn without tapping the scene.
 
 ```text

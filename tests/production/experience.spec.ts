@@ -124,7 +124,7 @@ test.describe('a new pocket-size player', () => {
     const ticket = page.locator('[data-unit="0"]');
     await ticket.tap();
     await expect(ticket.locator('.ticket-owned')).toHaveText('1');
-    await drawer.tap();
+    await expect(drawer).toHaveAttribute('aria-expanded', 'false');
     await page.locator('.corner button').tap();
     await page.locator('.collection-switch').tap();
     await expect(page.locator('.stamp')).toHaveCount(5);

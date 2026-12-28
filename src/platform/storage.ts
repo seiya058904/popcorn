@@ -2,6 +2,7 @@ const DB_NAME = 'pop-popcorn';
 const STORE = 'saves';
 const FALLBACK_PREFIX = 'pop-popcorn:';
 const RESCUE_KEY = `${FALLBACK_PREFIX}rescue`;
+const SOURCE_KEY = `${FALLBACK_PREFIX}source`;
 
 /**
  * Only one live game may own the slots, including the synchronous exit copy.
@@ -96,17 +97,24 @@ class IndexedDbStore implements KeyValueStore {
   private db: Promise<IDBDatabase> | null = null;
 
   private connect(): Promise<IDBDatabase> {
-    this.db ??= new Promise<IDBDatabase>((resolve, reject) => {
+    if (this.db) return this.db;
+    const opening = new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(DB_NAME, 1);
       request.onupgradeneeded = () => request.result.createObjectStore(STORE);
       request.onsuccess = () => {
         // The browser may close the connection at any time; the next save reopens it.
-        request.result.onclose = () => (this.db = null);
+        request.result.onclose = () => {
+          if (this.db === opening) this.db = null;
+        };
         resolve(request.result);
       };
       request.onerror = () => reject(request.error ?? new Error('IndexedDB failed to open'));
     });
-    return this.db;
+    this.db = opening;
+    void opening.catch(() => {
+      if (this.db === opening) this.db = null;
+    });
+    return opening;
   }
 
   private async attempt<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -125,8 +133,9 @@ class IndexedDbStore implements KeyValueStore {
     try {
       return await this.attempt(mode, action);
     } catch (error) {
-      this.db = null;
+      // An aborted transaction (e.g. quota) leaves the connection usable.
       if (!(error instanceof DOMException) || error.name !== 'InvalidStateError') throw error;
+      this.db = null;
       return this.attempt(mode, action);
     }
   }
@@ -159,10 +168,20 @@ class LocalStorageStore implements KeyValueStore {
   }
 
   async write(slot: SaveSlot, text: string): Promise<void> {
-    localStorage.setItem(FALLBACK_PREFIX + slot, text);
+    // A blocked database on a visit to the title alone must not switch a
+    // returning player to an empty fallback on their next visit.
+    const claim = slot === 'main' && localStorage.getItem(SOURCE_KEY) === null;
+    if (claim) localStorage.setItem(SOURCE_KEY, 'local');
+    try {
+      localStorage.setItem(FALLBACK_PREFIX + slot, text);
+    } catch (error) {
+      if (claim) localStorage.removeItem(SOURCE_KEY);
+      throw error;
+    }
   }
 
   async clearSaves(): Promise<void> {
+    localStorage.setItem(SOURCE_KEY, 'local');
     localStorage.removeItem(FALLBACK_PREFIX + 'backup');
     localStorage.removeItem(FALLBACK_PREFIX + 'main');
   }
@@ -199,20 +218,43 @@ class MemoryStore implements KeyValueStore {
   }
 }
 
-/** IndexedDB, then localStorage, then memory: private windows may block the first two. */
+/** Keep the same slots across a reload, even if storage permissions changed.
+ * Opening a second set of slots would silently roll back an import or wipe. */
 export async function openStore(): Promise<KeyValueStore> {
+  let source: string | null = null;
+  let legacyLocal = false;
   try {
-    const store = new IndexedDbStore();
-    await store.read('settings');
-    return store;
+    source = localStorage.getItem(SOURCE_KEY);
+    legacyLocal = !source && ['main', 'backup'].some((slot) => localStorage.getItem(FALLBACK_PREFIX + slot) !== null);
   } catch {
+    // IndexedDB can still be available without localStorage.
+  }
+  if (source !== 'local') {
     try {
-      localStorage.setItem(`${FALLBACK_PREFIX}probe`, '1');
-      localStorage.removeItem(`${FALLBACK_PREFIX}probe`);
-      return new LocalStorageStore();
+      const store = new IndexedDbStore();
+      await store.read('settings');
+      // Before source tracking, both could exist. Keep IndexedDB's original
+      // priority, but never prefer an empty database to a fallback save.
+      if (!legacyLocal || await store.read('main') !== null || await store.read('backup') !== null) {
+        if (!source) {
+          try {
+            localStorage.setItem(SOURCE_KEY, 'db');
+          } catch {
+            // The database still works when the source hint is unavailable.
+          }
+        }
+        return store;
+      }
     } catch {
-      return new MemoryStore();
+      if (source === 'db') return new MemoryStore();
     }
+  }
+  try {
+    localStorage.setItem(`${FALLBACK_PREFIX}probe`, '1');
+    localStorage.removeItem(`${FALLBACK_PREFIX}probe`);
+    return new LocalStorageStore();
+  } catch {
+    return new MemoryStore();
   }
 }
 

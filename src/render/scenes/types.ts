@@ -56,6 +56,7 @@ export interface UnitPath {
 
 export interface HeroCannonPose {
   position: THREE.Vector3;
+  up?: THREE.Vector3;
   rotation: number;
   scale: number;
 }

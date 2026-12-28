@@ -696,6 +696,8 @@ export class PostPipeline {
     this.disposeTargets();
     this.width = w;
     this.height = h;
+    // The previous projection may be in a different aspect ratio after a turn.
+    this.hasLastFrame = false;
 
     const depth = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
     depth.minFilter = THREE.NearestFilter;

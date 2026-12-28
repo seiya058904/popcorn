@@ -80,6 +80,29 @@ test('holding a machine ticket keeps buying, faster and faster', async ({ page }
   expect(bought).toBeGreaterThanOrEqual(6);
 });
 
+test('opening a sheet, camera or different shop page ends a purchase before the mouse is released', async ({ page }) => {
+  await page.goto('/?play=1');
+  await ready(page);
+  await qa(page, (api) => { api.set({ popcorn: 1000, totalEarned: 1000 }); api.advance(0.2); });
+  const ticket = page.locator('[data-unit="0"]');
+  for (const mode of ['camera', 'pause', 'book', 'flavor']) {
+    await ticket.hover();
+    await page.mouse.down();
+    await expect(ticket).toHaveClass(/is-pressed/);
+    if (mode === 'book') await page.locator('.corner button').press('Enter');
+    else if (mode === 'flavor') await page.locator('.shop-tab').nth(1).press('Enter');
+    else await page.keyboard.press(mode === 'camera' ? 'p' : 'Escape');
+    const count = await owned(page);
+    await expect(ticket).not.toHaveClass(/is-pressed/);
+    await page.waitForTimeout(480);
+    await page.mouse.up();
+    expect(await owned(page), mode).toBe(count);
+    if (mode === 'flavor') await page.locator('.shop-tab').first().press('Enter');
+    else await page.keyboard.press('Escape');
+    await expect(ticket).toBeVisible();
+  }
+});
+
 test('a ticket that cannot be bought says no with a shake and a sound', async ({ page }) => {
   await open(page);
   await qa(page, (api) => api.set({ popcorn: 50 }));

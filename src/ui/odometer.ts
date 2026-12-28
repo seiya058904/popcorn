@@ -55,6 +55,9 @@ export class Odometer {
   constructor(root: HTMLElement) {
     this.root = root;
     root.classList.add('odometer');
+    // Expose the formatted value once, without narrating the rolling strips
+    // or announcing every frame as the pot fills.
+    root.setAttribute('role', 'status');
     root.setAttribute('aria-live', 'off');
   }
 
@@ -117,8 +120,9 @@ export class Odometer {
         kept.delete(fromRight);
         return reuse;
       }
+      const node = document.createElement('span');
+      node.setAttribute('aria-hidden', 'true');
       if (/\d/.test(char)) {
-        const node = document.createElement('span');
         node.className = 'odo-digit';
         const strip = document.createElement('span');
         strip.className = 'odo-strip';
@@ -129,7 +133,6 @@ export class Odometer {
         strip.style.transform = `translateY(${-position * STEP}%)`;
         return { char, node, strip, position, from: position, start: 0 };
       }
-      const node = document.createElement('span');
       node.className = 'odo-char';
       node.textContent = char;
       return { char, node, position: 0, from: 0, start: 0 };

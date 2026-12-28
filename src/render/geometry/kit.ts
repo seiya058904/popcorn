@@ -523,16 +523,36 @@ function roundedBox(w: number, h: number, d: number, radius: number, segments: n
   return geometry;
 }
 
+/** At the axis, each flat cap quad has two identical centre vertices.
+ * Keep its fan triangle and all original normals, including the sharp rim.
+ * Sloping poles can split in the outline shader, so leave those intact. */
+function lathe(points: THREE.Vector2[], segments: number): THREE.LatheGeometry {
+  const geometry = new THREE.LatheGeometry(points, segments);
+  const last = points.length - 1;
+  const skipStart = points[0]!.x === 0 && points[0]!.y === points[1]!.y ? 3 : 0;
+  const skipEnd = points[last]!.x === 0 && points[last]!.y === points[last - 1]!.y ? 3 : 0;
+  if (!skipStart && !skipEnd) return geometry;
+  const index = geometry.getIndex()!.array;
+  const stride = last * 6;
+  let to = 0;
+  for (let from = 0; from < index.length; from += stride) {
+    index.copyWithin(to, from + skipStart, from + stride - skipEnd);
+    to += stride - skipStart - skipEnd;
+  }
+  geometry.setIndex(new THREE.BufferAttribute(index.subarray(0, to), 1));
+  return geometry;
+}
+
 /** Primitive library. Lathe profiles run counter-clockwise: outward along the base, then up. */
 export const P = {
   box: (w: number, h: number, d: number, r = 0.05, seg = 2): THREE.BufferGeometry =>
     shared(`b${w},${h},${d},${r},${seg}`, () => roundedBox(w, h, d, Math.min(r, Math.min(w, h, d) * 0.49), seg)),
   lathe: (profile: Point[], segments = 48, round = 0.03, steps = 4): THREE.BufferGeometry =>
-    new THREE.LatheGeometry(roundProfile(profile, round, steps), segments),
+    lathe(roundProfile(profile, round, steps), segments),
   /** Solid rounded cylinder. */
   puck: (radiusBottom: number, radiusTop: number, height: number, segments = 32, round = 0.03): THREE.BufferGeometry =>
     shared(`p${radiusBottom},${radiusTop},${height},${segments},${round}`, () =>
-      new THREE.LatheGeometry(
+      lathe(
         roundProfile(
           [
             [0, 0],

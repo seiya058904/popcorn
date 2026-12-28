@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { STAGES } from '../../src/content/stages.ts';
 import type { Game } from '../../src/game.ts';
 import type { QaApi } from '../../src/debug/index.ts';
 
@@ -45,11 +46,45 @@ const corrupt = (page: Page, slots: string[]): Promise<void> =>
     slots,
   );
 
+test('recovering the first backup after Earth still allows restarting', async ({ page }) => {
+  await open(page);
+  const backup = await page.evaluate(async (threshold) => {
+    const api = (window as unknown as QaWindow).__pop;
+    api.game.stop();
+    api.set({ stage: 4, totalEarned: threshold, flavors: 12 });
+    api.game.sim.step(1 / 60);
+    await api.game.saves.save();
+    return new Promise<string>((resolve, reject) => {
+      const request = indexedDB.open('pop-popcorn', 1);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const read = request.result.transaction('saves').objectStore('saves').get('backup');
+        read.onsuccess = () => resolve(read.result);
+        read.onerror = () => reject(read.error);
+        request.result.close();
+      };
+    });
+  }, STAGES.at(-1)!.threshold);
+  expect(JSON.parse(JSON.parse(backup).body)).toMatchObject({ stage: STAGES.length, ended: true, flavors: 12 });
+  await corrupt(page, ['main']);
+  await page.reload();
+  await ready(page);
+  await expect(page.getByRole('dialog', { name: '存档出了点状况' })).toContainText('已从备份恢复');
+  await page.getByRole('button', { name: '知道了' }).click();
+  await expect(page.locator('[data-action="restart"]')).toBeVisible();
+  expect(await qa(page, ({ game }) => game.sim.nextRunState()?.legacy.runs)).toBe(1);
+});
+
 test('a put that succeeds but whose transaction aborts keeps the rescue copy', async ({ page }) => {
   await open(page);
   const rescue = await qa(page, async ({ game }) => {
     game.stop();
     await game.saves.save();
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (...args) {
+      performance.mark('idb-reopen');
+      return open.apply(this, args);
+    };
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (value, key) {
       const request = put.call(this, value, key);
@@ -68,6 +103,8 @@ test('a put that succeeds but whose transaction aborts keeps the rescue copy', a
   await expect(page.locator('.menu-button')).toHaveAttribute('title', /自动保存失败/);
   await qa(page, ({ game }) => game.saves.save());
   await expect(page.locator('.menu-button')).not.toHaveClass(/has-warning/);
+  expect(await page.evaluate(() => performance.getEntriesByName('idb-reopen').length)).toBe(0);
+  expect(await page.evaluate(() => localStorage.getItem('pop-popcorn:rescue'))).toBeNull();
 });
 
 test('a space charge ignores unrelated releases and cancels when the camera takes over', async ({ page }) => {
@@ -252,6 +289,30 @@ test('a cold cut waits for the driver without blocking play and honours a queued
   expect(await qa(page, ({ game }) => game.world.current!.probe.started)).toBe(false);
 });
 
+test('a timed-out cut leaves the reflection views for later frames', async ({ page }) => {
+  await open(page, 'play=1&quality=high');
+  const cut = await qa(page, api => {
+    const { stage, world, sim } = api.game;
+    api.set({ stage: 2, totalEarned: 100e9 });
+    world.update(0);
+    const ready = stage.programsReady;
+    stage.programsReady = () => false;
+    try {
+      api.earn(250e9);
+      sim.step(1 / 60);
+      api.skipTransition();
+      // Outlast the driver's grace period with the scene still compiling.
+      for (let i = 0; i < 200 && world.inTransition; i++) world.update(1 / 60);
+      const room = world.current!;
+      return { stage: room.spec.id, started: room.probe.started, waiting: world.inTransition };
+    } finally {
+      stage.programsReady = ready;
+    }
+  });
+  expect(cut).toEqual({ stage: 3, started: false, waiting: false });
+  await page.waitForFunction(() => (window as unknown as QaWindow).__pop.game.world.current?.probe.ready);
+});
+
 test('closing a background tab preserves the whole absence through the next load', async ({ page }) => {
   await open(page);
   await earnAndBuy(page);
@@ -353,6 +414,57 @@ test('progress survives leaving the page and closing the tab', async ({ page, co
   const reopened = await context.newPage();
   await open(reopened);
   expect(await qa(reopened, (api) => api.game.sim.state.owned[0])).toBe(6);
+});
+
+test('an older local fallback never hides the primary database or undoes a wipe', async ({ page }) => {
+  await open(page);
+  await qa(page, ({ game }) => {
+    localStorage.setItem('pop-popcorn:main', game.saves.exportText());
+    localStorage.removeItem('pop-popcorn:source'); // profile from before source tracking
+  });
+  await earnAndBuy(page);
+  await qa(page, ({ game }) => game.saves.disable());
+  await page.reload();
+  await ready(page);
+  expect(await qa(page, ({ game }) => game.sim.state.owned[0])).toBe(5);
+  expect(await qa(page, ({ game }) => game.saves.wipe())).toBe(true);
+  await page.reload();
+  await ready(page);
+  expect(await qa(page, ({ game }) => game.sim.state.owned[0])).toBe(0);
+  expect(await page.evaluate(() => localStorage.getItem('pop-popcorn:source'))).toBe('db');
+});
+
+const blockDbOnDemand = (page: Page) =>
+  page.addInitScript(() => {
+    if (location.search.includes('blockDb')) {
+      Object.defineProperty(window, 'indexedDB', { get() { throw new DOMException('blocked', 'SecurityError'); } });
+    }
+  });
+
+test('a replacement committed while IndexedDB is blocked survives access returning on reload', async ({ page }) => {
+  await blockDbOnDemand(page);
+  await open(page, 'play=1&blockDb');
+  await earnAndBuy(page);
+  expect(await qa(page, ({ game }) => game.saves.importText(game.saves.exportText()))).toBeNull();
+  await open(page);
+  expect(await qa(page, ({ game }) => game.sim.state.owned[0])).toBe(5);
+  expect(await qa(page, ({ game }) => game.saves.wipe())).toBe(true);
+  await page.reload();
+  await ready(page);
+  expect(await qa(page, ({ game }) => game.sim.state.owned[0])).toBe(0);
+});
+
+test('a blocked primary database cannot fork a saved game into empty fallback slots', async ({ page }) => {
+  await blockDbOnDemand(page);
+  await open(page);
+  await earnAndBuy(page);
+  await open(page, 'play=1&blockDb');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu-sub')).toContainText('请下载存档');
+  expect(await qa(page, ({ game }) => game.saves.wipe())).toBe(false);
+  expect(await page.evaluate(() => localStorage.getItem('pop-popcorn:main'))).toBeNull();
+  await open(page);
+  expect(await qa(page, ({ game }) => game.sim.state.owned[0])).toBe(5);
 });
 
 test('saving falls back to localStorage, then to memory, when storage is blocked', async ({ page }) => {

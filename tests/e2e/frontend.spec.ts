@@ -26,6 +26,56 @@ test.describe('thumb dock', () => {
     expect(await qa(page, api => api.game.sim.state.owned[10])).toBe(2);
   });
 
+  test('at pocket width the keyboard keeps its place after a first purchase and all quality choices fit', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto('/?play=1');
+    await ready(page);
+    await qa(page, api => { api.set({ popcorn: 480, totalEarned: 480 }); api.advance(0.5); });
+    await page.locator('.drawer-toggle').tap();
+    const ticket = page.locator('[data-unit="10"]');
+    await ticket.press('Enter');
+    expect(await qa(page, api => api.game.sim.state.owned[10])).toBe(1);
+    await expect(ticket).toBeFocused();
+    await expect(page.locator('.drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await page.locator('.menu-button').tap();
+    await page.locator('.menu-item', { hasText: '设置' }).tap();
+    const quality = page.locator('.menu-row', { hasText: '画质' });
+    const ultra = quality.getByRole('button', { name: '极高' });
+    await expect(ultra).toBeVisible();
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 568 });
+      await expect.poll(() => quality.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 320, height: 568 });
+    await ultra.tap();
+    await expect(ultra).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('late game hundred-machine prices leave room for the perforated edge', async ({ page }) => {
+    await page.goto('/?capture=1');
+    await ready(page);
+    await qa(page, api => {
+      api.set({ stage: 4, totalEarned: 4e15, popcorn: 4e15, owned: Array(15).fill(3) });
+      api.advance(0.3);
+    });
+    await page.locator('.bulk .seg-item', { hasText: '×100' }).click();
+    const prices = page.locator('[data-group="4"] .ticket-price');
+    await expect(prices.filter({ hasText: '万亿亿' }).first()).toBeVisible();
+    for (const width of [1280, 320]) {
+      if (width === 320) {
+        await page.setViewportSize({ width, height: 568 });
+        await page.locator('.drawer-toggle').tap();
+      }
+      const gaps = await prices.evaluateAll(nodes => nodes.map(node => {
+        const stub = node.parentElement!.getBoundingClientRect();
+        const price = node.getBoundingClientRect();
+        return Math.min(price.left - stub.left, stub.right - price.right);
+      }));
+      expect(Math.min(...gaps), String(width)).toBeGreaterThan(2);
+    }
+  });
+
   test('the tasting card makes room for the heap, leaving the photo centered', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/?play=1');
@@ -79,6 +129,7 @@ test.describe('thumb dock', () => {
       await expect(switcher).toHaveAttribute('aria-expanded', 'true');
       await first.tap();
       await expect.poll(() => qa(page, api => api.game.sim.state.owned[0])).toBe(1);
+      await expect(switcher).toHaveAttribute('aria-expanded', 'false');
       await tabs.nth(1).tap();
       await expect(page.locator('[data-flavor="next"]')).toBeVisible();
       await tabs.nth(2).tap();
@@ -95,6 +146,7 @@ test.describe('thumb dock', () => {
       await page.setViewportSize({ width: size.height, height: size.width });
       await fits('.shop');
       await fits('.marquee');
+      await expect(page.locator('[data-group="4"] [data-unit]').first()).toBeInViewport({ ratio: 0.79 });
       await page.keyboard.press('Escape');
       await expect(ui).not.toHaveClass(/is-shopping/);
       await expect(page.locator('.menu-veil')).not.toHaveClass(/is-open/);

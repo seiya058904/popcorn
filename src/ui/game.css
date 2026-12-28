@@ -173,7 +173,9 @@
   font-size: 2.1rem;
   white-space: nowrap;
   opacity: 0;
+  visibility: hidden;
   transition:
+    visibility var(--dur-exit, 170ms),
     opacity var(--dur-exit, 170ms) var(--ease-exit, ease-in),
     translate var(--dur-exit, 170ms) var(--ease-exit, ease-in),
     scale var(--dur-exit, 170ms) var(--ease-exit, ease-in),
@@ -186,6 +188,7 @@
 .hint:not(.is-gone) {
   translate: -50% 0;
   scale: 1;
+  visibility: visible;
   transition:
     opacity var(--dur-fade, 190ms) var(--ease-fade, ease-out),
     translate var(--dur-appear, 400ms) var(--ease-appear, ease-out),
@@ -258,7 +261,9 @@
 :root[data-motion='reduced'] :is(.frenzy, .hopper-call, .hint) {
   translate: -50% 0;
   scale: 1;
-  transition: opacity var(--dur-fade, 190ms) var(--ease-fade, ease-out);
+  transition:
+    visibility var(--dur-fade, 190ms),
+    opacity var(--dur-fade, 190ms) var(--ease-fade, ease-out);
 }
 
 .frenzy.is-on ~ .hopper-call,
@@ -904,6 +909,11 @@
 
 .is-unit .ticket-price {
   font-size: 2.08rem;
+}
+
+/* A hundred machines can cost e.g. 111.3万亿亿. Leave room for the tear line. */
+:where(#ui:not(.is-compact)) .is-unit .ticket-price.is-long {
+  font-size: 1.75rem;
 }
 
 .ticket-price {
@@ -2138,6 +2148,7 @@
 .ticket-gleam {
   position: absolute;
   inset: 0;
+  container-type: size;
   border-radius: var(--r-m);
   overflow: hidden;
   pointer-events: none;
@@ -2150,7 +2161,11 @@
   bottom: 0;
   left: 0;
   width: 60%;
-  background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 75%) 50%, transparent 65%);
+  /* A two-sided ramp avoids a costly first raster when the pan becomes
+     affordable. Skew it in the compositor. The original 35–65% band at
+     105deg spans 30% of this width plus 0.3 * tan(15deg) of its height. */
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 75%), transparent) center / 34% 100% no-repeat;
+  background-size: calc(30% + 8.04cqh) 100%;
   opacity: 0;
   transform: translateX(-100%);
 }
@@ -2161,8 +2176,8 @@
 
 /* From the band's right edge at the ticket's left, to its left edge at the ticket's right. */
 @keyframes gleam {
-  0% { opacity: 1; transform: translateX(-100%); }
-  100% { opacity: 1; transform: translateX(166.7%); }
+  0% { opacity: 1; transform: translateX(-100%) skewX(-15deg); }
+  100% { opacity: 1; transform: translateX(166.7%) skewX(-15deg); }
 }
 
 /* Holding a ticket to keep buying: it glows while the purchases roll. */

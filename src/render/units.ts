@@ -106,8 +106,9 @@ class Track {
     this.uploaded = this.lay;
     const count = this.centers.length;
     this.centers.forEach((center, piece) => {
-      // Pieces go down in order around the loop, each springing into place.
-      const order = ((piece - this.start + count) % count) / count;
+      // Lay both ways from the approach, under the engine and the following cars.
+      const around = Math.abs(piece - this.start);
+      const order = 2 * Math.min(around, count - around) / count;
       const local = THREE.MathUtils.clamp((this.lay * 1.3 - order) / 0.3, 0, 1);
       const size = local <= 0 ? 0 : easeOutBack(local, 2.2);
       segment.makeTranslation(center.x, center.y, center.z);
@@ -377,9 +378,10 @@ export class UnitRig {
     if (this.track) {
       if (count === 0) this.track.lay = -1;
       else if (this.track.lay < 0) {
-        const length = this.path!.length;
-        // From under the first car, so the rails run out ahead of it.
-        this.track.begin((((this.travel % length) + length) % length) / length, animate);
+        const { length, scale } = this.path!;
+        this.entrance.pose(0, frame, 0);
+        const start = this.travel + frame.x * scale;
+        this.track.begin(THREE.MathUtils.euclideanModulo(start, length) / length, animate);
       }
     }
   }
@@ -391,14 +393,16 @@ export class UnitRig {
     // Pulls away once the first one has arrived and had its moment, then keeps going.
     const going = leader ? THREE.MathUtils.smoothstep(leader.age, DEPART_AFTER, DEPART_AFTER + DEPART_SECONDS) : 0;
     this.travel += dt * path.speed * going;
-    this.slots.forEach((slot, index) => {
-      path.sample(this.travel - index * path.spacing, pos, tangent, slot.up!);
-      slot.x = pos.x;
-      slot.y = pos.y;
-      slot.z = pos.z;
-      // The machine's own +X runs along the loop.
-      slot.rotation = Math.atan2(-tangent.z, tangent.x);
-    });
+    this.slots.forEach((slot, index) => this.placeOnPath(slot, this.travel - index * path.spacing));
+  }
+
+  private placeOnPath(slot: UnitSlot, distance: number): void {
+    this.path!.sample(distance, pos, tangent, slot.up!);
+    slot.x = pos.x;
+    slot.y = pos.y;
+    slot.z = pos.z;
+    // The machine's own +X runs along the loop.
+    slot.rotation = Math.atan2(-tangent.z, tangent.x);
   }
 
   /**
@@ -461,6 +465,26 @@ export class UnitRig {
       const slot = this.slots[index]!;
       const s = slot.scale ?? 1;
       if (st.age < 0) return;
+      const entering = st.age < entrance.seconds;
+      // In calm mode only the chassis settles. Keep all articulated parts in their
+      // working poses instead of cutting a normal toss or unfold short at 250 ms.
+      st.enter = calm ? 1 : Math.min(1, st.age / entrance.seconds);
+      frame.x = frame.y = frame.z = frame.rx = frame.ry = frame.rz = 0;
+      frame.sx = frame.sy = frame.sz = 1;
+      if (entering) entrance.pose(st.age, frame, index);
+      st.enterX = frame.x;
+      if (this.path) {
+        st.travel = (this.travel - index * this.path.spacing) / s + frame.x;
+        // A path entrance is distance along the rail, never a straight line tangent
+        // to it. The shot follows the same curved approach as the wheel axles.
+        if (frame.x !== 0) {
+          const centre = (this.height + this.lowest) / 2;
+          if (!index) machinePoint(slot, centre, this.approach).negate();
+          this.placeOnPath(slot, st.travel * s);
+          if (!index) this.approach.add(machinePoint(slot, centre, anchor));
+          frame.x = 0;
+        } else if (!index) this.approach.set(0, 0, 0);
+      }
       // Half-buried machines leave odd scraps poking out, so the heap swallows them whole.
       const height = this.height * s;
       const line = slot.y + height * BURY_AT;
@@ -470,14 +494,12 @@ export class UnitRig {
       if (st.sunk >= 1) return;
       st.timer -= dt * tempo * speed;
       st.spin += dt * (2.2 + tempo) * speed;
-      if (this.path) st.travel = (this.travel - index * this.path.spacing) / s;
-      else if (def.wagonMuzzle) st.travel += dt * speed * 0.92; // Running on rollers in the photo studio.
+      if (!this.path && def.wagonMuzzle) st.travel += dt * speed * 0.92; // Running on rollers in the photo studio.
       const rotation = slot.rotation ?? 0;
-      st.enter = Math.min(1, st.age / entrance.seconds);
       // A poke or frenzy can request the next cycle while a second cup is still on
       // its way. Finish the pose before rearming. This never gates production income.
       const finished = !def.release || st.sinceShot >= def.release[def.release.length - 1]!.after + 0.09;
-      const firing = st.timer <= 0 && st.enter >= 1 && finished;
+      const firing = st.timer <= 0 && !entering && finished;
       if (firing) {
         st.period = this.host.rng.range(def.interval[0], def.interval[1]);
         st.timer = st.period;
@@ -487,10 +509,6 @@ export class UnitRig {
       st.shake = Math.max(0, st.shake - dt * 3.2);
       st.kick = Math.max(0, st.kick - dt * 1.55);
       const hop = st.hop.update(dt);
-      frame.x = frame.y = frame.z = frame.rx = frame.ry = frame.rz = 0;
-      frame.sx = frame.sy = frame.sz = 1;
-      if (st.enter < 1) entrance.pose(st.age, frame, index);
-      st.enterX = frame.x;
       const c = Math.cos(rotation);
       const sn = Math.sin(rotation);
       if (slot.up) lean.setFromUnitVectors(UP, slot.up);
@@ -544,7 +562,7 @@ export class UnitRig {
       const jitter = st.shake * 0.018 * s;
       pos.set((frame.x * c + frame.z * sn) * s, (frame.y + Math.max(0, hop) * 0.06) * s - st.sunk * st.sunk * height * 0.85, (-frame.x * sn + frame.z * c) * s);
       if (slot.up) pos.applyQuaternion(lean);
-      if (index === 0) this.approach.copy(pos);
+      if (index === 0 && !this.path) this.approach.copy(pos);
       pos.x += slot.x + Math.sin(time * 61 + index) * jitter;
       pos.y += slot.y;
       pos.z += slot.z + Math.cos(time * 53 + index) * jitter;

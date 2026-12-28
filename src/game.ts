@@ -4,6 +4,7 @@ import { recipeFrom } from './content/flavors.ts';
 import { formatAmount } from './content/format.ts';
 import { isLetter } from './content/props.ts';
 import { HOLD_POP } from './content/skills.ts';
+import { STAGES } from './content/stages.ts';
 import { EventBus } from './events/bus.ts';
 import type { GameEvents } from './events/game-events.ts';
 import { ImpactDirector } from './motion/impact.ts';
@@ -315,6 +316,9 @@ export class Game {
 
     for (const type of ['stage_broken', 'flavor_unlocked', 'upgrade_purchased', 'ending_reached'] as const) {
       this.bus.on(type, () => {
+        // The final break is immediately followed by ending_reached. Writing
+        // here would leave a backup past Earth but unable to start a new pot.
+        if (type === 'stage_broken' && this.sim.state.stage === STAGES.length) return;
         if (!this.attract && !this.away) void this.saves.save();
       });
     }

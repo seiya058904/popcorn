@@ -108,6 +108,8 @@ function organBody(): THREE.BufferGeometry {
   }
   kit.add(P.box(1.24, 0.13, 0.4, 0.06, 2), { ...LEATHER, matrix: at(0, 0.62, 1.2) });
   for (const x of [-0.52, 0.52]) for (const z of [1.06, 1.34]) kit.add(P.box(0.06, 0.56, 0.06, 0.015, 1), { ...wood, matrix: at(x, 0.28, z) });
+  // The bench apron carries the nameplate and medal clear of the keys and pedals.
+  kit.add(P.slab(1.04, 0.204, 0.054), { ...wood, matrix: at(0, 0.476, 1.34) });
   rivets(kit, V(-0.55, 0.69, 1.4), V(0.55, 0.69, 1.4), 9, 0.016, M.brass);
   // A row of bulbs along the chest; the lit one runs with the tune.
   for (let i = 0; i < 9; i += 1) kit.add(P.sphere(0.04, 8, 6), { color: '#ffe6b0', emissive: 0.35, outline: 0, fixedColor: true, matrix: at(PIPES[i]!.x, CHEST_TOP - 0.22, PIPE_Z + 0.33) });
@@ -486,9 +488,11 @@ function* trainTrackSteps(path: UnitPath): Generator<void, THREE.BufferGeometry[
     const kit = new Kit();
     const start = (piece / pieces) * path.length;
     const end = ((piece + 1) / pieces) * path.length;
-    const step = 0.52 * path.scale;
-    for (let d = start; d < end - 1e-3; d += step) {
-      const base = placed(d + step / 2, 0, basis);
+    // Divide the arc evenly. A fixed pitch left two sleepers almost touching at every joint.
+    const sleepers = Math.ceil((end - start) / (0.52 * path.scale));
+    const step = (end - start) / sleepers;
+    for (let i = 0; i < sleepers; i++) {
+      const base = placed(start + (i + 0.5) * step, 0, basis);
       kit.add(P.slab(step * 1.02, 0.08 * path.scale, gauge * 3.4), { ...ballast, matrix: placedM.multiplyMatrices(base, shift.makeTranslation(0, -0.1 * path.scale, 0)) });
       kit.add(P.slab(0.16 * path.scale, 0.07 * path.scale, gauge * 2.7), { ...sleeper, matrix: placedM.multiplyMatrices(base, shift.makeTranslation(0, -0.04 * path.scale, 0)) });
     }
@@ -803,8 +807,8 @@ export const SHOWPIECES: Record<'organ' | 'train' | 'typhoon', UnitDef> = {
     interval: [1.8, 3],
     muzzle: [0, CHEST_TOP + 2.2, PIPE_Z],
     release: [{ after: 0, part: 10, at: [0, 0, 0] }],
-    signs: [{ text: SIGN_TEXT.organ, style: { background: '#2a1018', color: '#ffd26e', border: '#e9bf5c', glow: 0.6, aspect: 4.2 }, width: 0.84, height: 0.2, matrix: at(0, 0.72, 0.605) }],
-    badge: { at: [0, 0.36, 0.61], size: 0.32 },
+    signs: [{ text: SIGN_TEXT.organ, style: { background: '#2a1018', color: '#ffd26e', border: '#e9bf5c', glow: 0.6, aspect: 4.2 }, width: 0.69, height: 0.164, matrix: at(-0.14, 0.476, 1.373) }],
+    badge: { at: [0.36, 0.485, 1.383], size: 0.26 },
     pose(st, time, index, tier, base, put) {
       put(0, base);
       // Pipes rise into place one after another when it first comes up.

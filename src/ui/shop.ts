@@ -11,7 +11,7 @@ import { ShopDrawer } from './handheld.ts';
 import { TastingCard } from './tasting.ts';
 import { ICONS, UNIT_ICONS } from './icons.ts';
 import { MOTION, motionPrefs, play } from './motion.ts';
-import { pressable } from './press.ts';
+import { cancelPresses, pressable } from './press.ts';
 import { Segmented } from './segmented.ts';
 
 type Bulk = 1 | 10 | 100 | 'step' | 'max';
@@ -170,6 +170,7 @@ export class Shop {
     const bulkRow = el('div', 'bulk', unitSection);
     el('span', 'bulk-label', bulkRow, '一次买');
     this.bulkControl = new Segmented(bulkRow, 'is-small', BULK_OPTIONS.map(([, label]) => label), (index) => {
+      cancelPresses(unitSection);
       this.bulk = BULK_OPTIONS[index]![0];
       this.update();
     });
@@ -236,7 +237,10 @@ export class Shop {
       parts.root.dataset.unit = String(producer.id);
       parts.root.classList.add('is-unit');
       // A milestone is a deliberate one-step purchase, even on a long press.
-      pressable(parts.root, { scale: 0.98, repeat: () => this.bulk !== 'step', silentRelease: true, action: () => this.buyUnit(producer.id) });
+      pressable(parts.root, {
+        scale: 0.98, repeat: () => this.bulk !== 'step', silentRelease: true,
+        action: (release) => this.buyUnit(producer.id, !!release),
+      });
       const detail = parts.blurb.element;
       parts.blurb = new Text(el('span', '', detail));
       const count = new Text(el('span', 'ticket-batch num', parts.root.querySelector('.ticket-icon')!));
@@ -258,6 +262,7 @@ export class Shop {
    * opens, and either can be reversed halfway.
    */
   private setCollapsed(group: UnitGroup, collapsed: boolean, animate: boolean): void {
+    if (collapsed) cancelPresses(group.body);
     group.collapsed = collapsed;
     group.head.setAttribute('aria-expanded', String(!collapsed));
     setClass(group.root, 'is-collapsed', collapsed);
@@ -306,6 +311,7 @@ export class Shop {
    * as tall as its contents, eases to its new height instead of jumping.
    */
   private showSection(index: number, previous: number): void {
+    cancelPresses(this.tabs[previous]!.section);
     const before = this.drawer.compact ? 0 : this.root.getBoundingClientRect().height;
     this.heightAnimation?.cancel();
     this.heightAnimation = null;
@@ -333,13 +339,12 @@ export class Shop {
     return this.bulk;
   }
 
-  private buyUnit(producer: number): boolean {
+  private buyUnit(producer: number, tapped: boolean): boolean {
     if (!this.sim.producerUnlocked(producer)) return false;
     // Make room for a first arrival on phones. Holding to keep buying,
     // keyboard navigation and reduced motion all keep the list in place.
-    const reveal = this.drawer.isOpen && !motionPrefs.reduced && producer > 0 && !this.sim.state.owned[producer]
-      && PRODUCERS[producer]!.unlockStage === this.sim.state.stage
-      && !this.units[producer]!.root.classList.contains('is-pressed');
+    const reveal = tapped && this.drawer.isOpen && !motionPrefs.reduced && !this.sim.state.owned[producer]
+      && PRODUCERS[producer]!.unlockStage === this.sim.state.stage;
     const ok = this.sim.buyProducer(producer, this.quantityFor(producer));
     if (ok) {
       this.update();
@@ -424,7 +429,8 @@ export class Shop {
           parts.milestone.set(have ? `满 ${milestone.at} 台 · 产量 ×${milestone.mult}` : '');
         }
         if (parts.owned.set(String(owned[id])) && owned[id]! > 0) hop(parts.owned.element);
-        parts.price.set(formatAmount(price));
+        const label = formatAmount(price);
+        if (parts.price.set(label)) setClass(parts.price.element, 'is-long', label.length >= 7);
         setReady(parts, ready);
         setClass(parts.root, 'is-next', id === 0 && ready && stats.purchases === 0);
         setProgress(parts, ready ? 0 : Math.min(1, popcorn / price));

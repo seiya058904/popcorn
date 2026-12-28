@@ -18,7 +18,7 @@ import './game.css';
 import './compact.css';
 import { CannonGauge, type GaugeHooks } from './gauge.ts';
 import { ICONS, UNIT_ICONS } from './icons.ts';
-import { flip, MOTION, motionPrefs, play } from './motion.ts';
+import { MOTION, motionPrefs, play } from './motion.ts';
 import { Odometer } from './odometer.ts';
 import { pressable } from './press.ts';
 import { closeSheet, isSheetOpen, openSheet } from './sheet.ts';
@@ -153,7 +153,11 @@ export class Hud {
     this.hint = el('div', 'hint', root);
     this.hintText = new Text(this.hint);
 
-    for (let i = 0; i < FLOAT_POOL; i += 1) this.floats.push({ label: new Text(el('div', 'float num', root)) });
+    for (let i = 0; i < FLOAT_POOL; i += 1) {
+      const label = el('div', 'float num', root);
+      label.setAttribute('aria-hidden', 'true');
+      this.floats.push({ label: new Text(label) });
+    }
     this.toasts = el('div', 'toasts', root);
 
     const corner = el('div', 'corner', root);
@@ -169,8 +173,11 @@ export class Hud {
     el('i', 'news-knob', this.news);
     el('i', 'news-knob is-low', this.news);
     this.slate = el('div', 'slate', root);
+    this.slate.setAttribute('aria-hidden', 'true');
     this.hoverTag = el('div', 'hover-tag', root);
+    this.hoverTag.setAttribute('aria-hidden', 'true');
     this.bubble = el('div', 'egg-bubble', root);
+    this.bubble.setAttribute('role', 'status');
     this.skip = el('button', 'skip', root, '跳过 ▶');
     this.skip.addEventListener('pointerdown', (event) => event.stopPropagation());
     pressable(this.skip, { action: () => this.onSkip?.() });
@@ -317,10 +324,18 @@ export class Hud {
     });
   }
 
+  private removeToast(toast: HTMLElement): void {
+    // Move the stack together. A new reward can arrive while the old rows
+    // are still sliding up, and needs the same offset as its neighbours.
+    const next = toast.nextElementSibling;
+    const shift = next && !motionPrefs.reduced && toast.offsetHeight
+      ? next.getBoundingClientRect().top - toast.getBoundingClientRect().top : 0;
+    toast.remove();
+    if (shift > 0) play(this.toasts, [{ transform: `translateY(${shift}px)` }, { transform: 'none' }], MOTION.slide);
+  }
+
   toast(icon: string, title: string, body: string): void {
-    // The oldest gives way at once when the stack is full; the rest glide up into the gap.
-    const current = [...this.toasts.children] as HTMLElement[];
-    if (current.length >= MAX_TOASTS) flip(current, () => current.slice(0, current.length - MAX_TOASTS + 1).forEach((old) => old.remove()));
+    if (this.toasts.childElementCount >= MAX_TOASTS) this.removeToast(this.toasts.firstElementChild as HTMLElement);
     const toast = el('div', 'toast', this.toasts);
     el('span', 'toast-icon', toast).innerHTML = icon;
     const text = el('div', '', toast);
@@ -330,10 +345,7 @@ export class Hud {
     window.setTimeout(() => {
       if (!toast.isConnected) return;
       const out = toast.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: motionPrefs.reduced ? 'none' : 'translateX(-3rem)' }], { duration: MOTION.exit.duration, easing: MOTION.exit.easing, fill: 'forwards' });
-      out.onfinish = () => {
-        const rest = ([...this.toasts.children] as HTMLElement[]).filter((node) => node !== toast);
-        flip(rest, () => toast.remove());
-      };
+      out.onfinish = () => this.removeToast(toast);
     }, TOAST_MS);
   }
 
@@ -438,7 +450,10 @@ export class Hud {
       { transform: still, opacity: 0 },
     ];
     const reduced = document.documentElement.dataset.motion === 'reduced';
-    this.bubble.animate(reduced ? calm : full, { duration: EGG_BUBBLE_MS, easing: 'cubic-bezier(.2,.7,.3,1)' });
+    const animation = this.bubble.animate(reduced ? calm : full, { duration: EGG_BUBBLE_MS, easing: 'cubic-bezier(.2,.7,.3,1)' });
+    animation.onfinish = () => {
+      if (!this.bubble.getAnimations().length) this.bubble.textContent = '';
+    };
     if (first && isLetter(id)) {
       this.trophy.classList.add('has-mail');
       this.trophy.setAttribute('aria-label', '彩蛋图鉴 · 有新信');

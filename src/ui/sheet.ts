@@ -1,5 +1,6 @@
 import { feedback } from './feedback.ts';
 import { MOTION, motionPrefs } from './motion.ts';
+import { cancelPresses } from './press.ts';
 
 /**
  * Dialog presentation shared by every pop-up: the world behind blurs and dims while the card rises
@@ -42,6 +43,7 @@ export function isSheetOpen(veil: HTMLElement): boolean {
 }
 
 export function openSheet(veil: HTMLElement, card: HTMLElement): void {
+  cancelPresses();
   const wasOpen = isSheetOpen(veil);
   stopClosing(veil);
   veil.classList.add('is-open');
@@ -68,6 +70,7 @@ export function openSheet(veil: HTMLElement, card: HTMLElement): void {
 
 export function closeSheet(veil: HTMLElement, card: HTMLElement, after?: () => void): void {
   if (!veil.classList.contains('is-open') || closing.has(veil)) return;
+  cancelPresses();
   feedback.close();
   card.inert = true;
   releaseFocus.get(card)?.();

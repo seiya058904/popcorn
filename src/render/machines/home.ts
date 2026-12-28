@@ -339,6 +339,9 @@ function cartTrim(): THREE.BufferGeometry {
 
 export const CANNON_DIAL = [-0.369, 0.79, 0.648] as const;
 export const CANNON_DIAL_SIZE = 0.202;
+const drumTilt = new THREE.Matrix4().makeRotationZ(0.26);
+const drumAxis = new THREE.Vector3(1, 0, 0).transformDirection(drumTilt);
+const drumPivot = new THREE.Matrix4();
 
 export function cannonFrame(): THREE.BufferGeometry {
   const kit = new Kit();
@@ -584,13 +587,14 @@ export const HOME_MACHINES: Record<'pan' | 'microwave' | 'cart' | 'cannon', Unit
     shadowParts: 2,
     inkParts: 2,
     interval: [3.4, 5.6],
-    muzzle: [1.36, 1.72, 0],
+    muzzle: [1.4 * drumAxis.x, 1.42 + 1.4 * drumAxis.y, 0],
     badge: { at: [0, 0.3, 0.38], size: 0.21 },
     pose(st, _time, _index, tier, base, put) {
       put(0, base);
       const recoil = Math.max(0, st.shake) * 0.22 - windUp(st, 0.8) * 0.03;
-      // The landing sets the drum spinning.
-      putLocal(base, put, 1, -recoil, 1.42, 0, st.spin * 3 + (1 - st.enter) * 14, 0, 0.26);
+      // Spin and kick along the elevated bore, just like the player-operated cannon.
+      drumPivot.multiplyMatrices(base, drumTilt.setPosition(-recoil * drumAxis.x, 1.42 - recoil * drumAxis.y, 0));
+      putLocal(drumPivot, put, 1, 0, 0, 0, st.spin * 3 + (1 - st.enter) * 14);
       putLocal(base, put, 2, 0, 1.38, 0.68, 0, 0, -st.spin * 2.4);
       putLocal(base, put, 3, ...CANNON_DIAL, 0, 0, pressure(st), CANNON_DIAL_SIZE);
       const heat = 0.51 + cycleOf(st) * 0.68 + Math.sin(st.spin * 7) * 0.127;

@@ -55,6 +55,8 @@ export class SaveManager {
   private timer = AUTOSAVE_SECONDS;
   private saves = 0;
   private writing: Promise<void> = Promise.resolve();
+  /** Only retire a copy that this session loaded or created itself. */
+  private knownRescue: string | null = null;
   private enabled = true;
   private replacing = false;
 
@@ -76,6 +78,7 @@ export class SaveManager {
     const parsedMain = main === null ? null : parseSave(main);
     // A rescue copy only exists when the last regular save may not have finished.
     const rescueText = this.store.readRescue();
+    this.knownRescue = rescueText;
     const rescue = rescueText === null ? null : parseSave(rescueText);
     if (rescue?.ok && (!parsedMain?.ok || rescue.state.savedAt >= parsedMain.state.savedAt)) {
       this.sim.load(rescue.state);
@@ -129,13 +132,16 @@ export class SaveManager {
 
   /** For a page being hidden or closed: the regular save may be cut off, so keep a copy too. */
   saveForExit(now = Date.now()): void {
-    if (this.enabled && !this.replacing) this.store.writeRescue(this.enqueue(now));
+    if (!this.enabled || this.replacing) return;
+    this.knownRescue = this.enqueue(now);
+    this.store.writeRescue(this.knownRescue);
   }
 
   private enqueue(now: number): string {
     this.timer = AUTOSAVE_SECONDS;
     this.sim.state.savedAt = now;
     const text = serializeSave(this.sim.state);
+    const priorRescue = this.knownRescue;
     this.saves += 1;
     const refreshBackup = this.saves % BACKUP_EVERY === 1;
     this.writing = this.writing
@@ -147,9 +153,13 @@ export class SaveManager {
           throw error;
         }
         this.onSave?.(true);
+        // Retire an earlier rescue even after the clock moved back. Never
+        // retire a different exit copy made while this commit was pending.
+        if (this.knownRescue === text || (priorRescue !== null && this.knownRescue === priorRescue)) {
+          if (this.store.readRescue() === this.knownRescue) this.store.clearRescue();
+          this.knownRescue = null;
+        }
         if (refreshBackup) await this.store.write('backup', text);
-        // The copy has served its purpose, unless a newer one was made in the meantime.
-        if (this.store.readRescue() === text) this.store.clearRescue();
       })
       .catch((error: unknown) => console.warn(`Save failed: ${String(error)}`));
     return text;
@@ -206,7 +216,7 @@ export class SaveManager {
   }
 
   async wipe(): Promise<boolean> {
-    if (!this.enabled || this.replacing) return false;
+    if (!this.enabled || this.replacing || this.store.persistent === false) return false;
     this.replacing = true;
     try {
       await this.writing;
