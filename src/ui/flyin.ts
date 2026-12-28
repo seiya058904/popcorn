@@ -128,10 +128,12 @@ export class FlyIn {
 
   /** A handful of popcorn from a point on screen into the counter. */
   stream(fromX: number, fromY: number, count: number): void {
-    // Measured afresh once per stream, in case the counter shifted along without changing size.
-    this.measureCounter();
+    if (motionPrefs.reduced || this.root.classList.contains('is-cinematic')) {
+      this.onCrumb?.(true);
+      return;
+    }
     const to = this.counterTarget();
-    if (motionPrefs.reduced || !to || this.root.classList.contains('is-cinematic')) {
+    if (!to) {
       this.onCrumb?.(true);
       return;
     }

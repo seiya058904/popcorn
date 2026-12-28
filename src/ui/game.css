@@ -89,8 +89,7 @@
   pointer-events: none;
 }
 
-.marquee-gleam::before {
-  content: '';
+.marquee-gleam-bar {
   position: absolute;
   top: 0;
   bottom: 0;
@@ -99,30 +98,13 @@
   background: linear-gradient(100deg, transparent 20%, rgb(255 214 90 / 65%) 50%, transparent 80%);
   opacity: 0;
   transform: translateX(-100%);
+  will-change: transform, opacity;
 }
 
-.marquee-gleam.is-on::before {
-  animation: counter-gleam 0.7s cubic-bezier(0.3, 0, 0.2, 1) 1;
-}
-
-@keyframes counter-gleam {
-  0% { opacity: 1; transform: translateX(-100%); }
-  100% { opacity: 1; transform: translateX(250%); }
-}
-
-:root[data-motion='reduced'] .marquee-gleam::before {
+:root[data-motion='reduced'] .marquee-gleam-bar {
   width: 100%;
   transform: none;
   background: rgb(255 214 90 / 35%);
-}
-
-:root[data-motion='reduced'] .marquee-gleam.is-on::before {
-  animation: counter-glow 0.7s ease-out 1;
-}
-
-@keyframes counter-glow {
-  0%, 100% { opacity: 0; }
-  30% { opacity: 1; }
 }
 
 .marquee-count {
@@ -1069,9 +1051,9 @@
   font-size: max(12px, 1.6rem);
   line-height: 1.15;
   border-radius: 1.24rem;
-  background: linear-gradient(#fffdf5, color-mix(in srgb, var(--paint) 31%, #fffaef));
+  background: linear-gradient(#fffdf5, var(--taste-tint, #fffaef));
   color: var(--ink);
-  box-shadow: inset 0 -0.35rem 0 color-mix(in srgb, var(--paint) 82%, #9f5724),
+  box-shadow: inset 0 -0.35rem 0 var(--taste-lip, #9f5724),
     inset 0 0 0 0.15rem rgb(255 255 255 / 75%), 0 0.18rem 0.34rem rgb(86 45 8 / 17%);
 }
 
@@ -1095,7 +1077,7 @@
 
 .taste[aria-pressed="true"] {
   outline: 0.28rem solid #bd1c2e;
-  background: linear-gradient(#fffdea, color-mix(in srgb, var(--paint) 47%, #fffaef));
+  background: linear-gradient(#fffdea, var(--taste-active, #fffaef));
 }
 
 .taste[aria-pressed="true"]::after {
@@ -1470,6 +1452,16 @@
 
 .filter-warm.is-hint {
   backdrop-filter: blur(0.8rem);
+}
+
+.filter-warm.is-color {
+  opacity: 0.01;
+  filter: grayscale(0.7) brightness(1.04) sepia(0.5);
+}
+
+.filter-warm.is-shadow {
+  opacity: 0.01;
+  filter: drop-shadow(0 0 0.2rem rgb(255 200 80 / 75%));
 }
 
 /*
@@ -2297,7 +2289,7 @@
 
 /* Hide controls before the loading veil lifts. A delayed visibility change
    lets the first Tab and even Enter operate the invisible shop. */
-#ui.is-title > *:not(.title, .menu-veil) {
+#ui.is-title > *:not(.title, .menu-veil, .filter-warm) {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
@@ -2307,52 +2299,44 @@
 /* Combo tiers: the marquee flares in the tier's color ----------------------- */
 
 /* A soft gradient rather than a blurred shadow: a shadow this size costs a long raster the first
-   time it shows, which dropped frames in the middle of a run of clicks. */
+   time it shows, which dropped frames in the middle of a run of clicks. For the top tier's rainbow
+   sweep, two static gradient overlays crossfade by compositor opacity only (no @property repaint). */
 .marquee-combo {
   position: absolute;
   inset: -4rem -6rem;
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  --combo: rgb(255 244 220 / 75%);
-  background: radial-gradient(closest-side, var(--combo) 62%, transparent);
+  background: radial-gradient(closest-side, rgb(255 244 220 / 75%) 62%, transparent);
+  will-change: opacity;
 }
 
-.marquee-combo[data-tier='2'] { --combo: rgb(255 208 74 / 85%); }
-.marquee-combo[data-tier='3'] { --combo: rgb(255 140 170 / 85%); }
-.marquee-combo[data-tier='4'] { --combo: rgb(255 90 90 / 90%); }
-
-.marquee-combo.is-on {
-  animation: combo-glow 0.7s cubic-bezier(0.2, 0.7, 0.3, 1) 1;
+.marquee-combo[data-tier='2'] {
+  background: radial-gradient(closest-side, rgb(255 208 74 / 85%) 62%, transparent);
 }
 
-/*
- * The top tier runs once through the rainbow. Its color is animated rather than filtered: a
- * hue-rotate over this much screen made the compositor build a new pipeline the first time it
- * showed, two frames of 40 ms in the middle of the busiest moment of play.
- */
-@property --combo {
-  syntax: '<color>';
-  inherits: false;
-  initial-value: rgb(255 244 220 / 75%);
+.marquee-combo[data-tier='3'] {
+  background: radial-gradient(closest-side, rgb(255 140 170 / 85%) 62%, transparent);
 }
 
-.marquee-combo[data-tier='4'].is-on {
-  animation: combo-glow 1s cubic-bezier(0.2, 0.7, 0.3, 1) 1, combo-rainbow 1s linear 1;
+.marquee-combo[data-tier='4'] {
+  background: radial-gradient(closest-side, rgb(255 90 90 / 90%) 62%, transparent);
 }
 
-@keyframes combo-glow {
-  0% { opacity: 0; }
-  15% { opacity: 1; }
-  100% { opacity: 0; }
+.marquee-combo-layer {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
 }
 
-@keyframes combo-rainbow {
-  0%, 100% { --combo: rgb(255 90 90 / 90%); }
-  20% { --combo: rgb(255 200 80 / 90%); }
-  40% { --combo: rgb(120 230 110 / 90%); }
-  60% { --combo: rgb(90 200 255 / 90%); }
-  80% { --combo: rgb(190 110 255 / 90%); }
+.marquee-combo-layer.is-a {
+  background: radial-gradient(closest-side, rgb(140 230 100 / 90%) 62%, transparent);
+}
+
+.marquee-combo-layer.is-b {
+  background: radial-gradient(closest-side, rgb(110 190 255 / 90%) 62%, transparent);
 }
 
 /* Things flying between the shop, the scene and the counter ----------------- */

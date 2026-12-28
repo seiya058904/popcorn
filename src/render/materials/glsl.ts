@@ -202,8 +202,12 @@ vec3 probeRadiance(vec3 R, float rough) {
   float lod = 5.0 * r * (2.0 - r);
   vec3 a = textureLod(uEnvA, R, lod).rgb;
   // Away from a change of look, one capture is all there is to read.
-  vec3 b = uEnvMix > 0.002 ? textureLod(uEnvB, R, lod).rgb : a;
-  return min(mix(a, b, uEnvMix), vec3(12.0)) * uEnvGain;
+  // Use a uniform branch so the second cubemap fetch is truly skipped.
+  vec3 col = a;
+  if (uEnvMix > 0.002) {
+    col = mix(a, textureLod(uEnvB, R, lod).rgb, uEnvMix);
+  }
+  return min(col, vec3(12.0)) * uEnvGain;
 }
 
 // What a shiny surface sees: the room itself once its probe is ready, the painted gradient before.
@@ -246,9 +250,13 @@ uniform int uLampCount;
 
 // Geometric specular antialiasing (after Kaplanyan 2016): where the normal turns within a pixel,
 // the highlight widens instead of sparkling.
-float filteredRough(vec3 N, float rough) {
+float normalVariance(vec3 N) {
   vec3 dn = fwidth(N);
-  return sqrt(sat(rough * rough + min(dot(dn, dn) * 2.0, 0.18)));
+  return min(dot(dn, dn) * 2.0, 0.18);
+}
+
+float filteredRough(vec3 N, float rough) {
+  return sqrt(sat(rough * rough + normalVariance(N)));
 }
 
 float ggx(float ndh, float a) {
@@ -258,15 +266,15 @@ float ggx(float ndh, float a) {
 }
 
 // Local lights: broad wrapped diffuse for colored spill on anything nearby.
+// uLampPos[i].w holds precomputed 1 / (radius * radius).
 vec3 lampDiffuse(vec3 P, vec3 N) {
   vec3 sum = vec3(0.0);
   for (int i = 0; i < uLampCount; i++) {
     vec3 L = uLampPos[i].xyz - P;
-    float r = uLampPos[i].w;
     float d2 = dot(L, L);
-    float fall = sat(1.0 - d2 / (r * r));
+    float fall = sat(1.0 - d2 * uLampPos[i].w);
     if (fall <= 0.0) continue;
-    sum += uLampColor[i] * fall * fall * sat(dot(N, L / sqrt(d2 + 1e-4)) * 0.7 + 0.3);
+    sum += uLampColor[i] * (fall * fall) * sat(dot(N, L * inversesqrt(d2 + 1e-4)) * 0.7 + 0.3);
   }
   return sum;
 }
@@ -276,14 +284,13 @@ vec3 lampSheen(vec3 P, vec3 N, vec3 V, float rough) {
   float a = max(rough * rough, 0.012);
   for (int i = 0; i < uLampCount; i++) {
     vec3 L = uLampPos[i].xyz - P;
-    float r = uLampPos[i].w;
     float d2 = dot(L, L);
-    float fall = sat(1.0 - d2 / (r * r));
+    float fall = sat(1.0 - d2 * uLampPos[i].w);
     if (fall <= 0.0) continue;
-    L /= sqrt(d2 + 1e-4);
+    L *= inversesqrt(d2 + 1e-4);
     float ndl = dot(N, L);
     if (ndl <= 0.0) continue;
-    sum += uLampColor[i] * fall * fall * ndl * min(ggx(sat(dot(N, normalize(L + V))), a) * 0.25, 6.0);
+    sum += uLampColor[i] * (fall * fall) * ndl * min(ggx(sat(dot(N, normalize(L + V))), a) * 0.25, 6.0);
   }
   return sum;
 }
@@ -295,13 +302,12 @@ void lampLight(vec3 P, vec3 N, vec3 V, float rough, out vec3 diffuse, out vec3 s
   float a = max(rough * rough, 0.012);
   for (int i = 0; i < uLampCount; i++) {
     vec3 L = uLampPos[i].xyz - P;
-    float r = uLampPos[i].w;
     float d2 = dot(L, L);
-    float fall = sat(1.0 - d2 / (r * r));
+    float fall = sat(1.0 - d2 * uLampPos[i].w);
     if (fall <= 0.0) continue;
-    L /= sqrt(d2 + 1e-4);
+    L *= inversesqrt(d2 + 1e-4);
     float ndl = dot(N, L);
-    vec3 light = uLampColor[i] * fall * fall;
+    vec3 light = uLampColor[i] * (fall * fall);
     diffuse += light * sat(ndl * 0.7 + 0.3);
     if (ndl > 0.0) sheen += light * ndl * min(ggx(sat(dot(N, normalize(L + V))), a) * 0.25, 6.0);
   }
@@ -325,7 +331,9 @@ vec3 surfaceLight(vec3 albedo, vec3 N, vec3 V, vec3 P, float gloss, float ao, fl
   vec3 light = paint * sun;
   vec3 col = band < 0.5 ? mix(shade, mid, band * 2.0) : mix(mid, light, band * 2.0 - 1.0);
 
-  float rough = filteredRough(N, mix(0.6, 0.07, gloss));
+  float nVar = normalVariance(N);
+  float baseRough = mix(0.6, 0.07, gloss);
+  float rough = sqrt(sat(baseRough * baseRough + nVar));
   vec3 lampSpill, lampGloss;
   lampLight(P, N, V, rough, lampSpill, lampGloss);
   vec3 hemi = ambientLight(N);
@@ -346,7 +354,7 @@ vec3 surfaceLight(vec3 albedo, vec3 N, vec3 V, vec3 P, float gloss, float ao, fl
   col += albedo * metal * (hemi * 0.9 + sun * 0.09) * occlusion;
   if (coat > 0.0) {
     float coatF = 0.04 + 0.96 * fresnel;
-    col += (envRadiance(R, filteredRough(N, 0.05)) + sun * studioSoft(R, 0.05) * mix(0.3, 1.0, shadow)) * coatF * coat * occlusion;
+    col += (envRadiance(R, sqrt(sat(0.0025 + nVar))) + sun * studioSoft(R, 0.05) * mix(0.3, 1.0, shadow)) * coatF * coat * occlusion;
   }
 
   vec3 H = normalize(uSunDir + V);

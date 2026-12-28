@@ -283,7 +283,7 @@ void main() {
       : 0.004;
     N = bumped(N, vWorld, h, relief * visible * vReliefScale / scale);
   }
-  if (wear > 0.0) {
+  if (wear > 0.0 && edge > 0.001) {
     float scuff = smoothstep(0.42, 0.72, noise3d(vLocal * 9.0));
     albedo = mix(albedo, albedo * 1.2 + vec3(0.07, 0.06, 0.05), edge * scuff * wear);
     gloss *= 1.0 - edge * scuff * wear * 0.4;
@@ -393,6 +393,26 @@ void main() {
   gl_FragColor = vec4(mix(ink, uFogColor, f), 1.0);
 }
 `;
+
+/** Stripped FrontSide depth-only pass matching toyVertex gl_Position bit-for-bit. */
+const zPreVertex = /* glsl */ `
+attribute vec4 aMat3;
+${GLSL_INSTANCE_WORLD}
+${GLSL_SWAY}
+void main() {
+  mat4 world = worldMatrixOf();
+  #ifdef USE_PART_RIG
+    if (dot(world[0].xyz, world[0].xyz) < 1e-10) {
+      gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+      return;
+    }
+  #endif
+  vec4 wp = world * vec4(swayed(position, aMat3.x), 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+const zPreFragment = 'void main() {}';
 
 const depthVertex = /* glsl */ `
 attribute vec4 aMat3;
@@ -628,6 +648,7 @@ export interface ToyMaterials {
   body: THREE.ShaderMaterial;
   outline: THREE.ShaderMaterial;
   depth: THREE.ShaderMaterial;
+  zPre: THREE.ShaderMaterial;
   glass: THREE.ShaderMaterial;
   glassBody: THREE.ShaderMaterial;
   glassSurface: THREE.ShaderMaterial;
@@ -698,6 +719,15 @@ function makeToyMaterials(extra: Record<string, THREE.IUniform>, defines: Record
       defines,
       // Back faces in the shadow map remove self-shadow streaks on grazing walls.
       side: THREE.BackSide,
+    }),
+    zPre: new THREE.ShaderMaterial({
+      name: 'toy-zpre',
+      vertexShader: zPreVertex,
+      fragmentShader: zPreFragment,
+      uniforms: { ...extra, uTime: globals.uTime, uWind: globals.uWind },
+      defines,
+      colorWrite: false,
+      depthWrite: true,
     }),
     glass: new THREE.ShaderMaterial({
       name: 'toy-glass',

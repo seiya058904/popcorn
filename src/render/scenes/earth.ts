@@ -235,75 +235,18 @@ void main() {
   vec4 aux = textureCube(tPlanetAux, d);
   float relief = aux.a - 0.5;
   float height = geo.r + relief * 0.042;
-  float peaksHeight = geo.g;
-  float desertBase = geo.b;
-  float meadow = geo.a;
+  float inland = smoothstep(0.53, 0.62, height);
   float ice = smoothstep(0.856, 0.93, abs(d.y) + aux.b * 0.061);
   float cityPattern = aux.g;
 
-  // Sharp runtime coastlines with fwidth anti-aliasing over HalfFloat continuous height.
-  float hw = max(fwidth(height) * 0.6, 0.004);
-  float land = smoothstep(0.504 - hw, 0.504 + hw, height);
-  float inland = smoothstep(0.53, 0.62, height);
-  float beach = smoothstep(0.5, 0.505, height) * (1.0 - smoothstep(0.505, 0.52, height));
-  float peaks = smoothstep(0.61, 0.69, peaksHeight);
-
-  // Deep blue water, turquoise over the shelves along every coast.
-  vec3 ocean = mix(vec3(0.015, 0.09, 0.34), vec3(0.03, 0.3, 0.62), smoothstep(0.3, 0.47, height));
-  ocean = mix(ocean, vec3(0.08, 0.62, 0.66), smoothstep(0.455, 0.5, height) * 0.8);
-  // Land by climate: forest and meadow, a belt of dry country either side of the tropics.
-  float desert = desertBase * inland;
-  // Thin bands of breaking waves over the continental shelf.
-  float surf = smoothstep(0.45, 0.489, height) * (1.0 - smoothstep(0.49, 0.503, height));
-  ocean += vec3(0.22, 0.36, 0.32) * surf * (0.5 + 0.5 * cos(height * 346.0 - uTime * 1.5)) * (1.0 - smoothstep(0.003, 0.012, hw));
-  vec3 ground = mix(vec3(0.036, 0.23, 0.145), vec3(0.33, 0.61, 0.19), meadow + relief * 0.32);
-  ground = mix(ground, vec3(0.8, 0.64, 0.36), desert);
-  ground = mix(ground, vec3(0.48, 0.4, 0.38), peaks * 0.8);
-  ground = mix(ground, vec3(0.95, 0.96, 1.0), smoothstep(0.69, 0.74, height) * 0.9);
-  ground = mix(ground, vec3(0.96, 0.87, 0.64), beach);
-  vec3 albedo = mix(mix(ocean, ground, land), vec3(0.92, 0.96, 1.0), ice);
-  // Painted graticule: meridians converge around the miniature city at the pole.
-  vec2 atlas = vec2(atan(d.z, d.x), asin(clamp(d.y, -1.0, 1.0))) * 3.8197186;
-  vec2 lineWidth = max(fwidth(atlas), vec2(0.001));
-  vec2 grid = 1.0 - smoothstep(vec2(0.0), lineWidth * 1.25 + 0.003, abs(fract(atlas + 0.5) - 0.5));
-  grid *= 1.0 - smoothstep(vec2(0.024), vec2(0.09), lineWidth);
-  albedo += vec3(0.14, 0.23, 0.28) * max(grid.x, grid.y) * (1.0 - land) * (1.0 - ice);
-  albedo *= 1.0 + relief * 0.5 * land;
-  float gloss = mix(0.632, 0.1, max(land, ice));
-
-  // Latitudinal shear carries the clouds east. One extra sample up-sun
-  // supplies the offset shadow, without evaluating 3D noise per pixel.
+  // Latitudinal shear carries the clouds east. Evaluate cloud & snow cover early so fully
+  // snow-buried, cloud-free fragments skip ground/ocean/graticule shading and toyLight completely.
   float angle = uSpin * 0.56 + 0.079 * sin(uTime * 0.086 + d.y * 5.4);
   float cc = cos(angle), sc = sin(angle);
   vec3 cloudP = vec3(d.x * cc - d.z * sc, d.y, d.x * sc + d.z * cc);
   float cloudShape = textureCube(tPlanetAux, cloudP).r;
   float cw = max(fwidth(cloudShape) * 0.5, 0.001);
   float cloud = smoothstep(0.553 - cw, 0.619 + cw, cloudShape);
-  vec3 sun = vec3(uSunDir.x * c - uSunDir.z * s, uSunDir.y, uSunDir.x * s + uSunDir.z * c);
-  vec3 cloudSun = vec3(sun.x * cc - sun.z * sc, sun.y, sun.x * sc + sun.z * cc);
-  float cloudShade = smoothstep(0.54, 0.64, textureCube(tPlanetAux, cloudP + cloudSun * 0.032).r);
-  albedo *= 1.0 - cloudShade * 0.257;
-  vec3 vapor = mix(vec3(0.337, 0.529, 0.775), vec3(0.939, 0.917, 0.831), smoothstep(0.538, 0.697, cloudShape - cloudShade * 0.061));
-  albedo = mix(albedo, vapor, cloud * 0.76);
-  gloss = mix(gloss, 0.07, cloud);
-
-  vec3 N = normalize(vNormal);
-  vec3 Ng = N;
-  vec3 toCam = cameraPosition - vWorld;
-  float dist = length(toCam);
-  vec3 V = toCam / dist;
-  // Relief on land: ranges catch the light on one side and fall into shade on the other.
-  N = bumpBy(N, (max(0.0, height - 0.487) * 1.93 + relief * 0.072) * land * (1.0 - cloud) * (1.0 - ice));
-  // Small moving waves break the sun's reflection on the sea into a glinting path.
-  float wet = smoothstep(0.15, 0.55, dot(Ng, V)) * (1.0 - land) * (1.0 - cloud) * (1.0 - ice);
-  float waves = textureCube(tPlanetAux, d + vec3(0.023 * sin(uTime * 0.237), 0.0, 0.047 * cos(uTime * 0.192))).a;
-  waves += 0.116 * sin(d.y * 391.0 + d.x * 71.0 + waves * 33.0 - uTime * 2.24);
-  N = bumpBy(N, waves * 0.0096 * wet);
-  float shadow = sunShadow(vWorld, N);
-  vec3 col = toyLight(albedo, N, V, vWorld, gloss, 1.0, shadow);
-  // Keep the engraved coasts readable where the glossy globe catches the studio lights.
-  float peak = max(max(col.r, col.g), col.b);
-  col *= 0.934 / (1.0 + max(0.0, peak - 0.837) * 0.334);
 
   // Popcorn drifts advance from the pole, breaking up smoothly at their edge with fwidth AA.
   // Edge noise is sampled at unrotated dir0 from tPlanetAux.b, matching original fbm(vDir * 5.0).
@@ -311,9 +254,75 @@ void main() {
   float snowMetric = dir0.y + edge - 0.13;
   float sw = max(fwidth(snowMetric) * 0.75, 0.035);
   float snow = smoothstep(uSnowLine + 0.015 - sw, uSnowLine + 0.015 + sw, snowMetric);
+  float driftWeight = snow * (1.0 - cloud * 0.085);
+
+  // Keep fwidth derivatives outside non-uniform branches so screen-space AA stays uniform-safe.
+  float hw = max(fwidth(height) * 0.6, 0.004);
+  vec2 atlas = vec2(atan(d.z, d.x), asin(clamp(d.y, -1.0, 1.0))) * 3.8197186;
+  vec2 lineWidth = max(fwidth(atlas), vec2(0.001));
+  vec3 Ng = normalize(vNormal);
+  vec3 toCam = cameraPosition - vWorld;
+  float dist = length(toCam);
+  vec3 V = toCam / dist;
+
+  vec3 N = Ng;
+  float land = smoothstep(0.504 - hw, 0.504 + hw, height);
+  float bumpLand = (max(0.0, height - 0.487) * 1.93 + relief * 0.072) * land * (1.0 - cloud) * (1.0 - ice);
+  float wet = smoothstep(0.15, 0.55, dot(Ng, V)) * (1.0 - land) * (1.0 - cloud) * (1.0 - ice);
+  float waves = textureCube(tPlanetAux, d + vec3(0.023 * sin(uTime * 0.237), 0.0, 0.047 * cos(uTime * 0.192))).a;
+  waves += 0.116 * sin(d.y * 391.0 + d.x * 71.0 + waves * 33.0 - uTime * 2.24);
+  N = bumpBy(N, bumpLand);
+  N = bumpBy(N, waves * 0.0096 * wet);
+
+  float shadow = sunShadow(vWorld, N);
+  vec3 albedo = vec3(0.0);
+  vec3 col = vec3(0.0);
+  if (driftWeight < 0.999) {
+    float peaksHeight = geo.g;
+    float desertBase = geo.b;
+    float meadow = geo.a;
+    float beach = smoothstep(0.5, 0.505, height) * (1.0 - smoothstep(0.505, 0.52, height));
+    float peaks = smoothstep(0.61, 0.69, peaksHeight);
+
+    // Deep blue water, turquoise over the shelves along every coast.
+    vec3 ocean = mix(vec3(0.015, 0.09, 0.34), vec3(0.03, 0.3, 0.62), smoothstep(0.3, 0.47, height));
+    ocean = mix(ocean, vec3(0.08, 0.62, 0.66), smoothstep(0.455, 0.5, height) * 0.8);
+    // Land by climate: forest and meadow, a belt of dry country either side of the tropics.
+    float desert = desertBase * inland;
+    // Thin bands of breaking waves over the continental shelf.
+    float surf = smoothstep(0.45, 0.489, height) * (1.0 - smoothstep(0.49, 0.503, height));
+    ocean += vec3(0.22, 0.36, 0.32) * surf * (0.5 + 0.5 * cos(height * 346.0 - uTime * 1.5)) * (1.0 - smoothstep(0.003, 0.012, hw));
+    vec3 ground = mix(vec3(0.036, 0.23, 0.145), vec3(0.33, 0.61, 0.19), meadow + relief * 0.32);
+    ground = mix(ground, vec3(0.8, 0.64, 0.36), desert);
+    ground = mix(ground, vec3(0.48, 0.4, 0.38), peaks * 0.8);
+    ground = mix(ground, vec3(0.95, 0.96, 1.0), smoothstep(0.69, 0.74, height) * 0.9);
+    ground = mix(ground, vec3(0.96, 0.87, 0.64), beach);
+    albedo = mix(mix(ocean, ground, land), vec3(0.92, 0.96, 1.0), ice);
+    // Painted graticule: meridians converge around the miniature city at the pole.
+    vec2 grid = 1.0 - smoothstep(vec2(0.0), lineWidth * 1.25 + 0.003, abs(fract(atlas + 0.5) - 0.5));
+    grid *= 1.0 - smoothstep(vec2(0.024), vec2(0.09), lineWidth);
+    albedo += vec3(0.14, 0.23, 0.28) * max(grid.x, grid.y) * (1.0 - land) * (1.0 - ice);
+    albedo *= 1.0 + relief * 0.5 * land;
+    float gloss = mix(0.632, 0.1, max(land, ice));
+
+    vec3 sun = vec3(uSunDir.x * c - uSunDir.z * s, uSunDir.y, uSunDir.x * s + uSunDir.z * c);
+    vec3 cloudSun = vec3(sun.x * cc - sun.z * sc, sun.y, sun.x * sc + sun.z * cc);
+    float cloudShade = smoothstep(0.54, 0.64, textureCube(tPlanetAux, cloudP + cloudSun * 0.032).r);
+    albedo *= 1.0 - cloudShade * 0.257;
+    vec3 vapor = mix(vec3(0.337, 0.529, 0.775), vec3(0.939, 0.917, 0.831), smoothstep(0.538, 0.697, cloudShape - cloudShade * 0.061));
+    albedo = mix(albedo, vapor, cloud * 0.76);
+    gloss = mix(gloss, 0.07, cloud);
+
+    col = toyLight(albedo, N, V, vWorld, gloss, 1.0, shadow);
+    // Keep the engraved coasts readable where the glossy globe catches the studio lights.
+    float peak = max(max(col.r, col.g), col.b);
+    col *= 0.934 / (1.0 + max(0.0, peak - 0.837) * 0.334);
+  }
+
+  vec2 flat_ = dir0.xz / (1.0 + abs(dir0.y));
+  float px = length(fwidth(flat_));
   if (snow > 0.0) {
     // Seen from above the planet this projection stays even, so the drifts never smear into lines.
-    vec2 flat_ = dir0.xz / (1.0 + abs(dir0.y));
     vec2 bestR;
     vec2 cell = worleyGrad(flat_ * 30.0, bestR);
     float puff = sat(1.0 - cell.x * 1.1);
@@ -323,7 +332,6 @@ void main() {
     // Neighbouring drifts meet in a crease where their slopes flip. Within about two pixels of it
     // the slope eases off, so the crease reads as a soft valley instead of a stair-stepped line, and
     // the small drifts fade out once they shrink to a couple of pixels and could only shimmer.
-    float px = length(fwidth(flat_));
     float seam = smoothstep(0.0, max(px * 30.0 * 2.0, 0.02), cell.y - cell.x);
     float seam2 = smoothstep(0.0, max(px * 84.0 * 2.0, 0.02), cell2.y - cell2.x);
     float small = 1.0 - smoothstep(0.3, 0.7, px * 84.0);
@@ -336,7 +344,7 @@ void main() {
     float crease = 0.176 + (1.0 - gap) * 0.276 + (1.0 - puff) * 0.26 + (1.0 - seam2) * 0.159;
     vec3 drift = popcornShade(Nd, V, vWorld, sat(crease), 0.0, 1.0, 0.0, shadow, mix(0.09, 0.565, puff));
     // Thin cloud over the drifts: full white cloud read as holes torn in the popcorn.
-    col = mix(col, drift, snow * (1.0 - cloud * 0.085));
+    col = mix(col, drift, driftWeight);
   }
 
   // City lights come out on the night side as the planet turns: static pattern pre-baked in tPlanetAux.g.

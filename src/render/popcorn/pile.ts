@@ -43,6 +43,7 @@ const CLIFF_THRESHOLD = 2.2 / CLIFF_RANGE * 255;
 
 interface SurfaceFlakes {
   mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
+  zMesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   /** Original scattered order, including flakes waiting for the heap to rise under them. */
   place: Float32Array;
   quat: Float32Array;
@@ -79,6 +80,7 @@ export class Pile {
   private readonly cliffs: Uint8Array;
   private readonly cliffTexture: THREE.DataTexture;
   private readonly surfaceMaterial: THREE.ShaderMaterial;
+  private readonly surfaceZMaterial: THREE.ShaderMaterial;
   private flakes: SurfaceFlakes | null = null;
   private readonly withSurface: boolean;
   private level = -1;
@@ -155,6 +157,7 @@ export class Pile {
 
     this.group.add(this.surface);
     this.surfaceMaterial = materials.surface;
+    this.surfaceZMaterial = materials.surfaceZ;
     this.withSurface = withSurface;
   }
 
@@ -252,6 +255,11 @@ export class Pile {
     // gaps. The mound uses discard and is itself often hidden by the set.
     mesh.renderOrder = -1;
     this.surface.add(mesh);
+    // Depth-only pre-pass eliminates multi-layer flake self-overdraw on high/ultra tiers.
+    const zMesh = new THREE.Mesh(geometry, this.surfaceZMaterial);
+    zMesh.frustumCulled = false;
+    stage.addZProxy?.(zMesh);
+    this.surface.add(zMesh);
 
     const bounds = new Uint16Array(total * 4);
     const end = this.res - 1;
@@ -267,7 +275,7 @@ export class Pile {
       bounds[i + 2] = clampCell(z - padding) * this.res;
       bounds[i + 3] = clampCell(z + padding + 1) * this.res;
     }
-    this.flakes = { mesh, place, quat, kind, bounds, drawn: new Uint16Array(total), count: total };
+    this.flakes = { mesh, zMesh, place, quat, kind, bounds, drawn: new Uint16Array(total), count: total };
     this.setDetail(stage.quality.pileInstances / QUALITY.ultra.pileInstances);
   }
 
@@ -288,7 +296,9 @@ export class Pile {
     flakes.mesh.geometry.deleteAttribute('position');
     flakes.mesh.geometry.dispose();
     this.surface.remove(flakes.mesh);
+    this.surface.remove(flakes.zMesh);
     this.surfaceMaterial.dispose();
+    this.surfaceZMaterial.dispose();
     this.flakes = null;
   }
 

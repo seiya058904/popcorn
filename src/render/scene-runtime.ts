@@ -143,6 +143,7 @@ export class SceneRuntime {
       this.pile.update(0);
       this.dropOutlines();
       stage.setGlassDistant(this.root);
+      stage.disableZPrepass(this.root);
       this.parts.settleAsMiniature?.();
       return;
     }
@@ -729,6 +730,7 @@ export class SceneRuntime {
       this.wings = null;
     }
     stage.setGlassDistant(this.root);
+    stage.disableZPrepass(this.root);
     stage.shadow.removeTree(this.root);
     this.dropOutlines();
     for (const rig of this.rigs.values()) rig.hideSigns();

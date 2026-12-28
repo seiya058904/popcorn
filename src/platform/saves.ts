@@ -74,7 +74,13 @@ export class SaveManager {
   }
 
   private async loadSaved(now: number): Promise<LoadOutcome> {
-    const main = await this.store.read('main');
+    let main: string | null = null;
+    let readFailed = false;
+    try {
+      main = await this.store.read('main');
+    } catch {
+      readFailed = true;
+    }
     const parsedMain = main === null ? null : parseSave(main);
     // A rescue copy only exists when the last regular save may not have finished.
     const rescueText = this.store.readRescue();
@@ -88,15 +94,20 @@ export class SaveManager {
       this.sim.load(parsedMain.state);
       return { source: 'main', recovered: false, ...versionChange(parsedMain), offline: this.collectOffline(now) };
     }
-    const backup = await this.store.read('backup');
+    let backup: string | null = null;
+    try {
+      backup = await this.store.read('backup');
+    } catch {
+      readFailed = true;
+    }
     if (backup !== null) {
       const parsed = parseSave(backup);
       if (parsed.ok) {
         this.sim.load(parsed.state);
-        return { source: 'backup', recovered: main !== null, ...versionChange(parsed), offline: this.collectOffline(now) };
+        return { source: 'backup', recovered: main !== null || readFailed, ...versionChange(parsed), offline: this.collectOffline(now) };
       }
     }
-    return { source: 'new', recovered: main !== null, migrated: false, upgraded: false, converted: null, offline: null };
+    return { source: 'new', recovered: main !== null || readFailed, migrated: false, upgraded: false, converted: null, offline: null };
   }
 
   private collectOffline(now: number): OfflineReport | null {

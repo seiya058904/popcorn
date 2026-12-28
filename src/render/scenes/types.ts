@@ -65,7 +65,7 @@ export interface HeroCannonPose {
 export interface FinalePlan {
   duration: number;
   beats: Array<[number, FinaleBeat]>;
-  camera(t: number, calm: boolean): { position: THREE.Vector3; target: THREE.Vector3 };
+  camera(t: number, calm: boolean, out?: { position: THREE.Vector3; target: THREE.Vector3 }): { position: THREE.Vector3; target: THREE.Vector3 };
   update(t: number, dt: number, ctx: SceneContext): void;
   /** Jumps to the aftermath, for a save that has already seen the ending. */
   showFinal(): void;

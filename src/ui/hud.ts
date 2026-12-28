@@ -40,7 +40,13 @@ const FLOAT_POOL = 24;
  * it: the "welcome back" dialog over a busy scene took a 100 ms frame for that, now paid at start.
  */
 function warmFilters(root: HTMLElement): void {
-  const specks = ['is-veil', 'is-hint'].map((kind) => el('div', `filter-warm ${kind}`, root));
+  const specks = ['is-veil', 'is-hint', 'is-color', 'is-shadow'].map((kind) => {
+    const node = el('div', `filter-warm ${kind}`, root);
+    if (kind === 'is-color' || kind === 'is-shadow') {
+      node.innerHTML = '<svg viewBox="0 0 2 2" aria-hidden="true"><path d="M0 0h2v2H0z" fill="#fff"/></svg>';
+    }
+    return node;
+  });
   let frames = 10;
   const tick = (): void => {
     frames -= 1;
@@ -93,8 +99,12 @@ export class Hud {
   private readonly slate: HTMLElement;
   /** A band of gold that sweeps across the counter after a golden kernel. */
   private readonly counterGleam: HTMLElement;
+  private gleamAnim: Animation | null = null;
   /** A glow round the marquee in the color of the combo tier just reached. */
   private readonly comboRing: HTMLElement;
+  private readonly comboLayerA: HTMLElement;
+  private readonly comboLayerB: HTMLElement;
+  private comboAnims: Animation[] = [];
   /** Beside the pointer when it rests on something that can be tapped. */
   private readonly hoverTag: HTMLElement;
   /** What a found thing has to say, over where it was tapped. */
@@ -127,8 +137,10 @@ export class Hud {
     this.countNode.dataset.counter = 'popcorn';
     this.count = new Odometer(this.countNode);
     const rateRow = el('div', 'marquee-rate', marquee);
-    this.counterGleam = el('span', 'marquee-gleam', marquee);
+    this.counterGleam = el('span', 'marquee-gleam-bar', el('span', 'marquee-gleam', marquee));
     this.comboRing = el('span', 'marquee-combo', marquee);
+    this.comboLayerA = el('span', 'marquee-combo-layer is-a', this.comboRing);
+    this.comboLayerB = el('span', 'marquee-combo-layer is-b', this.comboRing);
     el('span', '', rateRow, '爆米花 · 每秒');
     this.rate = new Text(el('span', 'num', rateRow));
 
@@ -258,6 +270,7 @@ export class Hud {
 
   /** A golden kernel's number comes up larger, in gold, and stays a little longer. */
   floatGain(screenX: number, screenY: number, gain: number, golden = false): void {
+    if (this.cinematic) return;
     const bounds = this.boundsForFloats();
     const now = performance.now();
     this.gainLane = now - this.lastGainAt < 215 ? (this.gainLane + 1) % 3 : 0;
@@ -273,9 +286,13 @@ export class Hud {
     const float = slot.label.element;
     setClass(float, 'is-golden', golden);
     if (golden) {
-      this.counterGleam.classList.remove('is-on');
-      void this.counterGleam.offsetWidth;
-      this.counterGleam.classList.add('is-on');
+      this.gleamAnim?.cancel();
+      this.gleamAnim = this.counterGleam.animate(
+        motionPrefs.reduced
+          ? [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 0 }]
+          : [{ opacity: 1, transform: 'translateX(-100%)' }, { opacity: 1, transform: 'translateX(250%)' }],
+        { duration: 700, easing: motionPrefs.reduced ? 'ease-out' : 'cubic-bezier(0.3, 0, 0.2, 1)' },
+      );
     }
     // Keep the anchor independent of the flight. Asking for getAnimations()
     // after writing text synchronously flushed style on every click.
@@ -302,14 +319,30 @@ export class Hud {
 
   /** The marquee flares in the color of a combo tier (1 to 4). */
   comboGlow(tier: number): void {
-    this.comboRing.dataset.tier = String(Math.max(1, Math.min(4, tier)));
-    this.comboRing.classList.remove('is-on');
-    void this.comboRing.offsetWidth;
+    if (this.cinematic) return;
+    const clamped = Math.max(1, Math.min(4, tier));
+    this.comboRing.dataset.tier = String(clamped);
     this.comboRing.classList.add('is-on');
+    for (const anim of this.comboAnims) anim.cancel();
+    this.comboAnims.length = 0;
+    const duration = clamped === 4 ? 1000 : 700;
+    const easing = 'cubic-bezier(0.2, 0.7, 0.3, 1)';
+    const ringAnim = this.comboRing.animate([{ opacity: 0 }, { opacity: 1, offset: 0.15 }, { opacity: 0 }], { duration, easing });
+    ringAnim.onfinish = () => {
+      if (this.comboAnims[0] === ringAnim) this.comboRing.classList.remove('is-on');
+    };
+    this.comboAnims.push(ringAnim);
+    if (clamped === 4 && !motionPrefs.reduced) {
+      this.comboAnims.push(
+        this.comboLayerA.animate([{ opacity: 0 }, { opacity: 1, offset: 0.38 }, { opacity: 0, offset: 0.72 }, { opacity: 0 }], { duration, easing: 'linear' }),
+        this.comboLayerB.animate([{ opacity: 0 }, { opacity: 0, offset: 0.38 }, { opacity: 1, offset: 0.72 }, { opacity: 0 }], { duration, easing: 'linear' }),
+      );
+    }
     this.popCounter(0.4 + tier * 0.15);
   }
 
   popCounter(strength = 1): void {
+    if (this.cinematic) return;
     // Every landing pops the counter, dozens a second at full tilt; restarting the pop more often
     // than this cannot be seen, and each restart costs a style pass. A stronger pop always gets through.
     const now = performance.now();
@@ -470,6 +503,7 @@ export class Hud {
   /** Clears the screen for the ending; only the skip button stays. */
   setCinematic(on: boolean): void {
     this.cinematic = on;
+    if (!on) this.shopTimer = 0;
     setPresentation(this.root, 'cinematic', on);
   }
 
@@ -559,6 +593,12 @@ export class Hud {
   update(deltaSeconds: number, pendingGain: number): void {
     const sim = this.sim;
     const target = Math.max(0, sim.state.popcorn - pendingGain);
+    this.playTime += deltaSeconds;
+    if (this.cinematic) {
+      // Every HUD panel except the skip key and credits dialog is hidden during cinematic mode.
+      this.shown = target;
+      return;
+    }
     // The counter rolls toward the true value instead of jumping.
     const gap = target - this.shown;
     this.shown = Math.abs(gap) < 0.5 ? target : this.shown + gap * easeOutCubic(Math.min(1, deltaSeconds * 16));
@@ -575,7 +615,6 @@ export class Hud {
     }
     // The first hint names what is there to click in each scene, and goes away once the player
     // has clicked, bought something, or simply been playing for a couple of minutes.
-    this.playTime += deltaSeconds;
     const { clicks, purchases } = sim.state.stats;
     const learned = clicks > 0 || purchases > 0 || this.playTime > HINT_SECONDS;
     if (!learned) this.hintText.set(`点一下${HINT_VESSELS[Math.min(sim.state.stage, HINT_VESSELS.length - 1)]}里的玉米，也可以按住不放`);

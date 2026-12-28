@@ -112,12 +112,19 @@ const shots: Shot[] = [
 ];
 const quiet: Shot[] = [shots[0]!, wide, grip, [17.91, grip[1], grip[2]], end];
 
-export function endingCamera(t: number, calm: boolean): { position: THREE.Vector3; target: THREE.Vector3 } {
+export function endingCamera(
+  t: number,
+  calm: boolean,
+  out?: { position: THREE.Vector3; target: THREE.Vector3 },
+): { position: THREE.Vector3; target: THREE.Vector3 } {
   const keys = calm ? quiet : shots;
   let i = 1;
   while (i < keys.length - 1 && t > keys[i]![0]) ++i;
   const a = keys[i - 1]!, b = keys[i]!;
   const u = progress(a[0], b[0], t);
-  const frame = (s: THREE.Vector3Tuple, e: THREE.Vector3Tuple) => new THREE.Vector3(lerp(s[0], e[0], u), lerp(s[1], e[1], u), lerp(s[2], e[2], u));
-  return { position: frame(a[1], b[1]), target: frame(a[2], b[2]) };
+  const pos = out?.position ?? new THREE.Vector3();
+  const tgt = out?.target ?? new THREE.Vector3();
+  pos.set(lerp(a[1][0], b[1][0], u), lerp(a[1][1], b[1][1], u), lerp(a[1][2], b[1][2], u));
+  tgt.set(lerp(a[2][0], b[2][0], u), lerp(a[2][1], b[2][1], u), lerp(a[2][2], b[2][2], u));
+  return out ?? { position: pos, target: tgt };
 }

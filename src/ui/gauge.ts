@@ -61,6 +61,7 @@ export class CannonGauge {
   private greenKey = '';
   private time = 0;
   private needleAngle = START_ANGLE;
+  private needleTransform = '';
   private cooldownPath: string | null = null;
 
   constructor(parent: HTMLElement, sim: Simulation, hooks: GaugeHooks) {
@@ -218,7 +219,11 @@ export class CannonGauge {
     const tremble = this.charging && !motionPrefs.reduced ? Math.sin(this.time * 70) * (1 + charge * 3) : 0;
     const target = START_ANGLE + SWEEP * charge + tremble;
     this.needleAngle += (target - this.needleAngle) * (this.charging ? 1 : 1 - Math.exp(-deltaSeconds * 14));
-    this.needle.style.transform = `rotate(${this.needleAngle.toFixed(2)}deg)`;
+    const tf = `rotate(${this.needleAngle.toFixed(2)}deg)`;
+    if (tf !== this.needleTransform) {
+      this.needleTransform = tf;
+      this.needle.style.transform = tf;
+    }
   }
 
   /** Stars light one by one along a green streak; a newly lit one pops in, a broken streak fades out. */

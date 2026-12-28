@@ -75,6 +75,7 @@ export class Menus {
   private warning = '';
   private cancelWipe?: () => void;
   private playing = false;
+  private locked = false;
   private heightAnimation: Animation | null = null;
 
   constructor(root: HTMLElement, host: MenuHost) {
@@ -232,6 +233,7 @@ export class Menus {
   }
 
   close(): void {
+    if (this.locked) return;
     this.cancelWipe?.();
     this.heightAnimation?.cancel();
     this.heightAnimation = null;
@@ -431,7 +433,7 @@ export class Menus {
         link.href = url;
         link.download = 'popcorn-save.txt';
         link.click();
-        URL.revokeObjectURL(url);
+        window.setTimeout(() => URL.revokeObjectURL(url), 10000);
       });
       const picker = el('input', '', this.panel);
       picker.type = 'file';
@@ -478,9 +480,9 @@ export class Menus {
       const wipe = el('button', 'btn is-quiet is-danger is-hold', danger, '按住清空存档');
       wipe.dataset.action = 'wipe';
       const busy = (on: boolean): void => {
+        this.locked = on;
         box.readOnly = on;
-        for (const button of row.querySelectorAll('button')) button.disabled = on;
-        wipe.disabled = on;
+        for (const button of this.panel.querySelectorAll('button')) button.disabled = on;
         row.setAttribute('aria-busy', String(on));
       };
       this.cancelWipe = pressable(wipe, {

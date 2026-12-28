@@ -55,6 +55,10 @@ export class Stage {
   /** Same pixel format as the scene target, so warmed-up shaders are the ones really used. */
   private readonly preloadTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
   private readonly glass: GlassPiece[] = [];
+  /** Lightweight depth-only proxies drawn before heavy opaque passes on high/ultra tiers. */
+  private readonly zProxies: Array<{ mesh: THREE.Mesh; distant?: boolean }> = [];
+  /** Back-face ink shells; drawn after opaque bodies when Z-prepass is active so Early-Z culls them. */
+  private readonly outlines: THREE.Mesh[] = [];
   /** A scene generator has no CPU work to do before its bake shaders link. */
   waitingForBake = false;
 
@@ -106,6 +110,42 @@ export class Stage {
     this.post.setQuality(this.quality);
     this.shadow.setSize(this.quality.shadowSize, this.quality.softShadows);
     this.post.resize(this.outputWidth, this.outputHeight);
+    this.syncZPrepass();
+  }
+
+  /** Depth pre-pass pays off on high/ultra fragment workloads without adding draws on low/medium. */
+  get useZPrepass(): boolean {
+    return this.quality.tier === 'high' || this.quality.tier === 'ultra';
+  }
+
+  addZProxy(mesh: THREE.Mesh): void {
+    mesh.renderOrder = -2;
+    mesh.visible = this.useZPrepass;
+    mesh.userData.zPre = true;
+    this.zProxies.push({ mesh });
+  }
+
+  addOutline(mesh: THREE.Mesh): void {
+    mesh.renderOrder = this.useZPrepass ? 0.5 : 0;
+    this.outlines.push(mesh);
+  }
+
+  disableZPrepass(root: THREE.Object3D): void {
+    for (let i = this.zProxies.length - 1; i >= 0; i--) {
+      const entry = this.zProxies[i]!;
+      let node: THREE.Object3D | null = entry.mesh;
+      while (node && node !== root) node = node.parent;
+      if (node === root) {
+        entry.mesh.visible = false;
+        this.zProxies.splice(i, 1);
+      }
+    }
+  }
+
+  private syncZPrepass(): void {
+    const active = this.useZPrepass;
+    for (const entry of this.zProxies) entry.mesh.visible = active;
+    for (const outline of this.outlines) outline.renderOrder = active ? 0.5 : 0;
   }
 
   /** Renders the scene at a fraction of the tier's resolution; the output size stays the same. */
@@ -228,6 +268,12 @@ export class Stage {
     for (let i = this.glass.length - 1; i >= 0; i--) {
       if (nodes.has(this.glass[i]!.simple)) this.glass.splice(i, 1);
     }
+    for (let i = this.zProxies.length - 1; i >= 0; i--) {
+      if (nodes.has(this.zProxies[i]!.mesh)) this.zProxies.splice(i, 1);
+    }
+    for (let i = this.outlines.length - 1; i >= 0; i--) {
+      if (nodes.has(this.outlines[i]!)) this.outlines.splice(i, 1);
+    }
     for (const buffer of geometry) buffer.dispose();
     for (const material of materials) if (!material.userData.shared) material.dispose();
   }
@@ -299,6 +345,39 @@ export class Stage {
     this.renderer.setRenderTarget(previous);
   }
 
+  private withRevealable<T>(root: THREE.Object3D, fn: () => T): T {
+    const culled: THREE.Object3D[] = [];
+    const hidden: THREE.Object3D[] = [];
+    const zeroInstanced: THREE.InstancedMesh[] = [];
+    const glassNodes = new Set<THREE.Object3D>();
+    for (const piece of this.glass) {
+      glassNodes.add(piece.simple);
+      glassNodes.add(piece.body);
+      glassNodes.add(piece.surface);
+    }
+    root.traverse((node) => {
+      if (node.frustumCulled) {
+        node.frustumCulled = false;
+        culled.push(node);
+      }
+      if (!node.visible && !glassNodes.has(node) && !node.userData.zPre && node.userData.budget !== 'sprites') {
+        node.visible = true;
+        hidden.push(node);
+      }
+      if (node instanceof THREE.InstancedMesh && node.count === 0 && node.instanceMatrix.count > 0 && !node.userData.zPre) {
+        node.count = 1;
+        zeroInstanced.push(node);
+      }
+    });
+    try {
+      return fn();
+    } finally {
+      for (const mesh of zeroInstanced) mesh.count = 0;
+      for (const node of hidden) node.visible = false;
+      for (const node of culled) node.frustumCulled = true;
+    }
+  }
+
   /**
    * Asks the driver to compile every program `root` will need, exactly as it will be drawn, and
    * returns at once: with parallel compilation the work happens off the main thread. Wait for
@@ -308,9 +387,11 @@ export class Stage {
     const previous = this.renderer.getRenderTarget();
     // Every form of the glass, whichever one this machine ends up using.
     this.showGlass(true, true);
-    this.renderer.setRenderTarget(this.preloadTarget);
-    this.renderer.compile(root, this.camera, this.scene);
-    this.shadow.compile(this.renderer, root, this.scene);
+    this.withRevealable(root, () => {
+      this.renderer.setRenderTarget(this.preloadTarget);
+      this.renderer.compile(root, this.camera, this.scene);
+      this.shadow.compile(this.renderer, root, this.scene);
+    });
     this.renderer.setRenderTarget(previous);
   }
 
@@ -322,24 +403,28 @@ export class Stage {
 
   /**
    * Draws a tree once off-screen, so its shaders and buffers are on the GPU before they are
-   * needed. Both warmup targets are tiny and use the matching formats.
+   * needed. Temporarily reveals hidden show pieces and zero-count instanced meshes so finale
+   * beams, the oven glove, and unbought machines upload up front rather than mid-show.
    */
   preload(root: THREE.Object3D): void {
-    const culled: THREE.Object3D[] = [];
-    root.traverse((node) => {
-      if (node.frustumCulled) {
-        node.frustumCulled = false;
-        culled.push(node);
-      }
-    });
     this.camera.updateMatrixWorld();
     // Every form of the glass gets compiled, whichever one this machine ends up using.
     this.showGlass(true, true);
-    this.shadow.render(this.renderer, root, true);
-    this.renderer.setRenderTarget(this.preloadTarget);
-    this.renderer.render(root, this.camera);
-    this.renderer.setRenderTarget(null);
-    for (const node of culled) node.frustumCulled = true;
+    // Sentinel time ensures ToyRig.onBeforeRender uploads tParts now and re-syncs cleanly next frame.
+    const savedTime = globals.uTime.value;
+    globals.uTime.value = -999;
+    try {
+      this.withRevealable(root, () => {
+        this.shadow.render(this.renderer, root, true);
+        this.renderer.setRenderTarget(this.preloadTarget);
+        this.renderer.render(root, this.camera);
+        this.renderer.setRenderTarget(null);
+        this.post.warmTargets();
+      });
+      root.userData.__preloaded = true;
+    } finally {
+      globals.uTime.value = savedTime;
+    }
   }
 
   gpuName(): string {

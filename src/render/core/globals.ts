@@ -115,7 +115,8 @@ export function applyLamps(lamps: readonly Lamp[], time: number, limit: number, 
   let count = 0;
   const write = (lamp: Lamp, seed: number): void => {
     const waver = lamp.flicker ? 1 + lamp.flicker * (Math.sin(time * 11 + seed * 2.1) * 0.6 + Math.sin(time * 23 + seed) * 0.4) : 1;
-    globals.uLampPos.value[count]!.set(lamp.position[0], lamp.position[1], lamp.position[2], lamp.radius);
+    // Store 1 / r^2 in w so every fragment avoids per-lamp squaring and division.
+    globals.uLampPos.value[count]!.set(lamp.position[0], lamp.position[1], lamp.position[2], 1 / (lamp.radius * lamp.radius));
     globals.uLampColor.value[count]!.set(lamp.color).multiplyScalar(lamp.intensity * waver);
     count += 1;
   };

@@ -442,6 +442,37 @@ void main() {
 }
 `;
 
+/** Stripped depth-only pass matching surfaceVertex gl_Position bit-for-bit without normal/shade fetches. */
+const surfaceZVertex = /* glsl */ `
+${pilePars}
+${flakeAtlas}
+uniform float uPieceK;
+attribute float iShape;
+attribute vec4 iPlace, iQuat;
+vec3 rotateQ(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+void main() {
+  vec2 uv = pileUv(iPlace.xy);
+  vec4 h = textureLod(uPileTex, uv, 0.0);
+  float depth = h.r - h.b;
+  float cliff = pileCliff(uv);
+  if (depth <= 0.0 || h.a <= 0.001 || cliff >= 2.6) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    return;
+  }
+  float reveal = smoothstep(0.0, 0.1 * uPieceK, depth);
+  float jiggle = h.g;
+  float scale = iPlace.w * reveal * h.a * (1.0 + jiggle * 0.5) * (1.0 - smoothstep(2.0, 2.6, cliff));
+  vec4 q = normalize(iQuat + vec4(jiggle * sin(iPlace.x * 31.0 + uTime * 26.0) * 0.7, 0.0, jiggle * cos(iPlace.y * 29.0 + uTime * 23.0) * 0.7, 0.0));
+  int shape = int(iShape + 0.5);
+  vec3 p = rotateQ(q, flakeRow(shape, 0) * scale);
+  vec3 wp = vec3(iPlace.x, h.r + iPlace.z + jiggle * 0.05 * uPieceK, iPlace.y) + p;
+  vec3 vWorld = (modelMatrix * vec4(wp, 1.0)).xyz;
+  gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+}
+`;
+
+const surfaceZFragment = 'void main() {}';
+
 const surfaceFragment = /* glsl */ `
 uniform float uPieceK;
 varying vec3 vWorld, vLocal, vNormal, vPileNormal;
@@ -571,6 +602,7 @@ export interface PieceMaterials {
 
 export interface PileMaterials {
   surface: THREE.ShaderMaterial;
+  surfaceZ: THREE.ShaderMaterial;
   heap: THREE.ShaderMaterial;
   heapDepth: THREE.ShaderMaterial;
 }
@@ -621,6 +653,14 @@ export function createPileMaterials(own: PileUniforms): PileMaterials {
       vertexShader: `uniform float uTime;\n${surfaceVertex}`,
       fragmentShader: fragmentHead + surfaceFragment,
       uniforms,
+    }),
+    surfaceZ: new THREE.ShaderMaterial({
+      name: 'popcorn-surface-zpre',
+      vertexShader: `uniform float uTime;\n${surfaceZVertex}`,
+      fragmentShader: surfaceZFragment,
+      uniforms,
+      colorWrite: false,
+      depthWrite: true,
     }),
     heap: new THREE.ShaderMaterial({
       name: 'popcorn-heap',

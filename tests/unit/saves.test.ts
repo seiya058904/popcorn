@@ -279,4 +279,47 @@ describe('saving as the page goes away', () => {
     saves.saveForExit(T0 + 1);
     expect(store.readRescue()).toBeNull();
   });
+
+  it('recovers gracefully when storage reads fail on boot', async () => {
+    const backing = memoryStore();
+    const saved = createState();
+    saved.popcorn = 77;
+    await backing.write('backup', serializeSave(saved));
+    const flakyMain: KeyValueStore = {
+      ...dyingStore(backing),
+      read: (slot) => slot === 'main' ? Promise.reject(new Error('idb abort')) : backing.read(slot),
+    };
+    const fromBackup = session(flakyMain);
+    expect(await fromBackup.saves.load(T0)).toMatchObject({ source: 'backup', recovered: true });
+    expect(fromBackup.sim.state.popcorn).toBe(77);
+
+    // If rescue exists while main read throws, rescue still wins.
+    const rescueState = createState();
+    rescueState.popcorn = 123;
+    backing.writeRescue(serializeSave(rescueState));
+    const fromRescue = session(flakyMain);
+    expect(await fromRescue.saves.load(T0)).toMatchObject({ source: 'main', recovered: false });
+    expect(fromRescue.sim.state.popcorn).toBe(123);
+
+    // If both main and backup fail and there is no rescue, start fresh with recovered notice.
+    backing.clearRescue();
+    const deadReads: KeyValueStore = {
+      ...dyingStore(backing),
+      read: () => Promise.reject(new Error('corrupt db')),
+    };
+    const fresh = session(deadReads);
+    expect(await fresh.saves.load(T0)).toMatchObject({ source: 'new', recovered: true });
+  });
+
+  it('nextRunState does not alias legacy arrays with the active run', () => {
+    const { sim } = session(memoryStore());
+    sim.state.ended = true;
+    sim.state.legacy.achievements.push('moon');
+    sim.state.legacy.found.push('egg-clock');
+    const next = sim.nextRunState()!;
+    next.legacy.achievements.push('other');
+    next.legacy.found.push('egg-cat');
+    expect(sim.state.legacy.achievements).toEqual(['moon']);
+    expect(sim.state.legacy.found).toEqual(['egg-clock']);
+  });
 });

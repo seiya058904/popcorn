@@ -100,6 +100,35 @@ vec3 viewPosition(vec2 uv) {
 }
 `;
 
+/** Pre-linearized half-resolution depth shared by AO, DOF, SSR and composite bilateral upsample. */
+const halfDepthHelpers = /* glsl */ `
+uniform sampler2D tHalfDepth;
+uniform vec2 uNearFar, uProjScale, uProjShift;
+float linearDepth(vec2 uv) {
+  return textureLod(tHalfDepth, uv, 0.0).r;
+}
+vec3 viewPosition(vec2 uv) {
+  float z = linearDepth(uv);
+  return vec3((uv * 2.0 - 1.0 + uProjShift) / uProjScale * z, -z);
+}
+`;
+
+const halfDepthFragment = /* glsl */ `
+${depthHelpers}
+varying vec2 vUv;
+void main() {
+  gl_FragColor = vec4(linearDepth(vUv), 0.0, 0.0, 1.0);
+}
+`;
+
+const halfColorFragment = /* glsl */ `
+uniform sampler2D tSource;
+varying vec2 vUv;
+void main() {
+  gl_FragColor = texture2D(tSource, vUv);
+}
+`;
+
 /**
  * Ground-truth-style ambient occlusion (after Jimenez et al. 2016, as in XeGTAO): in a few
  * vertical slices through the view, the highest horizon on each side of the pixel is found and
@@ -189,12 +218,13 @@ float cocAt(float z, vec2 uv) {
 `;
 
 const aoBlurFragment = /* glsl */ `
-${depthHelpers}
+${halfDepthHelpers}
 uniform sampler2D tSource;
 uniform vec2 uDirection;
 varying vec2 vUv;
 void main() {
   float z = linearDepth(vUv);
+  if (z > uNearFar.y * 0.95) { gl_FragColor = vec4(1.0); return; }
   float sum = textureLod(tSource, vUv, 0.0).r, weight = 1.0;
   for (int i = -3; i <= 3; i++) {
     if (i == 0) continue;
@@ -208,7 +238,7 @@ void main() {
 `;
 
 const dofFragment = /* glsl */ `
-${depthHelpers}
+${halfDepthHelpers}
 ${focusHelpers}
 uniform sampler2D tColor;
 uniform vec2 uPixel;
@@ -249,7 +279,7 @@ void main() {
 `;
 
 const reflectFragment = /* glsl */ `
-${depthHelpers}
+${halfDepthHelpers}
 uniform sampler2D tColor;
 uniform float uRange;
 uniform vec3 uUp;
@@ -381,7 +411,7 @@ void main() {
 const compositeFragment = /* glsl */ `
 ${depthHelpers}
 ${focusHelpers}
-uniform sampler2D tColor, tBloom, tAo, tBlur, tReflect, tShafts;
+uniform sampler2D tColor, tBloom, tAo, tBlur, tReflect, tShafts, tHalfDepth;
 uniform float uShaftStrength;
 uniform float uExposure, uContrast, uSaturation, uVignette, uGrain, uBloom, uTime, uFlash, uChroma, uAoStrength, uAspect;
 uniform float uHasBlur, uHasAo, uHasReflect, uMotion, uSharpen, uHalation;
@@ -398,12 +428,13 @@ float aoAt(vec2 uv, float z) {
   vec2 t = uv * uAoSize - 0.5;
   vec2 base = floor(t);
   vec2 f = t - base;
+  float invScale = -1.0 / (z * 0.03);
   float sum = 0.0, weight = 0.0;
   for (int i = 0; i < 4; i++) {
     vec2 o = vec2(float(i & 1), float(i >> 1));
     vec2 tuv = (base + o + 0.5) / uAoSize;
     vec2 b = mix(1.0 - f, f, o);
-    float w = b.x * b.y * exp(-abs(linearDepth(tuv) - z) / (z * 0.03)) + 1e-4;
+    float w = b.x * b.y * exp(abs(textureLod(tHalfDepth, tuv, 0.0).r - z) * invScale) + 1e-4;
     sum += textureLod(tAo, tuv, 0.0).r * w;
     weight += w;
   }
@@ -514,7 +545,7 @@ void main() {
     mirror += texture2D(tReflect, uv + uMirrorPixel * vec2(-0.7, 2.4)) * 0.18;
     col = col * (1.0 - mirror.a) + mirror.rgb;
   }
-  if (uHasAo > 0.5) {
+  if (uHasAo > 0.5 && baseZ <= uNearFar.y * 0.95) {
     float ao = mix(1.0, aoAt(uv, baseZ), uAoStrength);
     col *= mix(uAoTint * 2.2, vec3(1.0), ao);
   }
@@ -558,6 +589,8 @@ export class PostPipeline {
   private readonly renderer: THREE.WebGLRenderer;
   private quality: QualitySettings;
   private hdr!: THREE.WebGLRenderTarget;
+  private halfDepth!: THREE.WebGLRenderTarget;
+  private halfColor!: THREE.WebGLRenderTarget;
   private aoA!: THREE.WebGLRenderTarget;
   private aoB!: THREE.WebGLRenderTarget;
   private blur!: THREE.WebGLRenderTarget;
@@ -566,6 +599,7 @@ export class PostPipeline {
   private mips: THREE.WebGLRenderTarget[] = [];
   private width = 0;
   private height = 0;
+  private shaftsWarmed = false;
 
   private readonly quadScene = new THREE.Scene();
   private readonly quadCamera = new THREE.Camera();
@@ -574,11 +608,14 @@ export class PostPipeline {
 
   private readonly depthUniforms = {
     tDepth: { value: null as THREE.Texture | null },
+    tHalfDepth: { value: null as THREE.Texture | null },
     uNearFar: { value: new THREE.Vector2(0.1, 200) },
     uDepthParams: { value: new THREE.Vector3(20, 200, 199.9) },
     uProjScale: { value: new THREE.Vector2(1, 1) },
     uProjShift: { value: new THREE.Vector2(0, 0) },
   };
+  private readonly halfDepthMat = this.pass(halfDepthFragment, {}, true);
+  private readonly halfColorMat = this.pass(halfColorFragment, { tSource: { value: null } });
   private readonly aoMat = this.pass(aoFragment, { uRadius: { value: 0.4 }, uPixel: { value: new THREE.Vector2() } }, true);
   private readonly aoBlurMat = this.pass(aoBlurFragment, { tSource: { value: null }, uDirection: { value: new THREE.Vector2() } }, true);
   private readonly dofMat = this.pass(
@@ -660,6 +697,8 @@ export class PostPipeline {
     const { renderer, quality } = this;
     const previous = renderer.getRenderTarget();
     const passes = [this.prefilterMat, this.downMat, this.upMat];
+    if (quality.ambientOcclusion || quality.depthOfField || quality.reflections) passes.push(this.halfDepthMat);
+    if (quality.depthOfField || quality.shafts) passes.push(this.halfColorMat);
     if (quality.ambientOcclusion) passes.push(this.aoMat, this.aoBlurMat);
     if (quality.depthOfField) passes.push(this.dofMat);
     if (quality.reflections) passes.push(this.reflectMat);
@@ -710,6 +749,16 @@ export class PostPipeline {
     });
     const hw = Math.max(1, w >> 1);
     const hh = Math.max(1, h >> 1);
+    // Half-res linearized depth (4x smaller than 4K D32) shared across AO, DOF, SSR and composite.
+    this.halfDepth = new THREE.WebGLRenderTarget(hw, hh, {
+      format: THREE.RedFormat,
+      type: THREE.FloatType,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+      generateMipmaps: false,
+    });
+    this.halfColor = new THREE.WebGLRenderTarget(hw, hh, hdrOptions);
     // Each AO stage reads one 8-bit channel. Keep the same quantization and filtering.
     const aoOptions: THREE.RenderTargetOptions = { ...hdrOptions, format: THREE.RedFormat, type: THREE.UnsignedByteType };
     this.aoA = new THREE.WebGLRenderTarget(hw, hh, aoOptions);
@@ -717,6 +766,7 @@ export class PostPipeline {
     this.blur = new THREE.WebGLRenderTarget(hw, hh, hdrOptions);
     this.mirror = new THREE.WebGLRenderTarget(hw, hh, hdrOptions);
     this.shaftTarget = new THREE.WebGLRenderTarget(Math.max(1, w >> 2), Math.max(1, h >> 2), hdrOptions);
+    this.shaftsWarmed = false;
     this.mips = [];
     let mw = hw;
     let mh = hh;
@@ -727,12 +777,23 @@ export class PostPipeline {
     }
   }
 
+  /** Allocates lazy offscreen targets (e.g. light shafts) during preload rather than mid-show. */
+  warmTargets(): void {
+    if (this.width === 0 || !this.quality.shafts || this.shaftsWarmed) return;
+    this.shaftsWarmed = true;
+    const previous = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.shaftTarget);
+    this.renderer.clearColor();
+    this.renderer.setRenderTarget(previous);
+  }
+
   /** Runs every pass after the scene has been drawn into `sceneTarget`. */
   finish(camera: THREE.PerspectiveCamera, time: number, outputWidth: number, outputHeight: number): void {
     const p = this.params;
     const color = this.hdr.texture;
     const depthUniforms = this.depthUniforms;
     depthUniforms.tDepth.value = this.hdr.depthTexture;
+    depthUniforms.tHalfDepth.value = this.halfDepth.texture;
     depthUniforms.uNearFar.value.set(camera.near, camera.far);
     depthUniforms.uDepthParams.value.set(camera.near * camera.far, camera.far, camera.far - camera.near);
     const e = camera.projectionMatrix.elements;
@@ -740,6 +801,19 @@ export class PostPipeline {
     depthUniforms.uProjShift.value.set(e[8]!, e[9]!);
 
     const hasAo = this.quality.ambientOcclusion && p.aoStrength > 0;
+    const hasBlur = this.quality.depthOfField && p.maxBlurPx > 0;
+    const hasReflect = this.quality.reflections && p.reflectionRange > 0;
+    const hasShafts = this.quality.shafts && p.shafts.z > 0.001;
+
+    if (hasAo || hasBlur || hasReflect) {
+      this.draw(this.halfDepthMat, this.halfDepth);
+    }
+    const useHalfColor = hasBlur || hasShafts;
+    if (useHalfColor) {
+      this.halfColorMat.uniforms.tSource!.value = color;
+      this.draw(this.halfColorMat, this.halfColor);
+    }
+
     if (hasAo) {
       const pixel = this.aoPixel.set(1 / this.aoA.width, 1 / this.aoA.height);
       this.aoMat.uniforms.uRadius!.value = p.aoRadius;
@@ -753,10 +827,9 @@ export class PostPipeline {
       this.draw(this.aoBlurMat, this.aoA);
     }
 
-    const hasBlur = this.quality.depthOfField && p.maxBlurPx > 0;
     if (hasBlur) {
       const u = this.dofMat.uniforms;
-      u.tColor!.value = color;
+      u.tColor!.value = this.halfColor.texture;
       u.uPixel!.value.set(1 / this.width, 1 / this.height);
       u.uFocus!.value = p.focusDistance;
       u.uRange!.value = p.focusRange;
@@ -765,7 +838,6 @@ export class PostPipeline {
       this.draw(this.dofMat, this.blur);
     }
 
-    const hasReflect = this.quality.reflections && p.reflectionRange > 0;
     if (hasReflect) {
       this.reflectMat.uniforms.tColor!.value = color;
       this.reflectMat.uniforms.uRange!.value = p.reflectionRange;
@@ -773,12 +845,12 @@ export class PostPipeline {
       this.draw(this.reflectMat, this.mirror);
     }
 
-    this.runBloom(color);
+    this.runBloom(useHalfColor ? this.halfColor.texture : color, useHalfColor);
 
-    const hasShafts = this.quality.shafts && p.shafts.z > 0.001;
     if (hasShafts) {
+      this.shaftsWarmed = true;
       const u = this.shaftsMat.uniforms;
-      u.tColor!.value = color;
+      u.tColor!.value = this.halfColor.texture;
       u.uShafts!.value.set(p.shafts.x, p.shafts.y, p.shafts.w);
       u.uThreshold!.value = p.shaftThreshold;
       u.uRadius!.value = p.shaftRadius;
@@ -830,10 +902,13 @@ export class PostPipeline {
     this.draw(this.compositeMat, null);
   }
 
-  private runBloom(color: THREE.Texture): void {
+  private runBloom(color: THREE.Texture, fromHalf = false): void {
     const mips = this.mips;
     this.prefilterMat.uniforms.tSource!.value = color;
-    this.prefilterMat.uniforms.uPixel!.value.set(1 / this.width, 1 / this.height);
+    this.prefilterMat.uniforms.uPixel!.value.set(
+      fromHalf ? 0.5 / this.halfColor.width : 1 / this.width,
+      fromHalf ? 0.5 / this.halfColor.height : 1 / this.height,
+    );
     this.draw(this.prefilterMat, mips[0]!);
     for (let level = 1; level < mips.length; level += 1) {
       const source = mips[level - 1]!;
@@ -891,6 +966,8 @@ export class PostPipeline {
     if (this.width === 0) return;
     this.hdr.depthTexture?.dispose();
     this.hdr.dispose();
+    this.halfDepth.dispose();
+    this.halfColor.dispose();
     this.aoA.dispose();
     this.aoB.dispose();
     this.blur.dispose();

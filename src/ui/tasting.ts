@@ -18,6 +18,15 @@ const PINS = [
   '<path fill="#996af4" d="M16 3q-11 15 11 17-8 14-20 5Q-4 11 16 3Z"/><path fill="#94fafa" d="m23 3 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z"/><path d="m8 15 2 1m3 5 2 1" stroke="#fff"/>',
 ];
 
+// Pre-mix sRGB hex colors in JS rather than CSS color-mix(in srgb, ...) inside linear-gradient:
+// CSS Color 4 color(srgb ...) gradient stops trigger a ~140 ms Skia Graphite/Dawn shader compile on first paint.
+function mixHex(a: string, b: string, weight: number): string {
+  const n1 = parseInt(a.slice(1), 16);
+  const n2 = parseInt(b.slice(1), 16);
+  const ch = (shift: number): number => Math.round(((n1 >> shift) & 255) * weight + ((n2 >> shift) & 255) * (1 - weight));
+  return `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, '0')}`;
+}
+
 export class TastingCard {
   private readonly label: Text;
   private readonly hint: Text;
@@ -47,7 +56,9 @@ export class TastingCard {
     for (const flavor of FLAVORS) {
       const pill = el('button', 'taste', grid);
       pill.dataset.taste = String(flavor.id);
-      pill.style.setProperty('--paint', flavor.bottle);
+      pill.style.setProperty('--taste-tint', mixHex(flavor.bottle, '#fffaef', 0.31));
+      pill.style.setProperty('--taste-active', mixHex(flavor.bottle, '#fffaef', 0.47));
+      pill.style.setProperty('--taste-lip', mixHex(flavor.bottle, '#9f5724', 0.82));
       pill.innerHTML = `<svg aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="#552a1d" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${PINS[flavor.id]}</svg>`;
       el('span', '', pill, flavor.name);
       pressable(pill, { action: () => this.choose(flavor.id) });

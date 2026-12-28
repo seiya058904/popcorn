@@ -49,12 +49,16 @@ export function openSheet(veil: HTMLElement, card: HTMLElement): void {
   veil.classList.add('is-open');
   card.inert = false;
   if (!wasOpen) containFocus(card);
-  // Some sheets fill in their heading and controls just after opening.
+  // Some sheets fill in their heading and controls just after opening. Defer scrollTop/focus
+  // past this frame so mutating the DOM inside an animation frame never forces a synchronous layout.
   queueMicrotask(() => {
     if (!isSheetOpen(veil)) return;
     card.setAttribute('aria-label', card.querySelector('h2')?.textContent ?? '');
+  });
+  requestAnimationFrame(() => {
+    if (!isSheetOpen(veil)) return;
     card.scrollTop = 0;
-    card.focus({ preventScroll: true });
+    if (!card.contains(document.activeElement)) card.focus({ preventScroll: true });
   });
   if (wasOpen) return;
   feedback.open();

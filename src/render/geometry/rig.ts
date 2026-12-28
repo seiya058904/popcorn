@@ -100,6 +100,7 @@ const tagParts = (parts: RigPart[]): TaggedPart[] => parts.map((part, index) => 
 export class PartRig {
   readonly body: THREE.InstancedMesh;
   readonly ink: THREE.InstancedMesh | null;
+  readonly zPre: THREE.InstancedMesh | null;
   readonly glass: THREE.InstancedMesh[];
   readonly materials: ToyMaterials;
   readonly partCount: number;
@@ -147,11 +148,24 @@ export class PartRig {
     this.body.addEventListener('dispose', () => {
       this.texture.dispose();
       this.materials.depth.dispose();
+      this.materials.zPre.dispose();
     });
     parent.add(this.body);
     if (end > 0) stage.shadow.add(this.body, this.materials.depth, end);
+    // Heavy animated rigs (large machines, set pieces) get a depth-only pre-pass on high/ultra.
+    if (typeof stage.addZProxy === 'function' && end > 0 && ((geometry.getIndex()?.count ?? 0) / 3) * capacity >= 45_000) {
+      this.zPre = this.instanced(geometry, this.materials.zPre);
+      this.zPre.instanceMatrix = this.body.instanceMatrix;
+      stage.addZProxy(this.zPre);
+      parent.add(this.zPre);
+    } else {
+      this.zPre = null;
+    }
     this.ink = anyInk ? this.instanced(inkShell(geometry, tagged), this.materials.outline) : null;
-    if (this.ink) parent.add(this.ink);
+    if (this.ink) {
+      stage.addOutline?.(this.ink);
+      parent.add(this.ink);
+    }
     // The three forms of the glass share one joined geometry.
     this.glass = glass ? addGlassPiece(stage, parent, (material) => this.instanced(glass, material), this.materials) : [];
     this.meshes = [this.body, ...(this.ink ? [this.ink] : []), ...this.glass];
@@ -201,6 +215,7 @@ export class PartRig {
   /** Shows this many copies, using the matrices written since the last commit. */
   commit(count: number): void {
     for (const mesh of this.meshes) mesh.count = count;
+    if (this.zPre) this.zPre.count = count;
     if (count > 0) this.texture.needsUpdate = true;
   }
 
@@ -209,6 +224,10 @@ export class PartRig {
     for (const mesh of this.meshes) {
       mesh.frustumCulled = sphere !== null;
       if (sphere) (mesh.boundingSphere ??= new THREE.Sphere()).copy(sphere);
+    }
+    if (this.zPre) {
+      this.zPre.frustumCulled = sphere !== null;
+      if (sphere) (this.zPre.boundingSphere ??= new THREE.Sphere()).copy(sphere);
     }
   }
 }
@@ -251,6 +270,7 @@ export class ToyRig {
       this.sync(space, rig, holders);
     };
     for (const mesh of rig.all) mesh.onBeforeRender = sync;
+    if (rig.zPre) rig.zPre.onBeforeRender = sync;
     this.rig = rig;
     return rig;
   }
@@ -269,12 +289,16 @@ export class ToyRig {
     rig.texture.needsUpdate = true;
     // Nothing on show costs nothing: an empty instanced draw is skipped by the renderer.
     for (const mesh of rig.all) mesh.count = shown ? 1 : 0;
+    if (rig.zPre) rig.zPre.count = shown ? 1 : 0;
   }
 
   /** Forces a refresh on the next draw, after the pieces moved without the clock advancing. */
   touch(): void {
     this.stamp = -1;
-    if (this.rig) for (const mesh of this.rig.all) mesh.count = 1;
+    if (this.rig) {
+      for (const mesh of this.rig.all) mesh.count = 1;
+      if (this.rig.zPre) this.rig.zPre.count = 1;
+    }
   }
 }
 

@@ -452,7 +452,11 @@ export class Simulation {
     const old = this.state;
     if (!old.ended || !Number.isInteger(skin) || skin < 0 || skin > newestSkin(old.legacy.runs)) return null;
     // Keep the completed run intact until the next pot has been saved.
-    const legacy = { ...old.legacy };
+    const legacy = {
+      ...old.legacy,
+      achievements: [...old.legacy.achievements],
+      found: [...old.legacy.found],
+    };
     legacy.runs += 1;
     legacy.potSkin = skin;
     const fresh = createState(old.rng);

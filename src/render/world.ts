@@ -238,7 +238,7 @@ export class World {
   private cameraLocked = false;
   private studio: MachineStudio | null = null;
   /** The first scene's reflection capture, taken a face per frame once it is on screen. */
-  private bootProbe: { runtime: SceneRuntime; steps: Generator<void, void, void> } | null = null;
+  private bootProbe: { runtime: SceneRuntime; steps: Generator<void, void, void>; waitFrames: number; ready: boolean } | null = null;
   /** How far the captured reflections have faded in; 1 unless the first capture was put off. */
   private envFade = 1;
   /** Where photo mode left the camera, while it glides back to the usual shot. */
@@ -414,7 +414,8 @@ export class World {
   private ensureProbe(runtime: SceneRuntime): void {
     if (!this.stage.quality.probes || runtime.probe.started || this.bootProbe?.runtime === runtime) return;
     if (this.backgroundBuilds) {
-      this.bootProbe = { runtime, steps: runtime.captureProbe(false) };
+      // Wait a few frames so the GPU drains boot preload & first draw before polling programsReady().
+      this.bootProbe = { runtime, steps: runtime.captureProbe(false), waitFrames: 6, ready: false };
       this.envFade = 0;
     } else {
       const probe = runtime.captureProbe(true);
@@ -427,14 +428,23 @@ export class World {
    * lighting, which put back the scene's own look before anything is drawn.
    */
   private stepBootProbe(): void {
-    const { runtime, steps } = this.bootProbe!;
-    if (runtime !== this.current) {
+    const probe = this.bootProbe!;
+    if (probe.runtime !== this.current) {
       this.bootProbe = null;
       return;
     }
-    if (!runtime.probe.started && !this.stage.programsReady()) return;
-    if (steps.next().done === true) this.bootProbe = null;
-    runtime.resnapStory();
+    if (probe.waitFrames > 0) {
+      probe.waitFrames -= 1;
+      return;
+    }
+    if (!probe.ready) {
+      if (!this.stage.programsReady()) return;
+      // Split the completion poll from the first cube-face draw so they never share a frame.
+      probe.ready = true;
+      return;
+    }
+    if (probe.steps.next().done === true) this.bootProbe = null;
+    probe.runtime.resnapStory();
   }
 
   /** Works on the background build for about `budgetMs` milliseconds. */
@@ -498,13 +508,19 @@ export class World {
     }
     if (job.phase === 'upload') {
       for (const piece of job.pending) this.stage.preload(piece);
+      job.runtime.root.userData.__preloaded = true;
     } else if (job.phase !== 'probe') {
       this.stage.preload(job.runtime.root);
     }
     if (this.backgroundBuilds) {
       // A timeout can also leave us in build, compile or upload. In every
       // case spread the 18 reflection views over the new room's first frames.
-      this.bootProbe = { runtime: job.runtime, steps: job.probe ?? job.runtime.captureProbe(false) };
+      this.bootProbe = {
+        runtime: job.runtime,
+        steps: job.probe ?? job.runtime.captureProbe(false),
+        waitFrames: job.phase === 'probe' ? 0 : 4,
+        ready: job.phase === 'probe',
+      };
       this.envFade = 0;
     } else {
       const probe = job.probe ?? job.runtime.captureProbe(true);
@@ -545,6 +561,7 @@ export class World {
       this.job = null;
       releaseSharedShapes();
     }
+    const wasInitialized = this.currentIndex >= 0;
     const runtime = this.runtime(index, true);
     this.ensureProbe(runtime);
     this.root.add(runtime.root);
@@ -571,6 +588,9 @@ export class World {
     this.updateFraming();
     this.frameOpen = this.wantedOpen;
     this.applyRest(1);
+    if (wasInitialized && !runtime.root.userData.__preloaded) {
+      this.stage.preload(runtime.root);
+    }
     this.prepareNext();
   }
 
@@ -1165,9 +1185,9 @@ export class World {
     // If a player breaks through early, keep preparing the destination during the strain.
     // The camera gets the whole frame once it can see both scenes.
     const tr = this.transition;
-    if (this.bootProbe) this.stepBootProbe();
+    if (this.bootProbe && this.finaleTime === -1) this.stepBootProbe();
     if (tr && !tr.to) this.advanceJob(BREAK_BUILD_BUDGET_MS, 3);
-    else if (!this.bootProbe && !tr && this.finaleTime < 0) this.advanceJob(BUILD_BUDGET_MS);
+    else if (!this.bootProbe && !tr && this.finaleTime === -1) this.advanceJob(BUILD_BUDGET_MS);
     if (tr) this.updateTransition(dt);
     const active = this.transition;
     this.updateHover();
@@ -1295,6 +1315,7 @@ export class World {
   }
 
   private readonly scratchPose = { position: new THREE.Vector3(), target: new THREE.Vector3(), shadowCenter: new THREE.Vector3() } as Pose;
+  private readonly finalePose = { position: new THREE.Vector3(), target: new THREE.Vector3(), shadowCenter: new THREE.Vector3() } as Pose;
 
   private applyRest(level: number): void {
     this.applyPose(this.restPose(this.current!.spec, level));
@@ -1311,10 +1332,19 @@ export class World {
     const plan = this.current!.parts.finale;
     if (plan && this.finaleTime !== -1) {
       const t = this.finaleTime === -2 ? plan.duration : this.finaleTime;
-      const shot = plan.camera(t, this.reduceMotion);
+      const fp = this.finalePose;
+      plan.camera(t, this.reduceMotion, fp);
       gradeEnding(t, this.mood);
-      const fov = fitEnding(this.current!.spec.camera.fov, this.stage.viewWidth / this.stage.viewHeight);
-      pose = { ...rest, ...shot, fov, focusDistance: shot.position.distanceTo(shot.target), focusRange: 150, shadowCenter: new THREE.Vector3(0, -14, 0).add(this.current!.root.position), shadowRadius: 62 };
+      fp.fov = fitEnding(this.current!.spec.camera.fov, this.stage.viewWidth / this.stage.viewHeight);
+      fp.focusDistance = fp.position.distanceTo(fp.target);
+      fp.focusRange = 150;
+      fp.aoRadius = rest.aoRadius;
+      fp.shadowCenter.set(0, -14, 0).add(this.current!.root.position);
+      fp.shadowRadius = 62;
+      fp.rig = rest.rig;
+      fp.grade = rest.grade;
+      fp.tilt = rest.tilt;
+      pose = fp;
     } else if (tr && !(this.reduceMotion && tr.to)) {
       if (!tr.to) {
         // The camera leans in while the pressure builds.

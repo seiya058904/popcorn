@@ -596,8 +596,20 @@ export function addToy(
   const group = new THREE.Group();
   const body = new THREE.Mesh(geometry, materials.body);
   group.add(body);
-  if (options.shadow !== false) stage.shadow.add(body, materials.depth);
-  if (options.outline !== false && geometry.userData.noInk !== true) group.add(new THREE.Mesh(inkShell(geometry), materials.outline));
+  if (options.shadow !== false) {
+    stage.shadow.add(body, materials.depth);
+    // Large static occluders (room walls, sets, crater) get a depth-only pre-pass on high/ultra.
+    if (typeof stage.addZProxy === 'function' && (geometry.getIndex()?.count ?? 0) >= 36_000) {
+      const zProxy = new THREE.Mesh(geometry, materials.zPre);
+      stage.addZProxy(zProxy);
+      group.add(zProxy);
+    }
+  }
+  if (options.outline !== false && geometry.userData.noInk !== true) {
+    const ink = new THREE.Mesh(inkShell(geometry), materials.outline);
+    stage.addOutline?.(ink);
+    group.add(ink);
+  }
   const glass = geometry.userData.glass as THREE.BufferGeometry | undefined;
   if (glass) {
     addGlassPiece(stage, group, (material) => new THREE.Mesh(glass, material));
@@ -644,12 +656,22 @@ export function addToyInstances(
   ink.instanceMatrix = body.instanceMatrix;
   // Parts that are all fine detail have no outline, so their ink pass would draw nothing.
   ink.visible = drawInk;
+  if (drawInk) stage.addOutline?.(ink);
   body.frustumCulled = false;
   ink.frustumCulled = false;
   body.count = 0;
   ink.count = 0;
   if (castShadow) stage.shadow.add(body, materials.depth);
   parent.add(body, ink);
+  let zProxy: THREE.InstancedMesh | null = null;
+  if (typeof stage.addZProxy === 'function' && ((geometry.getIndex()?.count ?? 0) / 3) * capacity >= 80_000) {
+    zProxy = new THREE.InstancedMesh(geometry, materials.zPre, capacity);
+    zProxy.instanceMatrix = body.instanceMatrix;
+    zProxy.frustumCulled = false;
+    zProxy.count = 0;
+    stage.addZProxy(zProxy);
+    parent.add(zProxy);
+  }
   const glassGeometry = geometry.userData.glass as THREE.BufferGeometry | undefined;
   const glass = glassGeometry
     ? addGlassPiece(stage, parent, (material) => {
@@ -667,6 +689,7 @@ export function addToyInstances(
     commit(count) {
       body.count = count;
       ink.count = count;
+      if (zProxy) zProxy.count = count;
       for (const mesh of glass) mesh.count = count;
       body.instanceMatrix.needsUpdate = true;
     },

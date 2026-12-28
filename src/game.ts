@@ -158,7 +158,10 @@ export class Game {
     });
     this.hud.onSkip = () => this.world.skipTransition();
     this.hud.onRestart = (skin) => void this.restartRun(skin);
-    this.hud.onLeaveCredits = (replay) => this.world.leaveCredits(replay);
+    this.hud.onLeaveCredits = (replay) => {
+      if (!replay) this.hud.setCinematic(false);
+      this.world.leaveCredits(replay);
+    };
     this.world = new World(this.stage, this.sim, this.bus, this.impact, {
       onBurst: (x, y, combo, gain, manual, golden) => {
         if (manual) {
@@ -199,7 +202,6 @@ export class Game {
       onFinaleBeat: (beat) => this.onFinaleBeat(beat),
       onFinaleDone: () => {
         this.audio.duck(false);
-        this.hud.setCinematic(false);
         this.hud.setSkipVisible(false);
         this.creditsDue = true;
       },
