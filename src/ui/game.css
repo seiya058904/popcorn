@@ -2289,7 +2289,7 @@
 
 /* Hide controls before the loading veil lifts. A delayed visibility change
    lets the first Tab and even Enter operate the invisible shop. */
-#ui.is-title > *:not(.title, .menu-veil, .filter-warm) {
+#ui.is-title > *:not(.title, .menu-veil, .dialog-veil.is-open, .filter-warm) {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;

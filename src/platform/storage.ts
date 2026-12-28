@@ -30,6 +30,8 @@ export type SaveSlot = 'main' | 'backup' | 'settings';
 export interface KeyValueStore {
   /** False when a reload would discard every slot. */
   readonly persistent?: boolean;
+  /** True when the primary persistent store could not be opened and this store is only a temporary fallback. */
+  readonly primaryUnavailable?: boolean;
   read(slot: SaveSlot): Promise<string | null>;
   write(slot: SaveSlot, text: string): Promise<void>;
   clearSaves(): Promise<void>;
@@ -189,8 +191,13 @@ class LocalStorageStore implements KeyValueStore {
 
 class MemoryStore implements KeyValueStore {
   readonly persistent = false;
+  readonly primaryUnavailable: boolean;
   private readonly values = new Map<SaveSlot, string>();
   private rescue: string | null = null;
+
+  constructor(primaryUnavailable = false) {
+    this.primaryUnavailable = primaryUnavailable;
+  }
 
   writeRescue(text: string): void {
     this.rescue = text;
@@ -230,23 +237,32 @@ export async function openStore(): Promise<KeyValueStore> {
     // IndexedDB can still be available without localStorage.
   }
   if (source !== 'local') {
-    try {
-      const store = new IndexedDbStore();
-      await store.read('settings');
-      // Before source tracking, both could exist. Keep IndexedDB's original
-      // priority, but never prefer an empty database to a fallback save.
-      if (!legacyLocal || await store.read('main') !== null || await store.read('backup') !== null) {
-        if (!source) {
-          try {
-            localStorage.setItem(SOURCE_KEY, 'db');
-          } catch {
-            // The database still works when the source hint is unavailable.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const store = new IndexedDbStore();
+        await store.read('settings');
+        // Before source tracking, both could exist. Keep IndexedDB's original
+        // priority, but never prefer an empty database to a fallback save.
+        if (!legacyLocal || await store.read('main') !== null || await store.read('backup') !== null) {
+          if (!source) {
+            try {
+              localStorage.setItem(SOURCE_KEY, 'db');
+            } catch {
+              // The database still works when the source hint is unavailable.
+            }
           }
+          return store;
         }
-        return store;
+        break;
+      } catch (error) {
+        const blocked = error instanceof DOMException && error.name === 'SecurityError';
+        if (source === 'db' && !blocked && attempt === 0) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 120));
+          continue;
+        }
+        if (source === 'db') return new MemoryStore(true);
+        break;
       }
-    } catch {
-      if (source === 'db') return new MemoryStore();
     }
   }
   try {

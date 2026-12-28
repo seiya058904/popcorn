@@ -397,8 +397,91 @@ test('with both saves damaged the game explains itself and stays playable', asyn
   await ready(page);
   await expect(page.locator('.dialog h2')).toHaveText('存档出了点状况');
   expect(await qa(page, (api) => api.game.sim.state.owned[0])).toBe(0);
+  expect(await qa(page, (api) => api.game.saves.isWriteProtected)).toBe(true);
   await qa(page, (api) => api.click(400, 300));
   expect(await qa(page, (api) => api.game.sim.state.stats.clicks)).toBe(1);
+});
+
+test('transient IndexedDB read failure blocks overwrites across all save paths until retry recovers the original save', async ({ page }) => {
+  await open(page);
+  await earnAndBuy(page);
+  await page.evaluate(() => {
+    (window as unknown as QaWindow).__pop.game.saves.disable();
+    localStorage.removeItem('pop-popcorn:rescue');
+  });
+
+  // Inject a toggleable IndexedDB read failure on main and backup slots for the next load.
+  await page.addInitScript(() => {
+    const win = window as unknown as { __failSaveReads?: boolean };
+    win.__failSaveReads = true;
+    const origGet = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key: IDBValidKey) {
+      const request = origGet.call(this, key);
+      if (win.__failSaveReads && (key === 'main' || key === 'backup')) {
+        request.addEventListener('success', () => {
+          try {
+            this.transaction.abort();
+          } catch {
+            // Transaction may already be aborting.
+          }
+        });
+      }
+      return request;
+    };
+  });
+
+  // Load the real title screen (no play=1): must prompt instead of silently opening a writable new game.
+  await page.goto('/');
+  await ready(page);
+  await expect(page.getByRole('dialog', { name: '存档读取失败' })).toBeVisible();
+  expect(await qa(page, ({ game }) => ({ owned: game.sim.state.owned[0], protected: game.saves.isWriteProtected }))).toEqual({
+    owned: 0,
+    protected: true,
+  });
+  await page.locator('[data-action="play-protected"]').click();
+  await page.locator('[data-action="start"]').click();
+
+  // Storage recovers, and timer / event / pause / exit saves all run while still write-protected.
+  const duringProtected = await qa(page, async ({ game }) => {
+    (window as unknown as { __failSaveReads?: boolean }).__failSaveReads = false;
+    game.sim.state.popcorn = 1;
+    game.saves.tick(35);
+    await game.saves.save();
+    game.setPaused(true);
+    game.setPaused(false);
+    game.saves.saveForExit();
+    await game.saves.save();
+    return {
+      protected: game.saves.isWriteProtected,
+      rescue: localStorage.getItem('pop-popcorn:rescue'),
+    };
+  });
+  expect(duringProtected).toEqual({ protected: true, rescue: null });
+
+  // Retry from 存档管理: original save (5 pans) is restored and write protection is lifted.
+  await page.keyboard.press('Escape');
+  await page.locator('.menu-item', { hasText: '存档管理' }).click();
+  await expect(page.locator('.menu-sub')).toContainText('已暂停自动保存');
+  await page.locator('.dialog.menu [data-action="retry-save"]').click();
+  await expect(page.locator('.menu-status')).toContainText('存档已重新读取');
+  expect(await qa(page, ({ game }) => ({ owned: game.sim.state.owned[0], protected: game.saves.isWriteProtected }))).toEqual({
+    owned: 5,
+    protected: false,
+  });
+
+  // Subsequent normal save works and persists across a clean reload.
+  await page.keyboard.press('Escape');
+  await qa(page, (api) => {
+    api.earn(500);
+    api.buy(0, 1);
+    return api.game.saves.save();
+  });
+  await page.reload();
+  await ready(page);
+  await page.evaluate(() => { (window as unknown as { __failSaveReads?: boolean }).__failSaveReads = false; });
+  await page.locator('.dialog-veil.is-open [data-action="retry-save"]').click();
+  await expect(page.locator('[data-action="start"]')).toHaveText('继续这一锅');
+  expect(await qa(page, ({ game }) => game.sim.state.owned[0])).toBe(6);
 });
 
 test('progress survives leaving the page and closing the tab', async ({ page, context }) => {

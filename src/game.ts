@@ -131,6 +131,8 @@ export class Game {
   private clickActivity = 0;
   private creditsDue = false;
   private receipt: LoadOutcome['offline'] = null;
+  private currentOutcome: LoadOutcome | null = null;
+  private saveIssueShown = false;
   /** Where the mouse is being held down, and how long until the next pop. */
   private hold: { pointer: number; x: number; y: number; wait: number } | null = null;
   private perfSum = 0;
@@ -251,6 +253,8 @@ export class Game {
       exportSave: () => this.saves.exportText(),
       importSave: (text) => this.saves.importText(text),
       wipeSave: () => this.saves.wipe(),
+      isWriteProtected: () => this.saves.isWriteProtected,
+      retryLoadSave: () => this.retryLoadSave(),
       reload: () => location.reload(),
       unlockAudio: () => this.audio.unlock(),
       enterPhoto: () => this.photo.enter(),
@@ -451,23 +455,15 @@ export class Game {
     }
     this.applySettings();
     this.saves = new SaveManager(this.sim, this.store);
-    if (!this.capture) {
-      if (this.store.persistent === false) this.menus.setSaveStatus('temporary');
-      else this.saves.onSave = (saved) => this.menus.setSaveStatus(saved ? 'ok' : 'failed');
-    }
+    this.wireSaveStatus();
     const saved = this.saves.load();
     this.stage.requestEffects();
     const [outcome] = await Promise.all([saved, fonts]);
+    this.currentOutcome = outcome;
+    this.updateSaveStatus();
     performance.mark('boot:save');
-    const { flavors, legacy } = this.sim.state;
-    const pick = recipeFrom(this.settings.recipe, Math.max(flavors, legacy.flavorAlbum));
-    this.world.recipe = this.settings.recipe = pick;
-    this.hud.shop.tasting.update(flavors, legacy.flavorAlbum);
-    this.hud.shop.tasting.restore(pick);
-    await this.world.syncToSave();
+    await this.syncPresentationToState();
     performance.mark('boot:scene');
-    this.audio.setTrack(this.sim.state.stage >= WORLD_MUSIC_STAGE ? 'world' : 'home');
-    this.audio.setSpace(this.sim.state.stage);
     // Warming up front keeps the first click from stalling on shader or buffer work. The driver
     // compiles in parallel while the loading screen keeps moving; drawing first would block on it.
     this.stage.requestCompile(this.stage.scene);
@@ -488,22 +484,151 @@ export class Game {
     return outcome;
   }
 
-  /** A hidden migration notice must never take focus or Escape from the title. */
-  private startPlaying(outcome: LoadOutcome): void {
-    this.attract = false;
-    this.world.attract = false;
-    this.hud.setHidden(false);
+  private wireSaveStatus(): void {
+    if (this.capture) return;
+    if (this.store.persistent === false) {
+      this.saves.onSave = undefined;
+      this.menus.setSaveStatus('temporary');
+    } else {
+      this.saves.onSave = (saved) => this.menus.setSaveStatus(saved ? (this.saves.isWriteProtected ? 'protected' : 'ok') : 'failed');
+    }
+  }
+
+  private updateSaveStatus(): void {
+    if (this.capture) return;
+    if (this.store.persistent === false) this.menus.setSaveStatus('temporary');
+    else if (this.saves.isWriteProtected) this.menus.setSaveStatus('protected');
+    else this.menus.setSaveStatus('ok');
+  }
+
+  private hasProgress(): boolean {
+    return this.sim.state.stats.clicks > 0 || this.sim.state.totalEarned > 0;
+  }
+
+  private async syncPresentationToState(): Promise<void> {
+    const { flavors, legacy } = this.sim.state;
+    const pick = recipeFrom(this.settings.recipe, Math.max(flavors, legacy.flavorAlbum));
+    this.world.recipe = this.settings.recipe = pick;
+    this.hud.shop.tasting.update(flavors, legacy.flavorAlbum);
+    this.hud.shop.tasting.restore(pick);
+    await this.world.syncToSave();
+    this.audio.setTrack(this.sim.state.stage >= WORLD_MUSIC_STAGE ? 'world' : 'home');
+    this.audio.setSpace(this.sim.state.stage);
+  }
+
+  /** Re-attempts loading the saved game (including reopening the primary store if unavailable). */
+  async retryLoadSave(): Promise<LoadOutcome> {
+    let nextStore: KeyValueStore | undefined;
+    if (this.store.primaryUnavailable) {
+      const reopened = await openStore();
+      if (!reopened.primaryUnavailable) {
+        this.store = reopened;
+        nextStore = reopened;
+        this.wireSaveStatus();
+      }
+    }
+    const outcome = await this.saves.retryLoad(Date.now(), nextStore);
+    this.currentOutcome = outcome;
+    if (!outcome.writeProtected || outcome.source !== 'new') {
+      await this.syncPresentationToState();
+    }
+    this.updateSaveStatus();
+    this.menus.refreshTitle(this.hasProgress());
+    return outcome;
+  }
+
+  /** Explicit user authorization to overwrite unconfirmed or damaged save slots. */
+  authorizeOverwrite(): void {
+    this.saves.authorizeOverwrite();
+    this.updateSaveStatus();
+  }
+
+  private showSaveProtectionDialog(outcome: LoadOutcome): void {
+    this.saveIssueShown = true;
+    const retryAction = {
+      label: '重新读取',
+      action: 'retry-save',
+      className: outcome.status === 'read-failed' ? 'btn' : 'btn is-glass',
+      onPress: async (setNote: (text: string) => void, setBusy: (busy: boolean) => void) => {
+        setBusy(true);
+        setNote('正在重新读取存档…');
+        const next = await this.retryLoadSave();
+        if (!next.writeProtected) {
+          this.hud.closeDialog();
+          if (!this.attract) this.showNormalOutcomeNotice(next);
+        } else {
+          setBusy(false);
+          setNote(
+            next.status === 'corrupted'
+              ? '已读取到存档，但数据已损坏且无可用备份。已继续暂停自动保存以防覆盖。'
+              : '仍然无法读取原存档，已继续暂停自动保存以保护原进度。',
+          );
+        }
+      },
+    };
+    const keepProtectedAction = {
+      label: '暂不覆盖',
+      action: 'play-protected',
+      className: 'btn is-glass',
+      onPress: () => this.hud.closeDialog(),
+    };
+    const confirmOverwriteAction = {
+      label: '确认开启新存档',
+      action: 'confirm-overwrite',
+      className: outcome.status === 'corrupted' ? 'btn' : 'btn is-glass',
+      onPress: () => {
+        this.authorizeOverwrite();
+        this.hud.closeDialog();
+      },
+    };
+
+    if (outcome.status === 'read-failed') {
+      const body =
+        outcome.source !== 'new'
+          ? '主存档暂时无法读取，已临时载入备份供查看。在确认原存档前，已暂停自动保存以防覆盖。'
+          : '未能可靠读取已有存档，已暂停自动保存，原存档不会被覆盖。请重试读取，或确认后再开启新存档。';
+      const actions =
+        this.store.persistent === false
+          ? [retryAction, keepProtectedAction]
+          : [retryAction, keepProtectedAction, confirmOverwriteAction];
+      this.hud.showSaveIssue('存档读取失败', body, actions);
+      return;
+    }
+
+    this.hud.showSaveIssue(
+      '存档出了点状况',
+      '存档已损坏且没有可用备份。为防误覆盖，已暂停自动保存；你可以重新读取、导入备份，或确认开启新存档。',
+      this.store.persistent === false
+        ? [retryAction, keepProtectedAction]
+        : [confirmOverwriteAction, retryAction, keepProtectedAction],
+    );
+  }
+
+  private showNormalOutcomeNotice(outcome: LoadOutcome): void {
     if (outcome.migrated) {
       this.hud.showNotice('配方大改版', '这一版的数值全部重做，这一锅要从头开始。成就、口味图鉴和再来一锅的记录都还在。');
     } else if (outcome.converted) {
       this.hud.showNotice('升级改版', conversionText(outcome.converted, outcome.offline?.gained ?? 0));
-    } else if (outcome.offline) this.hud.showOffline(outcome.offline.seconds, outcome.offline.gained);
-    else if (outcome.recovered) {
-      this.hud.showNotice(
-        '存档出了点状况',
-        outcome.source === 'backup' ? '最新存档已损坏，已从备份恢复。' : '存档已损坏且没有可用备份，只能重新开始。',
-      );
+    } else if (outcome.offline) {
+      this.hud.showOffline(outcome.offline.seconds, outcome.offline.gained);
+    } else if (outcome.status === 'recovered' && outcome.recovered) {
+      this.hud.showNotice('存档出了点状况', '最新存档已损坏，已从备份恢复。');
     }
+  }
+
+  /** A hidden migration notice must never take focus or Escape from the title. */
+  private startPlaying(outcome: LoadOutcome): void {
+    const active = this.currentOutcome ?? outcome;
+    this.attract = false;
+    this.world.attract = false;
+    this.hud.setHidden(false);
+    if ((active.status === 'read-failed' || active.status === 'corrupted') && this.saves.isWriteProtected) {
+      if (!this.saveIssueShown && this.store.persistent !== false) {
+        this.showSaveProtectionDialog(active);
+      }
+      return;
+    }
+    this.showNormalOutcomeNotice(active);
   }
 
   applySettings(): void {
@@ -546,7 +671,11 @@ export class Game {
   async showTitle(outcome: LoadOutcome): Promise<void> {
     this.world.attract = true;
     this.world.snapInset(this.titleInset);
-    await this.menus.showTitle(this.uiRoot, this.sim.state.stats.clicks > 0 || this.sim.state.totalEarned > 0);
+    const waiting = this.menus.showTitle(this.uiRoot, this.hasProgress());
+    if ((outcome.status === 'read-failed' || outcome.status === 'corrupted') && this.saves.isWriteProtected) {
+      this.showSaveProtectionDialog(outcome);
+    }
+    await waiting;
     this.startPlaying(outcome);
   }
 

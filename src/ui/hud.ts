@@ -582,6 +582,38 @@ export class Hud {
     this.button(actions, 'btn', '知道了', () => this.closeDialog());
   }
 
+  /** Shows a save protection or recovery dialog with explicit user choices. */
+  showSaveIssue(
+    title: string,
+    body: string,
+    items: ReadonlyArray<{
+      label: string;
+      action: string;
+      className?: string;
+      onPress: (setNote: (text: string) => void, setBusy: (busy: boolean) => void) => void | Promise<void>;
+    }>,
+  ): void {
+    const dialog = this.openDialog(true);
+    el('h2', '', dialog, title);
+    const note = el('p', '', dialog, body);
+    const actions = el('div', 'dialog-actions', dialog);
+    const buttons: HTMLButtonElement[] = [];
+    const setNote = (text: string): void => {
+      note.textContent = text;
+    };
+    const setBusy = (busy: boolean): void => {
+      for (const button of buttons) button.disabled = busy;
+      actions.setAttribute('aria-busy', String(busy));
+    };
+    for (const item of items) {
+      const button = this.button(actions, item.className ?? 'btn', item.label, () => {
+        void item.onPress(setNote, setBusy);
+      });
+      button.dataset.action = item.action;
+      buttons.push(button);
+    }
+  }
+
   showAchievements(mail = this.trophy.classList.contains('has-mail')): void {
     if (mail) {
       this.trophy.classList.remove('has-mail');

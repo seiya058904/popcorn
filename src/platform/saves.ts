@@ -6,13 +6,26 @@ import { reloadNote, type KeyValueStore } from './storage.ts';
 const AUTOSAVE_SECONDS = 30;
 /** The backup slot is refreshed every few saves, so one bad write cannot take both copies. */
 const BACKUP_EVERY = 4;
+const DEFAULT_READ_RETRIES = 3;
+const DEFAULT_RETRY_DELAY_MS = 120;
 
 export type ImportError = LoadError | 'storage';
+export type LoadStatus = 'loaded' | 'empty' | 'recovered' | 'corrupted' | 'read-failed';
+
+export interface SaveOptions {
+  /** Number of read attempts per slot before treating a read as failed. */
+  readRetries?: number;
+  /** Base delay in ms between read retries. */
+  retryDelayMs?: number;
+}
 
 export interface LoadOutcome {
+  status: LoadStatus;
   source: 'new' | 'main' | 'backup';
-  /** The main save existed but could not be used. */
+  /** The main save existed or failed to read and could not be used directly. */
   recovered: boolean;
+  /** Writes are blocked until existing save state is reliably confirmed or the user authorizes overwriting. */
+  writeProtected: boolean;
   /** The save came from an older version whose run could not continue. */
   migrated: boolean;
   /** The save came from an older version and its run carries on, with new things to discover. */
@@ -21,6 +34,13 @@ export interface LoadOutcome {
   converted: UpgradeConversion | null;
   offline: OfflineReport | null;
 }
+
+type SlotRead =
+  | { state: 'ok'; text: string }
+  | { state: 'empty' }
+  | { state: 'failed' };
+
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 type VersionChange = Pick<LoadOutcome, 'migrated' | 'upgraded' | 'converted'>;
 
@@ -51,7 +71,9 @@ export class SaveManager {
   /** Reports commits to the main slot separately from the less frequent backup. */
   onSave?: (saved: boolean) => void;
   private readonly sim: Simulation;
-  private readonly store: KeyValueStore;
+  private store: KeyValueStore;
+  private readonly readRetries: number;
+  private readonly retryDelayMs: number;
   private timer = AUTOSAVE_SECONDS;
   private saves = 0;
   private writing: Promise<void> = Promise.resolve();
@@ -59,10 +81,32 @@ export class SaveManager {
   private knownRescue: string | null = null;
   private enabled = true;
   private replacing = false;
+  /** Block all destructive/overwriting saves until load() reliably confirms existing save state. */
+  private writeProtected = true;
+  private loadStatus: LoadStatus | 'unloaded' = 'unloaded';
 
-  constructor(sim: Simulation, store: KeyValueStore) {
+  constructor(sim: Simulation, store: KeyValueStore, options: SaveOptions = {}) {
     this.sim = sim;
     this.store = store;
+    this.readRetries = Math.max(1, options.readRetries ?? DEFAULT_READ_RETRIES);
+    this.retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS);
+  }
+
+  get status(): LoadStatus | 'unloaded' {
+    return this.loadStatus;
+  }
+
+  get isWriteProtected(): boolean {
+    return this.writeProtected;
+  }
+
+  /** Explicitly authorizes overwriting unconfirmed or damaged save slots after user confirmation. */
+  authorizeOverwrite(): void {
+    this.writeProtected = false;
+  }
+
+  private canWrite(): boolean {
+    return this.enabled && !this.replacing && !this.writeProtected;
   }
 
   async load(now = Date.now()): Promise<LoadOutcome> {
@@ -73,41 +117,187 @@ export class SaveManager {
     return note && outcome.source !== 'new' && !changed(outcome) ? { ...outcome, ...note } : outcome;
   }
 
-  private async loadSaved(now: number): Promise<LoadOutcome> {
-    let main: string | null = null;
-    let readFailed = false;
-    try {
-      main = await this.store.read('main');
-    } catch {
-      readFailed = true;
-    }
-    const parsedMain = main === null ? null : parseSave(main);
-    // A rescue copy only exists when the last regular save may not have finished.
-    const rescueText = this.store.readRescue();
-    this.knownRescue = rescueText;
-    const rescue = rescueText === null ? null : parseSave(rescueText);
-    if (rescue?.ok && (!parsedMain?.ok || rescue.state.savedAt >= parsedMain.state.savedAt)) {
-      this.sim.load(rescue.state);
-      return { source: 'main', recovered: false, ...versionChange(rescue), offline: this.collectOffline(now) };
-    }
-    if (parsedMain?.ok) {
-      this.sim.load(parsedMain.state);
-      return { source: 'main', recovered: false, ...versionChange(parsedMain), offline: this.collectOffline(now) };
-    }
-    let backup: string | null = null;
-    try {
-      backup = await this.store.read('backup');
-    } catch {
-      readFailed = true;
-    }
-    if (backup !== null) {
-      const parsed = parseSave(backup);
-      if (parsed.ok) {
-        this.sim.load(parsed.state);
-        return { source: 'backup', recovered: main !== null || readFailed, ...versionChange(parsed), offline: this.collectOffline(now) };
+  /** Retries reading saves (optionally with a newly reopened store) without clearing existing slots. */
+  async retryLoad(now = Date.now(), nextStore?: KeyValueStore): Promise<LoadOutcome> {
+    await this.writing;
+    if (nextStore) this.store = nextStore;
+    return this.load(now);
+  }
+
+  private async readSlot(slot: 'main' | 'backup'): Promise<SlotRead> {
+    for (let attempt = 0; attempt < this.readRetries; attempt += 1) {
+      try {
+        const text = await this.store.read(slot);
+        return text === null ? { state: 'empty' } : { state: 'ok', text };
+      } catch {
+        if (attempt + 1 < this.readRetries && this.retryDelayMs > 0) {
+          await wait(this.retryDelayMs * (attempt + 1));
+        }
       }
     }
-    return { source: 'new', recovered: main !== null || readFailed, migrated: false, upgraded: false, converted: null, offline: null };
+    return { state: 'failed' };
+  }
+
+  private async loadSaved(now: number): Promise<LoadOutcome> {
+    if (this.store.primaryUnavailable) {
+      this.knownRescue = null;
+      this.writeProtected = true;
+      this.loadStatus = 'read-failed';
+      return {
+        status: 'read-failed',
+        source: 'new',
+        recovered: true,
+        writeProtected: true,
+        migrated: false,
+        upgraded: false,
+        converted: null,
+        offline: null,
+      };
+    }
+
+    const mainRead = await this.readSlot('main');
+    const parsedMain = mainRead.state === 'ok' ? parseSave(mainRead.text) : null;
+    // A rescue copy only exists when the last regular save may not have finished.
+    const rescueText = this.store.readRescue();
+    const rescue = rescueText === null ? null : parseSave(rescueText);
+
+    // Main slot read failed: we cannot confirm whether main is intact or newer than rescue/backup.
+    // Keep write protection active so no autosave, event save, or exit save can overwrite it.
+    if (mainRead.state === 'failed') {
+      this.knownRescue = null;
+      this.writeProtected = true;
+      this.loadStatus = 'read-failed';
+      if (rescue?.ok) {
+        this.sim.load(rescue.state);
+        return {
+          status: 'read-failed',
+          source: 'main',
+          recovered: true,
+          writeProtected: true,
+          ...versionChange(rescue),
+          offline: this.collectOffline(now),
+        };
+      }
+      const backupRead = await this.readSlot('backup');
+      if (backupRead.state === 'ok') {
+        const parsedBackup = parseSave(backupRead.text);
+        if (parsedBackup.ok) {
+          this.sim.load(parsedBackup.state);
+          return {
+            status: 'read-failed',
+            source: 'backup',
+            recovered: true,
+            writeProtected: true,
+            ...versionChange(parsedBackup),
+            offline: this.collectOffline(now),
+          };
+        }
+      }
+      return {
+        status: 'read-failed',
+        source: 'new',
+        recovered: true,
+        writeProtected: true,
+        migrated: false,
+        upgraded: false,
+        converted: null,
+        offline: null,
+      };
+    }
+
+    // Main slot was reliably read (ok, empty, or corrupted).
+    if (rescue?.ok && (!parsedMain?.ok || rescue.state.savedAt >= parsedMain.state.savedAt)) {
+      this.knownRescue = rescueText;
+      this.writeProtected = false;
+      this.loadStatus = 'loaded';
+      this.sim.load(rescue.state);
+      return {
+        status: 'loaded',
+        source: 'main',
+        recovered: false,
+        writeProtected: false,
+        ...versionChange(rescue),
+        offline: this.collectOffline(now),
+      };
+    }
+    if (parsedMain?.ok) {
+      this.knownRescue = rescueText;
+      this.writeProtected = false;
+      this.loadStatus = 'loaded';
+      this.sim.load(parsedMain.state);
+      return {
+        status: 'loaded',
+        source: 'main',
+        recovered: false,
+        writeProtected: false,
+        ...versionChange(parsedMain),
+        offline: this.collectOffline(now),
+      };
+    }
+
+    const backupRead = await this.readSlot('backup');
+    if (backupRead.state === 'failed') {
+      this.knownRescue = null;
+      this.writeProtected = true;
+      this.loadStatus = 'read-failed';
+      return {
+        status: 'read-failed',
+        source: 'new',
+        recovered: true,
+        writeProtected: true,
+        migrated: false,
+        upgraded: false,
+        converted: null,
+        offline: null,
+      };
+    }
+
+    if (backupRead.state === 'ok') {
+      const parsedBackup = parseSave(backupRead.text);
+      if (parsedBackup.ok) {
+        this.knownRescue = rescueText;
+        this.writeProtected = false;
+        this.loadStatus = 'recovered';
+        this.sim.load(parsedBackup.state);
+        return {
+          status: 'recovered',
+          source: 'backup',
+          recovered: mainRead.state === 'ok',
+          writeProtected: false,
+          ...versionChange(parsedBackup),
+          offline: this.collectOffline(now),
+        };
+      }
+      this.knownRescue = null;
+      this.writeProtected = true;
+      this.loadStatus = 'corrupted';
+      return {
+        status: 'corrupted',
+        source: 'new',
+        recovered: true,
+        writeProtected: true,
+        migrated: false,
+        upgraded: false,
+        converted: null,
+        offline: null,
+      };
+    }
+
+    // Both main and backup were reliably read and neither has a valid save.
+    const hadCorrupted = mainRead.state === 'ok' || rescueText !== null;
+    this.knownRescue = null;
+    this.writeProtected = hadCorrupted;
+    this.loadStatus = hadCorrupted ? 'corrupted' : 'empty';
+    return {
+      status: this.loadStatus,
+      source: 'new',
+      recovered: hadCorrupted,
+      writeProtected: hadCorrupted,
+      migrated: false,
+      upgraded: false,
+      converted: null,
+      offline: null,
+    };
   }
 
   private collectOffline(now: number): OfflineReport | null {
@@ -131,19 +321,20 @@ export class SaveManager {
   }
 
   tick(deltaSeconds: number): void {
+    if (!this.canWrite()) return;
     this.timer -= deltaSeconds;
     if (this.timer <= 0) void this.save();
   }
 
   /** Saves are chained, so a slow write can never finish after a newer one. */
   save(now = Date.now()): Promise<void> {
-    if (this.enabled && !this.replacing) this.enqueue(now);
+    if (this.canWrite()) this.enqueue(now);
     return this.writing;
   }
 
   /** For a page being hidden or closed: the regular save may be cut off, so keep a copy too. */
   saveForExit(now = Date.now()): void {
-    if (!this.enabled || this.replacing) return;
+    if (!this.canWrite()) return;
     this.knownRescue = this.enqueue(now);
     this.store.writeRescue(this.knownRescue);
   }
@@ -185,8 +376,9 @@ export class SaveManager {
    * A reload must only follow a committed main slot. Keep the old backup, block autosave
    * and pagehide from racing the replacement, and let a wipe wait for the same queue.
    */
-  private async replaceForReload(next: GameState): Promise<boolean> {
+  private async replaceForReload(next: GameState, authorized = false): Promise<boolean> {
     if (!this.enabled || this.replacing || this.store.persistent === false) return false;
+    if (!authorized && this.writeProtected) return false;
     this.replacing = true;
     next.savedAt = Date.now();
     const write = this.writing.then(() => this.store.write('main', serializeSave(next)));
@@ -207,14 +399,14 @@ export class SaveManager {
 
   async restartRun(skin?: number): Promise<boolean> {
     const fresh = this.sim.nextRunState(skin);
-    if (!fresh || !await this.replaceForReload(fresh)) return false;
+    if (!fresh || !await this.replaceForReload(fresh, false)) return false;
     return this.sim.restartRun(fresh);
   }
 
   async importText(text: string): Promise<ImportError | null> {
     const parsed = parseSave(text.trim());
     if (!parsed.ok) return parsed.error;
-    if (!await this.replaceForReload(parsed.state)) return 'storage';
+    if (!await this.replaceForReload(parsed.state, true)) return 'storage';
     this.sim.load(parsed.state);
     const change = versionChange(parsed);
     if (changed(change)) reloadNote.write(JSON.stringify(change));

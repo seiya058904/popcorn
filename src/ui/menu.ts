@@ -1,7 +1,7 @@
 import { formatAmount } from '../content/format.ts';
 import { STAGES } from '../content/stages.ts';
 import { SHOW_SPEEDS, type QualityChoice, type Settings } from '../platform/settings.ts';
-import type { ImportError } from '../platform/saves.ts';
+import type { ImportError, LoadOutcome } from '../platform/saves.ts';
 import { migrationResetsRun, parseSave } from '../sim/save.ts';
 import { el, setClass } from './dom.ts';
 import { feedback } from './feedback.ts';
@@ -21,6 +21,8 @@ export interface MenuHost {
   exportSave(): string;
   importSave(text: string): Promise<ImportError | null>;
   wipeSave(): Promise<boolean>;
+  isWriteProtected?(): boolean;
+  retryLoadSave?(): Promise<LoadOutcome>;
   reload(): void;
   unlockAudio(): void;
   /** Hands the screen over to photo mode. */
@@ -52,6 +54,7 @@ const SAVE_WARNINGS = {
   ok: '',
   temporary: '关闭或刷新页面会丢失进度，请下载存档。',
   failed: '自动保存失败，请下载存档。',
+  protected: '旧存档尚未确认，已暂停自动保存以防覆盖。',
 };
 
 /** Preview only. The import still validates the exact text again before writing. */
@@ -77,6 +80,8 @@ export class Menus {
   private playing = false;
   private locked = false;
   private heightAnimation: Animation | null = null;
+  private titleLine: HTMLElement | null = null;
+  private titleStart: HTMLButtonElement | null = null;
 
   constructor(root: HTMLElement, host: MenuHost) {
     this.host = host;
@@ -117,6 +122,12 @@ export class Menus {
     setClass(this.menuButton, 'has-warning', !!this.warning);
     const note = this.panel.querySelector<HTMLElement>('[data-save-note]');
     if (note) note.textContent = this.warning || note.dataset.saveNote!;
+    if (this.titleLine) this.titleLine.textContent = this.warning || '从一粒玉米开始，一路爆到月亮。';
+  }
+
+  refreshTitle(hasProgress: boolean): void {
+    if (this.titleStart) this.titleStart.textContent = hasProgress ? '继续这一锅' : '开锅';
+    if (this.titleLine) this.titleLine.textContent = this.warning || '从一粒玉米开始，一路爆到月亮。';
   }
 
   private saveNote(text: string): void {
@@ -141,8 +152,9 @@ export class Menus {
         const letter = el('span', '', rest, char);
         letter.style.animationDelay = `${0.32 + index * 0.05}s`;
       }
-      el('p', 'title-line', stack, this.warning || '从一粒玉米开始，一路爆到月亮。');
+      this.titleLine = el('p', 'title-line', stack, this.warning || '从一粒玉米开始，一路爆到月亮。');
       const start = el('button', 'btn is-large title-start', stack, hasProgress ? '继续这一锅' : '开锅');
+      this.titleStart = start;
       start.dataset.action = 'start';
       const row = el('div', 'title-row', stack);
       pressable(el('button', 'btn is-glass', row, '设置'), { action: () => this.showSettings(false) });
@@ -180,7 +192,11 @@ export class Menus {
             ],
             { duration: 360, easing: 'cubic-bezier(0.4, 0, 0.6, 1)', fill: 'forwards' },
           );
-          out.onfinish = () => title.remove();
+          out.onfinish = () => {
+            this.titleLine = null;
+            this.titleStart = null;
+            title.remove();
+          };
           resolve();
         },
       });
@@ -475,6 +491,23 @@ export class Menus {
         });
       });
       importButton.dataset.action = 'import';
+      if (this.host.isWriteProtected?.() && this.host.retryLoadSave) {
+        const retryButton = add('重新读取', true, () => {
+          busy(true);
+          say('正在重新读取存档…');
+          void this.host.retryLoadSave!().then((outcome) => {
+            busy(false);
+            if (!outcome.writeProtected) {
+              retryButton.remove();
+              say(outcome.source === 'new' ? '已确认无旧存档，自动保存已恢复。' : '存档已重新读取，自动保存已恢复。');
+            } else {
+              say(outcome.status === 'corrupted' ? '存档已损坏且无可用备份，自动保存仍处于保护状态。' : '仍然无法读取原存档，已继续暂停自动保存以防覆盖。');
+              feedback.deny();
+            }
+          });
+        });
+        retryButton.dataset.action = 'retry-save';
+      }
       // The one thing here that cannot be undone sits apart, in red, and has to be held.
       const danger = el('div', 'menu-danger', this.panel);
       const wipe = el('button', 'btn is-quiet is-danger is-hold', danger, '按住清空存档');

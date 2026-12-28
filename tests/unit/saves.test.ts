@@ -12,7 +12,13 @@ const T0 = 1_800_000_000_000;
 
 function session(store: KeyValueStore): { sim: Simulation; saves: SaveManager } {
   const sim = new Simulation(new EventBus<GameEvents>());
-  return { sim, saves: new SaveManager(sim, store) };
+  return { sim, saves: new SaveManager(sim, store, { retryDelayMs: 0 }) };
+}
+
+async function startedSession(store: KeyValueStore, now = T0): Promise<{ sim: Simulation; saves: SaveManager }> {
+  const created = session(store);
+  await created.saves.load(now);
+  return created;
 }
 
 /** A store whose regular writes never land, like a page killed mid-save. */
@@ -35,10 +41,10 @@ function diskStore(store: KeyValueStore): KeyValueStore {
 describe('saving as the page goes away', () => {
   it('keeps progress even if the regular write never finishes', async () => {
     const store = memoryStore();
-    const first = session(store);
+    const first = await startedSession(store);
     first.sim.state.popcorn = 10;
     await first.saves.save(T0);
-    const leaving = session(dyingStore(store));
+    const leaving = await startedSession(dyingStore(store));
     leaving.sim.state.popcorn = 99;
     leaving.saves.saveForExit(T0 + 1000);
     const next = session(store);
@@ -48,7 +54,7 @@ describe('saving as the page goes away', () => {
 
   it('drops the copy once the regular save has landed', async () => {
     const store = memoryStore();
-    const { sim, saves } = session(store);
+    const { sim, saves } = await startedSession(store);
     sim.state.popcorn = 5;
     saves.saveForExit(T0);
     expect(store.readRescue()).not.toBeNull();
@@ -58,11 +64,11 @@ describe('saving as the page goes away', () => {
 
   it('ignores a copy older than the main save', async () => {
     const store = memoryStore();
-    const old = session(store);
+    const old = await startedSession(store);
     old.sim.state.popcorn = 1;
     old.saves.saveForExit(T0);
     const stale = store.readRescue()!;
-    const current = session(store);
+    const current = await startedSession(store);
     current.sim.state.popcorn = 50;
     await current.saves.save(T0 + 5000);
     store.writeRescue(stale);
@@ -73,7 +79,7 @@ describe('saving as the page goes away', () => {
 
   it('retires the previous exit copy when a recovered run is saved after a clock rollback', async () => {
     const store = memoryStore();
-    const old = session(dyingStore(store));
+    const old = await startedSession(dyingStore(store));
     old.sim.state.owned[0] = 1;
     old.saves.saveForExit(T0);
     const resumed = session(store);
@@ -89,8 +95,8 @@ describe('saving as the page goes away', () => {
 
   it.each(['before', 'during'])('a save cannot retire another session’s emergency copy made %s the write', async (when) => {
     const store = memoryStore();
-    const first = session(store);
-    const latest = session(dyingStore(store));
+    const first = await startedSession(store);
+    const latest = await startedSession(dyingStore(store));
     latest.sim.state.owned[0] = 3;
     if (when === 'before') latest.saves.saveForExit(T0 + 1);
     const write = first.saves.save(T0);
@@ -109,7 +115,7 @@ describe('saving as the page goes away', () => {
     await store.write('main', 'broken');
     await store.write('backup', serializeSave(last));
     const { sim, saves } = session(store);
-    expect(await saves.load()).toMatchObject({ source: 'backup', recovered: true });
+    expect(await saves.load()).toMatchObject({ status: 'recovered', source: 'backup', recovered: true, writeProtected: false });
     sim.step(1 / 60);
     expect(sim.state.ended).toBe(true);
     expect(sim.state.legacy.achievements).toContain('moon');
@@ -129,7 +135,7 @@ describe('saving as the page goes away', () => {
 
   it('never turns incomplete or overflowing input into an accepted replacement', async () => {
     const store = memoryStore();
-    const { sim, saves } = session(diskStore(store));
+    const { sim, saves } = await startedSession(diskStore(store));
     sim.state.popcorn = 42;
     await saves.save(T0);
     const before = await store.read('main');
@@ -156,20 +162,21 @@ describe('saving as the page goes away', () => {
     const kept = memoryStore();
     await kept.write('main', wrap(v3));
     const carried = session(kept);
-    expect(await carried.saves.load(T0)).toMatchObject({ source: 'main', migrated: false, upgraded: true, converted: { rungs: 0, refunded: 0 } });
+    expect(await carried.saves.load(T0)).toMatchObject({ status: 'loaded', source: 'main', migrated: false, upgraded: true, converted: { rungs: 0, refunded: 0 } });
     expect(carried.sim.state.owned[0]).toBe(5);
 
     const reset = memoryStore();
     await reset.write('main', wrap({ ...v3, version: 2 }));
-    expect(await session(reset).saves.load(T0)).toMatchObject({ migrated: true, upgraded: false, converted: null });
+    expect(await session(reset).saves.load(T0)).toMatchObject({ status: 'loaded', migrated: true, upgraded: false, converted: null });
 
     const current = memoryStore();
-    await session(current).saves.save(T0);
-    expect(await session(current).saves.load(T0)).toMatchObject({ migrated: false, upgraded: false, converted: null });
+    const fresh = await startedSession(current);
+    await fresh.saves.save(T0);
+    expect(await session(current).saves.load(T0)).toMatchObject({ status: 'loaded', migrated: false, upgraded: false, converted: null });
   });
 
   it('after a stall, pays only for the time the game was not running, not again for what it already played', async () => {
-    const { sim, saves } = session(memoryStore());
+    const { sim, saves } = await startedSession(memoryStore());
     sim.state.owned[0] = 40;
     sim.invalidate();
     await saves.save(T0);
@@ -188,7 +195,7 @@ describe('saving as the page goes away', () => {
       ...dyingStore(store),
       write: (slot, value) => fail ? Promise.reject(new Error('quota')) : store.write(slot, value),
     };
-    const { sim, saves } = session(disk);
+    const { sim, saves } = await startedSession(disk);
     sim.state.popcorn = 42;
     sim.state.ended = true;
     const original = sim.state;
@@ -214,7 +221,7 @@ describe('saving as the page goes away', () => {
 
   it('commits the chosen enamel and the next run in one save', async () => {
     const store = memoryStore();
-    const { sim, saves } = session(diskStore(store));
+    const { sim, saves } = await startedSession(diskStore(store));
     sim.state.ended = true;
     sim.state.legacy.runs = 2;
     sim.state.legacy.potSkin = 2;
@@ -228,7 +235,7 @@ describe('saving as the page goes away', () => {
 
   it.each(['restart', 'import'])('preserves the committed %s until a slow navigation finishes', async (kind) => {
     const store = memoryStore();
-    const { sim, saves } = session(diskStore(store));
+    const { sim, saves } = await startedSession(diskStore(store));
     if (kind === 'restart') {
       sim.state.ended = true;
       expect(await saves.restartRun()).toBe(true);
@@ -245,7 +252,7 @@ describe('saving as the page goes away', () => {
   });
 
   it('never reloads on a volatile store or carries a held cannon across saves', async () => {
-    const { sim, saves } = session(memoryStore());
+    const { sim, saves } = await startedSession(memoryStore());
     sim.cannonHeld = true;
     const text = saves.exportText();
     expect(await saves.importText(text)).toBe('storage');
@@ -257,7 +264,7 @@ describe('saving as the page goes away', () => {
   it('a failed wipe keeps the exit copy and allows saving again', async () => {
     const store = memoryStore();
     store.clearSaves = async () => { throw new Error('aborted'); };
-    const { sim, saves } = session(diskStore(store));
+    const { sim, saves } = await startedSession(diskStore(store));
     store.writeRescue(saves.exportText());
     expect(await saves.wipe()).toBe(false);
     expect(store.readRescue()).not.toBeNull();
@@ -269,7 +276,7 @@ describe('saving as the page goes away', () => {
   it('a wipe removes the copy too, but keeps settings', async () => {
     const store = memoryStore();
     await store.write('settings', 'keep');
-    const { saves } = session(diskStore(store));
+    const { saves } = await startedSession(diskStore(store));
     saves.saveForExit(T0);
     expect(await saves.wipe()).toBe(true);
     expect(await store.read('main')).toBeNull();
@@ -280,7 +287,7 @@ describe('saving as the page goes away', () => {
     expect(store.readRescue()).toBeNull();
   });
 
-  it('recovers gracefully when storage reads fail on boot', async () => {
+  it('protects writes when storage reads fail on boot instead of silently starting a writable new game', async () => {
     const backing = memoryStore();
     const saved = createState();
     saved.popcorn = 77;
@@ -290,25 +297,43 @@ describe('saving as the page goes away', () => {
       read: (slot) => slot === 'main' ? Promise.reject(new Error('idb abort')) : backing.read(slot),
     };
     const fromBackup = session(flakyMain);
-    expect(await fromBackup.saves.load(T0)).toMatchObject({ source: 'backup', recovered: true });
+    expect(await fromBackup.saves.load(T0)).toMatchObject({
+      status: 'read-failed',
+      source: 'backup',
+      recovered: true,
+      writeProtected: true,
+    });
     expect(fromBackup.sim.state.popcorn).toBe(77);
+    expect(fromBackup.saves.isWriteProtected).toBe(true);
 
-    // If rescue exists while main read throws, rescue still wins.
+    // If rescue exists while main read throws, rescue is loaded read-only so it cannot overwrite an unconfirmed main.
     const rescueState = createState();
     rescueState.popcorn = 123;
     backing.writeRescue(serializeSave(rescueState));
     const fromRescue = session(flakyMain);
-    expect(await fromRescue.saves.load(T0)).toMatchObject({ source: 'main', recovered: false });
+    expect(await fromRescue.saves.load(T0)).toMatchObject({
+      status: 'read-failed',
+      source: 'main',
+      recovered: true,
+      writeProtected: true,
+    });
     expect(fromRescue.sim.state.popcorn).toBe(123);
+    expect(fromRescue.saves.isWriteProtected).toBe(true);
 
-    // If both main and backup fail and there is no rescue, start fresh with recovered notice.
+    // If both main and backup fail and there is no rescue, report read-failed and block writes.
     backing.clearRescue();
     const deadReads: KeyValueStore = {
       ...dyingStore(backing),
       read: () => Promise.reject(new Error('corrupt db')),
     };
     const fresh = session(deadReads);
-    expect(await fresh.saves.load(T0)).toMatchObject({ source: 'new', recovered: true });
+    expect(await fresh.saves.load(T0)).toMatchObject({
+      status: 'read-failed',
+      source: 'new',
+      recovered: true,
+      writeProtected: true,
+    });
+    expect(fresh.saves.isWriteProtected).toBe(true);
   });
 
   it('nextRunState does not alias legacy arrays with the active run', () => {
@@ -321,5 +346,228 @@ describe('saving as the page goes away', () => {
     next.legacy.found.push('egg-cat');
     expect(sim.state.legacy.achievements).toEqual(['moon']);
     expect(sim.state.legacy.found).toEqual(['egg-clock']);
+  });
+});
+
+describe('save overwrite protection and fault injection', () => {
+  it('blocks all write paths before load() reliably confirms existing save state', async () => {
+    const backing = memoryStore();
+    const original = createState();
+    original.popcorn = 8888;
+    original.owned[0] = 9;
+    original.savedAt = T0;
+    const originalMain = serializeSave(original);
+    await backing.write('main', originalMain);
+    await backing.write('backup', originalMain);
+
+    const { sim, saves } = session(diskStore(backing));
+    expect(saves.status).toBe('unloaded');
+    expect(saves.isWriteProtected).toBe(true);
+    sim.state.popcorn = 1;
+    sim.state.ended = true;
+
+    saves.tick(60);
+    await saves.save(T0 + 1000);
+    saves.saveForExit(T0 + 2000);
+    expect(await saves.restartRun()).toBe(false);
+
+    expect(await backing.read('main')).toBe(originalMain);
+    expect(await backing.read('backup')).toBe(originalMain);
+    expect(backing.readRescue()).toBeNull();
+  });
+
+  it('preserves original main and backup saves through transient read failure, subsequent write recovery, and retry', async () => {
+    const backing = memoryStore();
+    const mainState = createState();
+    mainState.popcorn = 5000;
+    mainState.totalEarned = 5000;
+    mainState.owned[0] = 12;
+    mainState.savedAt = T0;
+    const backupState = createState();
+    backupState.popcorn = 3000;
+    backupState.totalEarned = 3000;
+    backupState.owned[0] = 8;
+    backupState.savedAt = T0 - 60_000;
+    const originalMain = serializeSave(mainState);
+    const originalBackup = serializeSave(backupState);
+    await backing.write('main', originalMain);
+    await backing.write('backup', originalBackup);
+
+    let failReads = true;
+    let writeCalls = 0;
+    const flakyStore: KeyValueStore = {
+      read: (slot) => (failReads ? Promise.reject(new Error('transient idb failure')) : backing.read(slot)),
+      write: (slot, text) => {
+        writeCalls += 1;
+        return backing.write(slot, text);
+      },
+      clearSaves: () => backing.clearSaves(),
+      writeRescue: (text) => backing.writeRescue(text),
+      readRescue: () => backing.readRescue(),
+      clearRescue: () => backing.clearRescue(),
+    };
+
+    const { sim, saves } = session(flakyStore);
+    const firstLoad = await saves.load(T0 + 10_000);
+    expect(firstLoad).toMatchObject({
+      status: 'read-failed',
+      source: 'new',
+      recovered: true,
+      writeProtected: true,
+    });
+    expect(saves.isWriteProtected).toBe(true);
+
+    // Storage recovers, and gameplay/timer/event/exit saves are triggered without user overwrite authorization.
+    failReads = false;
+    sim.state.popcorn = 5;
+    sim.state.ended = true;
+    saves.tick(35);
+    await saves.save(T0 + 20_000);
+    saves.saveForExit(T0 + 30_000);
+    expect(await saves.restartRun()).toBe(false);
+
+    // Zero writes occurred; main, backup, and rescue remain completely untouched.
+    expect(writeCalls).toBe(0);
+    expect(await backing.read('main')).toBe(originalMain);
+    expect(await backing.read('backup')).toBe(originalBackup);
+    expect(backing.readRescue()).toBeNull();
+
+    // User retries loading: original save is recovered and write protection is lifted.
+    const retried = await saves.retryLoad(T0 + 40_000);
+    expect(retried).toMatchObject({
+      status: 'loaded',
+      source: 'main',
+      recovered: false,
+      writeProtected: false,
+    });
+    expect(sim.state.owned[0]).toBe(12);
+    expect(sim.state.popcorn).toBeGreaterThanOrEqual(5000);
+    expect(saves.isWriteProtected).toBe(false);
+
+    // Subsequent normal saves work again.
+    sim.state.owned[0] = 13;
+    await saves.save(T0 + 50_000);
+    expect(writeCalls).toBeGreaterThan(0);
+    const reopened = session(backing);
+    await reopened.saves.load(T0 + 50_000);
+    expect(reopened.sim.state.owned[0]).toBe(13);
+  });
+
+  it('never lets a stale rescue or older backup overwrite an unconfirmed newer main save', async () => {
+    const backing = memoryStore();
+    const newerMain = createState();
+    newerMain.popcorn = 9000;
+    newerMain.owned[0] = 15;
+    newerMain.savedAt = T0 + 10_000;
+    const staleRescue = createState();
+    staleRescue.popcorn = 100;
+    staleRescue.owned[0] = 1;
+    staleRescue.savedAt = T0;
+    const originalMain = serializeSave(newerMain);
+    await backing.write('main', originalMain);
+    backing.writeRescue(serializeSave(staleRescue));
+
+    let failMainRead = true;
+    const flakyMain: KeyValueStore = {
+      ...diskStore(backing),
+      read: (slot) => (slot === 'main' && failMainRead ? Promise.reject(new Error('idb abort')) : backing.read(slot)),
+    };
+
+    const { sim, saves } = session(flakyMain);
+    const outcome = await saves.load(T0 + 15_000);
+    expect(outcome).toMatchObject({ status: 'read-failed', source: 'main', writeProtected: true });
+    expect(sim.state.owned[0]).toBe(1);
+
+    failMainRead = false;
+    saves.tick(40);
+    await saves.save(T0 + 20_000);
+    saves.saveForExit(T0 + 25_000);
+    expect(await backing.read('main')).toBe(originalMain);
+
+    const recovered = await saves.retryLoad(T0 + 30_000);
+    expect(recovered).toMatchObject({ status: 'loaded', source: 'main', writeProtected: false });
+    expect(sim.state.owned[0]).toBe(15);
+  });
+
+  it('automatically recovers from brief transient read errors via built-in retries', async () => {
+    const backing = memoryStore();
+    const saved = createState();
+    saved.popcorn = 4321;
+    saved.owned[0] = 6;
+    saved.savedAt = T0;
+    await backing.write('main', serializeSave(saved));
+
+    let attempts = 0;
+    const flakyOnce: KeyValueStore = {
+      ...diskStore(backing),
+      read: (slot) => {
+        if (slot === 'main') {
+          attempts += 1;
+          if (attempts < 3) return Promise.reject(new Error('temporary busy'));
+        }
+        return backing.read(slot);
+      },
+    };
+
+    const { sim, saves } = session(flakyOnce);
+    const outcome = await saves.load(T0);
+    expect(attempts).toBe(3);
+    expect(outcome).toMatchObject({ status: 'loaded', source: 'main', writeProtected: false });
+    expect(sim.state.owned[0]).toBe(6);
+  });
+
+  it('distinguishes confirmed empty, corrupted, and explicit user overwrite authorization', async () => {
+    // 1. Confirmed empty -> writable immediately.
+    const emptyBacking = memoryStore();
+    const emptySession = session(diskStore(emptyBacking));
+    expect(await emptySession.saves.load(T0)).toMatchObject({
+      status: 'empty',
+      source: 'new',
+      recovered: false,
+      writeProtected: false,
+    });
+    emptySession.sim.state.popcorn = 25;
+    await emptySession.saves.save(T0);
+    expect(await emptyBacking.read('main')).not.toBeNull();
+
+    // 2. Corrupted main + corrupted backup -> write-protected until explicit user authorization.
+    const brokenBacking = memoryStore();
+    await brokenBacking.write('main', '{"broken');
+    await brokenBacking.write('backup', '{"also-broken');
+    const brokenSession = session(diskStore(brokenBacking));
+    expect(await brokenSession.saves.load(T0)).toMatchObject({
+      status: 'corrupted',
+      source: 'new',
+      recovered: true,
+      writeProtected: true,
+    });
+    brokenSession.sim.state.popcorn = 10;
+    await brokenSession.saves.save(T0);
+    brokenSession.saves.saveForExit(T0 + 1);
+    expect(await brokenBacking.read('main')).toBe('{"broken');
+    expect(await brokenBacking.read('backup')).toBe('{"also-broken');
+    expect(brokenBacking.readRescue()).toBeNull();
+
+    // After explicit authorization, saving is unlocked.
+    brokenSession.saves.authorizeOverwrite();
+    expect(brokenSession.saves.isWriteProtected).toBe(false);
+    await brokenSession.saves.save(T0 + 2);
+    expect(parseSave((await brokenBacking.read('main'))!)).toMatchObject({ ok: true });
+  });
+
+  it('recovers when retryLoad switches from an unavailable primary store to a reopened persistent store', async () => {
+    const backing = memoryStore();
+    const saved = createState();
+    saved.owned[0] = 11;
+    saved.savedAt = T0;
+    await backing.write('main', serializeSave(saved));
+
+    const unavailable: KeyValueStore = { ...memoryStore(), primaryUnavailable: true };
+    const { sim, saves } = session(unavailable);
+    expect(await saves.load(T0)).toMatchObject({ status: 'read-failed', writeProtected: true });
+
+    const recovered = await saves.retryLoad(T0, diskStore(backing));
+    expect(recovered).toMatchObject({ status: 'loaded', source: 'main', writeProtected: false });
+    expect(sim.state.owned[0]).toBe(11);
   });
 });

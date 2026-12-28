@@ -1,6 +1,6 @@
 {
   "name": "pop-popcorn-overload",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "POP! Popcorn Overload: a 3D toy-miniature incremental game for the web.",
   "type": "module",
