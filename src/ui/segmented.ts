@@ -13,7 +13,7 @@ export class Segmented {
   readonly items: HTMLButtonElement[] = [];
   private index = 0;
 
-  constructor(parent: HTMLElement, className: string, labels: string[], onChange: (index: number, previous: number) => void, decorate?: (button: HTMLButtonElement, label: string) => void) {
+  constructor(parent: HTMLElement, className: string, labels: string[], onChange: (index: number, previous: number) => void, decorate?: (button: HTMLButtonElement, label: string) => void, onReselect?: () => void) {
     this.root = el('div', `seg ${className}`, parent);
     this.root.style.setProperty('--count', String(labels.length));
     this.thumb = el('i', 'seg-thumb', this.root);
@@ -25,7 +25,7 @@ export class Segmented {
         quiet: true,
         scale: 0.94,
         action: () => {
-          if (index === this.index) return;
+          if (index === this.index) return onReselect?.();
           feedback.select();
           const previous = this.index;
           this.select(index);
@@ -45,6 +45,9 @@ export class Segmented {
       stopMotion(this.thumb);
       move();
     }
-    this.items.forEach((item, i) => setClass(item, 'is-active', i === index));
+    this.items.forEach((item, i) => {
+      setClass(item, 'is-active', i === index);
+      item.setAttribute('aria-pressed', String(i === index));
+    });
   }
 }

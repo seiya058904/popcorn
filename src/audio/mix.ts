@@ -40,13 +40,13 @@ export function bedMix(intensity: number): BedMix {
     layers: {
       'layer-crackle': smooth(0.1, 1, x) * 0.62 * (1 - smooth(2.6, 3.8, x) * 0.75),
       'layer-dense': smooth(1.2, 2.4, x) * 0.62 * (1 - smooth(3.8, 5, x) * 0.7),
-      'layer-rain': smooth(2.8, 4, x) * 0.72 * (1 - smooth(5.2, 6.3, x) * 0.45),
+      'layer-rain': smooth(2.8, 4, x) * 0.64 * (1 - smooth(5.2, 6.3, x) * 0.59),
       'layer-hail': smooth(4, 5.2, x) * 0.95 * (1 - smooth(6.2, 7, x) * 0.2),
-      'layer-roar': smooth(5, 6.2, x) * 1.1,
+      'layer-roar': smooth(5, 6.52, x) * 1.04,
       'layer-rumble': smooth(5.6, 7, x) * 1.25,
-      'layer-swell': smooth(6.1, 7.1, x) * 0.95,
+      'layer-swell': smooth(6.1, 7.1, x) * 1.18,
     },
-    music: 1 - smooth(4.5, 7, x) * 0.2,
+    music: 1 - smooth(4.5, 7, x) * 0.085,
     musicBassDb: -7 * smooth(4.5, 6.5, x),
     clickDuck: 0.1 + smooth(3, 7, x) * 0.3,
   };
@@ -80,3 +80,14 @@ export const SPACES: readonly AcousticSpace[] = [
 ];
 
 export const spaceForStage = (stage: number): number => Math.min(Math.max(0, stage), SPACES.length - 1);
+
+/** At high speed, answer the top note with a lower one every few taps.
+ * Avoid a continuous volley of transients at four times their native rate. */
+const CLIMB = [0, 2, 4, 7, 9, 12, 14, 16];
+const RESPONSE = [19, 14, 9, 7, 12, 16, 9, 4];
+
+export function popRate(combo: number): number {
+  const i = Math.floor(Math.max(0, combo - 1) / 3);
+  const pitch = i < CLIMB.length ? CLIMB[i]! : RESPONSE[(i - CLIMB.length) % RESPONSE.length]!;
+  return 2 ** (pitch / 12);
+}

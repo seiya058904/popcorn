@@ -2,7 +2,8 @@ import { IMPACTS, type ImpactLevel } from '../motion/impact.ts';
 import { Rng } from '../motion/rng.ts';
 import { SAMPLE_RATE, synthCrackle, synthPop } from './dsp.ts';
 import { MixGraph, type AudioLevels } from './graph.ts';
-import { BED_LAYERS, bedMix, spaceForStage, SPACES, type BedLayer } from './mix.ts';
+import { BED_LAYERS, bedMix, popRate, spaceForStage, SPACES, type BedLayer } from './mix.ts';
+import { Duet, SOLOISTS, type Answer } from './ensemble.ts';
 import { MUSIC_HOME, MUSIC_WORLD } from './music.ts';
 
 export type { AudioLevels } from './graph.ts';
@@ -12,8 +13,8 @@ const CRACKLE_VARIATIONS = 5;
 const MAX_VOICES = 12;
 /** Background noises stop here, so they can never take a voice from a click. */
 const MAX_BACKGROUND_VOICES = 7;
-/** Combo pitch climbs a major pentatonic, so fast clicking stays musical. */
-const COMBO_SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+/** The shortest of the bed's crossfades lasts 0.4s. Do not enqueue ten AudioParam events per frame. */
+const MIX_STEP = 0.05;
 const MACHINE_VOLUME = 0.72;
 /** Seconds between two plays of the same interface sound. */
 const UI_MIN_GAP = 0.03;
@@ -49,6 +50,10 @@ export class AudioEngine {
   private activeTrack = '';
   private wantedSpace = 0;
   private lead = 0;
+  private duet = new Duet();
+  private lastMix = -1;
+  private ambience = 9;
+  private quiet = false;
   private clickDuck = 0.1;
   private readonly rng = new Rng(31);
   private lastPop = -1;
@@ -86,7 +91,7 @@ export class AudioEngine {
 
   private toBuffer(samples: Float32Array): AudioBuffer {
     const buffer = this.context!.createBuffer(1, samples.length, SAMPLE_RATE);
-    buffer.copyToChannel(new Float32Array(samples), 0);
+    buffer.getChannelData(0).set(samples);
     return buffer;
   }
 
@@ -125,6 +130,8 @@ export class AudioEngine {
   /** Moves the sound into the room of the given stage. */
   setSpace(stage: number): void {
     this.wantedSpace = spaceForStage(stage);
+    this.ambience = (this.context?.currentTime ?? 0) + this.rng.range(7, 15);
+    this.duet = new Duet();
     this.graph?.setSpace(this.wantedSpace);
     this.prepareNextSpace();
   }
@@ -161,6 +168,7 @@ export class AudioEngine {
       if (key !== name) value.lead.gain.gain.setTargetAtTime(0, now, 0.5);
     }
     this.activeTrack = name;
+    this.duet = new Duet();
   }
 
   /** Where the playing piece is within its beat, 0 to 1, or null before any music plays. */
@@ -168,7 +176,7 @@ export class AudioEngine {
     const context = this.context;
     const track = this.tracks.get(this.activeTrack);
     if (!context || !track) return null;
-    const beats = (context.currentTime - track.started) / track.beat;
+    const beats = ((context.currentTime - track.started) % track.bed.source.buffer!.duration) / track.beat;
     return beats < 0 ? 0 : beats % 1;
   }
   // Continuous state --------------------------------------------------------------------
@@ -177,13 +185,42 @@ export class AudioEngine {
   update(intensity: number, activity: number): void {
     const { context, graph } = this;
     if (!context || !graph) return;
+    const now = context.currentTime;
+    if (now - this.lastMix < MIX_STEP) return;
+    const dt = this.lastMix < 0 ? MIX_STEP : now - this.lastMix;
+    this.lastMix = now;
     const mix = bedMix(intensity);
     this.clickDuck = mix.clickDuck;
     graph.setBed(mix);
-    this.lead += (activity - this.lead) * 0.02;
+    this.lead += (activity - this.lead) * (1 - Math.exp(-1.2 * dt));
     const track = this.tracks.get(this.activeTrack);
-    track?.lead.gain.gain.setTargetAtTime(0.35 + 0.65 * Math.min(1, this.lead), context.currentTime, 0.6);
+    if (track) track.lead.gain.gain.setTargetAtTime(0.35 + 0.65 * Math.min(1, this.lead), now, 0.6);
+    if (this.ducked || this.quiet) return;
+    if (track && this.levels.music > 0) {
+      const score = this.activeTrack === 'home' ? MUSIC_HOME : MUSIC_WORLD;
+      this.duet.step(score, this.wantedSpace, now - track.started, track.bed.source.buffer!.duration, this.playAnswer);
+    }
+    if (now >= this.ambience) {
+      this.ambience = now + this.rng.range(21, 47);
+      const bed = this.bank.get(`ambient-${SPACES[this.wantedSpace]!.name}`);
+      if (bed && this.lead < 0.89) {
+        const side = this.wantedSpace === 1 ? -0.55 : this.rng.sign() * 0.57;
+        this.play(bed, this.rng.range(0.96, 1.04), 0.78, true, graph.lane(side));
+      }
+    }
   }
+
+  private readonly playAnswer = (note: Answer, delay: number): void => {
+    const sound = this.bank.get(`note-${SOLOISTS[this.wantedSpace]}`);
+    if (!sound || !this.context || !this.graph) return;
+    const source = this.context.createBufferSource();
+    source.buffer = sound;
+    source.playbackRate.value = note.rate;
+    const gain = this.context.createGain();
+    gain.gain.value = note.gain * (1 - 0.43 * Math.min(1, this.lead));
+    source.connect(gain).connect(this.graph.music);
+    source.start(this.context.currentTime + delay);
+  };
 
   // One-shots -----------------------------------------------------------------------------
 
@@ -191,8 +228,14 @@ export class AudioEngine {
     const { context, graph } = this;
     if (!context || !graph) return;
     const now = context.currentTime;
-    this.voices = this.voices.filter((voice) => voice.ends > now);
-    if (background && this.voices.filter((voice) => voice.background).length >= MAX_BACKGROUND_VOICES) return;
+    let live = 0, beds = 0;
+    for (const voice of this.voices) {
+      if (voice.ends <= now) continue;
+      if (voice.background) beds++;
+      this.voices[live++] = voice;
+    }
+    this.voices.length = live;
+    if (background && (beds >= MAX_BACKGROUND_VOICES || live >= MAX_VOICES)) return;
     if (this.voices.length >= MAX_VOICES) {
       // Background noises go first; anything the player did stays.
       const index = Math.max(0, this.voices.findIndex((voice) => voice.background));
@@ -210,28 +253,27 @@ export class AudioEngine {
     this.voices.push({ source, gain, ends: now + buffer.duration / rate, background });
   }
 
-  pop(combo: number): void {
+  pop(combo: number, pan = 0): void {
     if (this.pops.length === 0) return;
     let index = this.rng.int(0, POP_VARIATIONS);
     if (index === this.lastPop) index = (index + 1) % POP_VARIATIONS;
     this.lastPop = index;
-    const step = COMBO_SCALE[Math.min(Math.floor(combo / 3), COMBO_SCALE.length - 1)]!;
-    const rate = 2 ** (step / 12) * this.rng.range(0.97, 1.03);
+    const rate = popRate(combo) * this.rng.range(0.964, 1.041);
     this.graph!.duckBed(this.clickDuck);
-    this.play(this.pops[index]!, rate, this.rng.range(0.74, 0.92));
+    this.play(this.pops[index]!, rate, this.rng.range(0.74, 0.92), false, this.graph!.lane(pan));
   }
 
-  crackle(): void {
+  crackle(pan = 0): void {
     if (this.crackles.length === 0) return;
     const buffer = this.crackles[this.rng.int(0, CRACKLE_VARIATIONS)]!;
-    this.play(buffer, this.rng.range(0.85, 1.25), this.rng.range(0.14, 0.26), true);
+    this.play(buffer, this.rng.range(0.85, 1.25), this.rng.range(0.14, 0.26), true, this.graph!.lane(pan));
   }
 
-  effect(name: string, level: ImpactLevel = 'small', rate = 1): void {
+  effect(name: string, level: ImpactLevel = 'small', rate = 1, pan = 0): void {
     const buffer = this.bank.get(name);
     if (!buffer) return;
     if (IMPACT_DUCK[level] > 0) this.graph!.duckBed(IMPACT_DUCK[level]);
-    this.play(buffer, rate, IMPACTS[level].volume);
+    this.play(buffer, rate, IMPACTS[level].volume, false, this.graph!.lane(pan));
   }
 
   /** An interface sound: dry, close, a hair different in pitch each time. */
@@ -246,9 +288,10 @@ export class AudioEngine {
   }
 
   /** A machine at work: never twice at quite the same pitch, and never in the way. */
-  machine(name: string): void {
+  machine(name: string, pan = 0): void {
     const buffer = this.bank.get(name);
-    if (buffer) this.play(buffer, this.rng.range(0.95, 1.05), MACHINE_VOLUME, true);
+    // A purchase's entrance takes precedence over the quieter perpetual production sounds.
+    if (buffer) this.play(buffer, this.rng.range(0.95, 1.05), MACHINE_VOLUME, !name.startsWith('arrive-'), this.graph!.lane(pan));
   }
 
   setCharge(charge: number, charging: boolean): void {
@@ -269,6 +312,7 @@ export class AudioEngine {
   }
 
   setPaused(paused: boolean): void {
+    this.quiet = paused;
     if (paused) this.setCharge(0, false);
     if (!this.context || !this.graph) return;
     if (!paused) this.resume();

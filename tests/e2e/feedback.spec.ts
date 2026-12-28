@@ -80,6 +80,72 @@ test('each combo tier lights the marquee in its own color, and stepping up strea
   await expect(page.locator('.flyin-crumb')).toHaveCount(0, { timeout: 5000 });
 });
 
+test('a golden burst streams into the rim without covering either row of numbers', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto('/?play=1&capture=1');
+  await ready(page);
+  const result = await qa(page, (api) => {
+    api.advance(0.5);
+    Object.assign(api.game.sim.derived, { goldenChance: 1 });
+    api.click(422, 185);
+    const bottom = document.querySelector('.marquee')!.getBoundingClientRect().bottom;
+    let seen = 0, highest = innerHeight;
+    for (let i = 0; i < 15; ++i) {
+      api.advance(0.1);
+      for (const node of document.querySelectorAll<HTMLElement>('.flyin-crumb')) {
+        if (Number(node.style.opacity) < 0.1) continue;
+        const rect = node.getBoundingClientRect();
+        highest = Math.min(highest, rect.y + rect.height / 2);
+        seen++;
+      }
+    }
+    return { clearance: highest - bottom, seen, remaining: document.querySelectorAll('.flyin-crumb').length };
+  });
+  expect(result.seen).toBeGreaterThan(5);
+  expect(result.clearance).toBeGreaterThanOrEqual(0);
+  expect(result.remaining).toBe(0);
+});
+
+test('rapid gains reuse their flight and stay readable in reduced motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  const result = await qa(page, (api) => {
+    const labels = [...document.querySelectorAll<HTMLElement>('.float')];
+    const show = () => api.game.hud.floatGain(420, 380, 14);
+    labels.forEach(show);
+    const first = labels[0]!.getAnimations()[0]!;
+    const frames = (first.effect as KeyframeEffect).getKeyframes();
+    first.finish();
+    show();
+    return {
+      reused: first === labels[0]!.getAnimations()[0],
+      columns: new Set(labels.map((el) => el.style.translate)).size,
+      poses: new Set(frames.map((frame) => frame.transform)).size,
+      label: labels[0]!.textContent,
+    };
+  });
+  expect(result).toEqual({ reused: true, columns: 3, poses: 1, label: '+14' });
+});
+
+test('a saturated fountain cannot leave the counter permanently behind', async ({ page }) => {
+  await page.goto('/?capture=1');
+  await ready(page);
+  const result = await qa(page, (api) => {
+    api.advance(0.75);
+    const { world, sim } = api.game;
+    const director = world.current!.director!;
+    for (let i = 0; i < 360; i++) director.launch(0, 2, 0, { silent: true });
+    const before = sim.state.popcorn;
+    const expected = sim.clickValue * 32;
+    for (let i = 0; i < 32; i++) api.click(500, 360);
+    const paid = sim.state.popcorn - before;
+    api.advance(2);
+    return { paid, expected, pending: world.pendingGain };
+  });
+  expect(result.paid).toBeCloseTo(result.expected);
+  expect(result.pending).toBe(0);
+});
+
 test('the machine under the pointer glows warm round its edges, and lets go when the pointer leaves', async ({ page }) => {
   await open(page);
   await qa(page, (api) => {

@@ -139,7 +139,9 @@ try {
       const load = (path: string): Promise<Record<string, never>> => import(/* @vite-ignore */ path);
       const { SOUND_RECIPES: recipes } = (await load('/src/audio/bank.ts')) as unknown as typeof import('../src/audio/bank.ts');
       const { MixGraph } = (await load('/src/audio/graph.ts')) as unknown as typeof import('../src/audio/graph.ts');
-      const { BED_LAYERS, bedMix } = (await load('/src/audio/mix.ts')) as unknown as typeof import('../src/audio/mix.ts');
+      const { BED_LAYERS, bedMix, popRate } = (await load('/src/audio/mix.ts')) as unknown as typeof import('../src/audio/mix.ts');
+      const { MUSIC_HOME, MUSIC_WORLD } = (await load('/src/audio/music.ts')) as unknown as typeof import('../src/audio/music.ts');
+      const { SOLOISTS, answer } = (await load('/src/audio/ensemble.ts')) as unknown as typeof import('../src/audio/ensemble.ts');
       const { synthPop: pop } = (await load('/src/audio/dsp.ts')) as unknown as typeof import('../src/audio/dsp.ts');
       const samples = new Map<string, Float32Array>();
       const sound = (name: string): Float32Array => {
@@ -152,7 +154,6 @@ try {
       };
       const pops = Array.from({ length: 8 }, (_, i) => pop(i));
       const levels = { master: 0.85, music: 0.6, effects: 0.9, ui: 0.7 };
-      const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
       const out: Record<string, string[]> = {};
       for (const spec of specs) {
         const context = new OfflineAudioContext(2, Math.floor(spec.seconds * rate), rate);
@@ -180,11 +181,18 @@ try {
         if (spec.track) {
           start(`music-${spec.track}-bed`, graph.music, 0.001, 1, true);
           start(`music-${spec.track}-lead`, graph.music, 0.001, 0.7, true);
+          const score = spec.track === 'home' ? MUSIC_HOME : MUSIC_WORLD;
+          const barLength = 240 / score.bpm;
+          for (let bar = 0; bar * barLength < spec.seconds; bar++) {
+            for (const note of answer(score, spec.stage, bar)) {
+              start(`note-${SOLOISTS[spec.stage]}`, graph.music, 0.001 + bar * barLength + note.at, note.gain * 0.8, false, note.rate);
+            }
+          }
         }
         spec.clicks.forEach((when, index) => {
           const source = context.createBufferSource();
           source.buffer = buffer(pops[index % pops.length]!);
-          source.playbackRate.value = 2 ** (scale[Math.min(Math.floor(index / 3) % 12, scale.length - 1)]! / 12);
+          source.playbackRate.value = popRate(index + 1);
           const gain = context.createGain();
           gain.gain.value = 0.83;
           source.connect(gain).connect(graph.sfx);
@@ -241,7 +249,7 @@ try {
         for (let i = 0; i < (seconds - 0.5) * 10; i += 1) {
           const count = i + 1;
           at(0.5 + i / 10, () => {
-            engine.pop(count);
+            engine.pop(count, 0.75 * Math.sin(i * 0.57));
             const tier = COMBO_TIERS.filter((step) => count >= step).length;
             if ((COMBO_TIERS as readonly number[]).includes(count)) engine.effect('combo', tier >= 3 ? 'medium' : 'small', COMBO_PITCH[tier - 1]);
           });
@@ -249,7 +257,8 @@ try {
         // Machines popping by themselves: far more crackle than the engine will ever voice.
         for (let t = 0.2; t < seconds; t += 1 / 60) at(t, () => engine.crackle());
         const machines = ['work-volcano', 'work-typhoon', 'work-train', 'orbital-zap', 'airship-drop', 'work-factory', 'truck-horn', 'ding'];
-        for (let i = 0; i < seconds * 8; i += 1) at(0.3 + i / 8, () => engine.machine(machines[i % machines.length]!));
+        for (let i = 0; i < seconds * 8; i += 1) at(0.3 + i / 8, () => engine.machine(machines[i % machines.length]!, i % 2 ? -0.65 : 0.86));
+        at(5.43, () => engine.effect('postbird', 'small', 1, -0.74));
         // A green-zone shot every two seconds, charged for most of a second first.
         for (let shot = 1; shot < seconds; shot += 2) {
           for (let c = 0; c <= 10; c += 1) at(shot - 0.9 + c * 0.08, () => engine.setCharge(c / 10, true));
@@ -293,6 +302,36 @@ try {
       { rate: SAMPLE_RATE, ...FINALE },
     ),
   );
+  const routes = await page.evaluate(async () => {
+    const path = '/src/audio/graph.ts';
+    const { MixGraph } = await import(/* @vite-ignore */ path) as typeof import('../src/audio/graph.ts');
+    const check = async (pan: number | null): Promise<number[]> => {
+      const context = new OfflineAudioContext(2, 44100, 44100);
+      const graph = new MixGraph(context);
+      graph.setSpace(2, 0.01);
+      graph.applyLevels({ master: 1, music: 0, effects: pan == null ? 0 : 1, ui: 0 }, false);
+      const probe = context.createBuffer(1, 4096, 44100);
+      const data = probe.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.sin(i * 0.099) * 0.61;
+      if (pan == null) {
+        graph.startBedLayer('layer-dense', probe, 0.49);
+        const mixPath = '/src/audio/mix.ts';
+        const { bedMix } = await import(/* @vite-ignore */ mixPath) as typeof import('../src/audio/mix.ts');
+        graph.setBed(bedMix(2.4), 0, 0.016);
+      } else {
+        const source = context.createBufferSource();
+        source.buffer = probe;
+        source.connect(graph.lane(pan));
+        source.start(0.4);
+      }
+      const result = await context.startRendering();
+      return [0, 1].map(ch => Math.sqrt(result.getChannelData(ch).reduce((total, x) => total + x * x, 0) / result.length));
+    };
+    return { silent: await check(null), left: await check(-0.95), right: await check(0.95) };
+  });
+  console.log('Mixer routes (RMS)', routes);
+  if (Math.max(...routes.silent) > 1e-6) throw new Error('Muted bed reaches the room');
+  if (!(routes.left[0]! > routes.left[1]! * 1.5 && routes.right[1]! > routes.right[0]! * 1.5)) throw new Error('Panned sound does not follow the image');
   for (const [name, channels] of Object.entries(encoded)) {
     rendered.set(
       name,

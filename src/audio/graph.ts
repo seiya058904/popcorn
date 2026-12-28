@@ -59,6 +59,8 @@ export class MixGraph {
   private readonly musicTrim: GainNode;
   private readonly musicBass: BiquadFilterNode;
   private readonly roomSend: GainNode;
+  /** Seven stable image positions, shared by the many brief voices of a burst. */
+  private readonly lanes = new Map<number, StereoPannerNode>();
   private readonly bed = new Map<BedLayer, BedVoice>();
   private readonly spaces = new Map<number, Space>();
   private activeSpace = -1;
@@ -92,21 +94,35 @@ export class MixGraph {
     this.musicTrim.connect(this.roomSend);
     const bedTrim = context.createGain();
     bedTrim.gain.value = BED_TRIM;
-    this.bedDuck.connect(bedTrim).connect(this.bedBus).connect(this.world);
+    this.bedDuck.connect(this.bedBus).connect(bedTrim).connect(this.world);
     const bedRoom = context.createGain();
     bedRoom.gain.value = BED_ROOM_SEND;
-    this.bedDuck.connect(bedRoom).connect(this.roomSend);
+    this.bedBus.connect(bedRoom).connect(this.roomSend);
     const outputTrim = context.createGain();
     outputTrim.gain.value = OUTPUT_TRIM;
     this.master.connect(compressor).connect(outputTrim).connect(softCeiling(context)).connect(context.destination);
+  }
+
+  /** Horizontal screen position, -1 to 1. Keep both ears audible at the edges. */
+  lane(x: number): AudioNode {
+    const key = Math.round(Math.max(-1, Math.min(1, x)) * 3);
+    if (!key) return this.sfx;
+    let panner = this.lanes.get(key);
+    if (!panner) {
+      panner = this.context.createStereoPanner();
+      panner.pan.value = key * 0.19;
+      panner.connect(this.sfx);
+      this.lanes.set(key, panner);
+    }
+    return panner;
   }
 
   applyLevels(levels: AudioLevels, musicDucked: boolean, time = this.context.currentTime): void {
     this.master.gain.setTargetAtTime(levels.master, time, 0.02);
     this.sfx.gain.setTargetAtTime(levels.effects, time, 0.02);
     this.ui.gain.setTargetAtTime(levels.ui, time, 0.02);
-    this.bedBus.gain.setTargetAtTime(levels.effects, time, 0.02);
-    if (!musicDucked) this.music.gain.setTargetAtTime(levels.music, time, 0.02);
+    this.bedBus.gain.setTargetAtTime(musicDucked ? 0 : levels.effects, time, 0.02);
+    this.music.gain.setTargetAtTime(musicDucked ? 0 : levels.music, time, 0.02);
   }
 
   /** Smoothly quiets world audio while paused without silencing live settings/menu UI sounds. */
@@ -117,8 +133,8 @@ export class MixGraph {
   /** Everything but the effects drops away, for the held breath before a blast. */
   silence(silent: boolean, levels: AudioLevels): void {
     const now = this.context.currentTime;
-    this.music.gain.setTargetAtTime(silent ? 0.0001 : levels.music, now, silent ? 0.025 : 0.35);
-    this.bedBus.gain.setTargetAtTime(silent ? 0.0001 : levels.effects, now, silent ? 0.025 : 0.25);
+    this.music.gain.setTargetAtTime(silent ? 0 : levels.music, now, silent ? 0.025 : 0.35);
+    this.bedBus.gain.setTargetAtTime(silent ? 0 : levels.effects, now, silent ? 0.025 : 0.25);
   }
 
   /** One mono recording played twice, half a loop apart and panned apart, makes a wide bed for free. */

@@ -8,7 +8,8 @@ import { SpriteKind, type Sprites } from './fx/sprites.ts';
 import { ToyRig } from './geometry/rig.ts';
 import type { PopDirector } from './popcorn/director.ts';
 import type { HeroCannonPose } from './scenes/types.ts';
-import { cannonCap, cannonDrum, cannonFrame } from './units.ts';
+import { needle } from './machines/common.ts';
+import { brazier, CANNON_DIAL, CANNON_DIAL_SIZE, cannonCap, cannonDrum, cannonFrame } from './machines/home.ts';
 
 const TILT = 0.5;
 const flashColor = new THREE.Color(2.6, 1.9, 1);
@@ -25,6 +26,8 @@ export class HeroCannon {
   private readonly pivot = new THREE.Group();
   private readonly drum: THREE.Group;
   private readonly cap: THREE.Group;
+  private readonly gauge: THREE.Group;
+  private readonly flame: THREE.Group;
   private readonly sprites: Sprites;
   private readonly director: PopDirector;
   private readonly rng: Rng;
@@ -52,6 +55,11 @@ export class HeroCannon {
     // Frame, drum and cap move separately but are drawn together.
     const rig = new ToyRig();
     rig.part(this.group, cannonFrame());
+    this.gauge = rig.part(this.group, needle(), { shadow: false, ink: false });
+    this.gauge.position.set(...CANNON_DIAL);
+    this.gauge.scale.setScalar(CANNON_DIAL_SIZE);
+    this.flame = rig.part(this.group, brazier(), { shadow: false, ink: false });
+    this.flame.position.y = 0.43;
     this.pivot.position.y = 1.42;
     this.pivot.rotation.z = TILT;
     this.group.add(this.pivot);
@@ -163,6 +171,9 @@ export class HeroCannon {
     this.spin += this.spinSpeed * dt;
     this.drum.rotation.x = this.spin;
     const recoil = this.recoil.update(dt);
+    this.gauge.rotation.z = (0.5 - c) * 4.08 - recoil * 1.03 + Math.sin(this.time * 51) * c * 0.047;
+    this.flame.scale.y = (cooling ? 0.19 : 0.48 + c * 0.93) + Math.sin(this.time * 26) * 0.086;
+    this.flame.rotation.z = Math.sin(this.time * 21) * 0.107;
     const tremble = this.charging ? c * c * 0.03 : 0;
     this.pivot.position.set(-recoil * 0.1 + Math.sin(this.time * 83) * tremble, 1.42 + Math.cos(this.time * 71) * tremble, Math.sin(this.time * 67) * tremble);
     this.pivot.rotation.z = TILT + recoil * 0.05;

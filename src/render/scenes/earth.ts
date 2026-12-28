@@ -1,10 +1,14 @@
 import * as THREE from 'three';
+import { Postbird } from './postbird.ts';
+import { ovenGlove } from './oven.ts';
+import { nimbus, weatherStation } from './orbit.ts';
+import { endingCamera, FINALE_END, GRAB_AT, HAND_IN, HEAT_START, PLANET_RADIUS, POP_AT } from './ending.ts';
 import { clamp01, easeInOutCubic, easeOutBack, easeOutCubic, lerp, Spring } from '../../motion/ease.ts';
 import type { Stage } from '../core/stage.ts';
 import { PopcornSnow } from '../fx/snow.ts';
 import { SpriteKind } from '../fx/sprites.ts';
 import { addLightBeam } from '../fx/beam.ts';
-import { addToy, at, Kit, P, Pattern, smoothLatheSeam } from '../geometry/kit.ts';
+import { addToy, at, Kit, P, smoothLatheSeam } from '../geometry/kit.ts';
 import { crest } from '../geometry/insignia.ts';
 import { M } from '../machines/common.ts';
 import { globals, lightGroup } from '../core/globals.ts';
@@ -12,6 +16,7 @@ import { GLSL_LIGHT_PARS, GLSL_UTIL } from '../materials/glsl.ts';
 import { POPCORN_SHADING, popcornUniforms } from '../materials/popcorn.ts';
 import { toyMaterials } from '../materials/toy.ts';
 import { PieceBatches } from '../popcorn/batches.ts';
+import { seedDrifts } from '../popcorn/drifts.ts';
 import type { PileShape } from '../popcorn/pile.ts';
 import { planetRingPath, planetUp } from './paths.ts';
 import { Cues, gag, Pulse, Wobble, type EggSpot } from './eggs.ts';
@@ -19,7 +24,7 @@ import { NEON_PINK, neonPop, SetPieces, toyFigure } from './pieces.ts';
 import { LightBank, storyWeights } from './story.ts';
 import type { FinalePlan, SceneContext, SceneBuild, SceneSpec, UnitSlot } from './types.ts';
 
-const R = 34;
+const R = PLANET_RADIUS;
 const K = 3.5;
 const CRATER = { floorY: 2.4, rimY: 5.2, innerR: 4.6, outerR: 5.5, skirtR: 13 };
 const MOON_R = 12.5;
@@ -28,7 +33,7 @@ const MOON_R = 12.5;
  * planet's lower right limb, a cloud above its left side.
  */
 const SATELLITE_AT = new THREE.Vector3(25, -11, 38);
-const CLOUD_AT = new THREE.Vector3(-16, 9, 16);
+const CLOUD_AT = new THREE.Vector3(-15.12, 8.28, 13.8);
 const shutterColor = new THREE.Color(3, 3, 3);
 const heatColor = new THREE.Color(2.6, 1.1, 0.35);
 const rainColor = new THREE.Color('#fff1cf');
@@ -173,21 +178,21 @@ void main() {
 }
 `;
 
-// Baked once into RGBA8 cubemap: r=ice, g=cityPattern, b=snowEdgeNoise.
+// Baked once into RGBA8. The red channel is a cloud field, sampled in
+// its own rotating coordinate frame. Ice uses the same elevation as snow.
 const planetAuxBakeFragment = /* glsl */ `
 ${cubeBakePars}
 void main() {
   vec3 d = cubeDir(uFace, vNdc);
-  float lat = abs(d.y);
-  float ice = smoothstep(0.86, 0.92, lat + gnoise(d * 7.0) * 0.06);
   vec2 grid = vec2(atan(d.z, d.x) * 6.0, asin(clamp(d.y, -1.0, 1.0)) * 12.0);
-  float big = smoothstep(0.34, 0.1, worley(grid).x);
-  float small = smoothstep(0.16, 0.05, worley(grid * 3.3 + 7.0).x) * 0.55;
+  float big = 1.0 - smoothstep(0.045, 0.193, worley(grid).x);
+  float small = (1.0 - smoothstep(0.028, 0.164, worley(grid * 3.3 + 7.0).x)) * 0.778;
   float cityPattern = max(big, small);
   float snowEdge = fbm(d * 5.0);
-  // Reuse the fourth channel for a fine relief map. It turns with the geography.
   float relief = fbm(d * 38.0 + 11.2);
-  gl_FragColor = vec4(ice, cityPattern, snowEdge, relief);
+  vec3 cloudP = d * vec3(4.2, 6.5, 4.2) + 3.0;
+  float clouds = fbmFine(cloudP + snowEdge * 1.04) + 0.097 * (relief - 0.5);
+  gl_FragColor = vec4(clouds, cityPattern, snowEdge, relief);
 }
 `;
 
@@ -207,15 +212,6 @@ const globeFragment = /* glsl */ `
 uniform float uSnowLine, uSpin, uCities;
 uniform samplerCube tPlanetGeo, tPlanetAux;
 varying vec3 vWorld, vNormal, vDir;
-
-float gnoise(vec3 p) {
-  vec3 i = floor(p), f = fract(p);
-  vec3 u = f * f * (3.0 - 2.0 * f);
-  float a = mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), u.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), u.x), u.y);
-  float b = mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), u.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), u.x), u.y);
-  return mix(a, b, u.z);
-}
-float fbm(vec3 p) { return gnoise(p) * 0.55 + gnoise(p * 2.1 + 3.1) * 0.3 + gnoise(p * 4.3 + 7.7) * 0.15; }
 
 // Screen-space bump from continuous HalfFloat terrain elevation or sea waves.
 vec3 bumpBy(vec3 N, float h) {
@@ -239,7 +235,7 @@ void main() {
   float peaksHeight = geo.g;
   float desertBase = geo.b;
   float meadow = geo.a;
-  float ice = aux.r;
+  float ice = smoothstep(0.856, 0.93, abs(d.y) + aux.b * 0.061);
   float cityPattern = aux.g;
 
   // Sharp runtime coastlines with fwidth anti-aliasing over HalfFloat continuous height.
@@ -270,18 +266,23 @@ void main() {
   grid *= 1.0 - smoothstep(vec2(0.024), vec2(0.09), lineWidth);
   albedo += vec3(0.14, 0.23, 0.28) * max(grid.x, grid.y) * (1.0 - land) * (1.0 - ice);
   albedo *= 1.0 + relief * 0.5 * land;
-  float gloss = mix(0.78, 0.1, max(land, ice));
+  float gloss = mix(0.632, 0.1, max(land, ice));
 
-  vec3 cloudP = d * 3.4 + vec3(uTime * 0.03, 0.0, uTime * 0.018);
-  float cloudShape = fbm(cloudP) + gnoise(cloudP * 3.1) * 0.06 + gnoise(cloudP * 7.3) * 0.025;
-  float cw = fwidth(cloudShape) * 0.5;
-  float cloud = smoothstep(0.56 - cw, 0.665 + cw, cloudShape);
-  // Clouds throw a soft shadow onto the ground beneath them.
-  float cloudShade = smoothstep(0.54, 0.66, fbm(cloudP + uSunDir * 0.12));
-  albedo *= 1.0 - cloudShade * 0.32;
-  vec3 vapor = mix(vec3(0.48, 0.69, 0.88), vec3(1.08, 1.03, 0.94), smoothstep(0.57, 0.69, cloudShape - cloudShade * 0.055));
-  albedo = mix(albedo, vapor, cloud * 0.82);
-  gloss = mix(gloss, 0.08, cloud);
+  // Latitudinal shear carries the clouds east. One extra sample up-sun
+  // supplies the offset shadow, without evaluating 3D noise per pixel.
+  float angle = uSpin * 0.56 + 0.079 * sin(uTime * 0.086 + d.y * 5.4);
+  float cc = cos(angle), sc = sin(angle);
+  vec3 cloudP = vec3(d.x * cc - d.z * sc, d.y, d.x * sc + d.z * cc);
+  float cloudShape = textureCube(tPlanetAux, cloudP).r;
+  float cw = max(fwidth(cloudShape) * 0.5, 0.001);
+  float cloud = smoothstep(0.553 - cw, 0.619 + cw, cloudShape);
+  vec3 sun = vec3(uSunDir.x * c - uSunDir.z * s, uSunDir.y, uSunDir.x * s + uSunDir.z * c);
+  vec3 cloudSun = vec3(sun.x * cc - sun.z * sc, sun.y, sun.x * sc + sun.z * cc);
+  float cloudShade = smoothstep(0.54, 0.64, textureCube(tPlanetAux, cloudP + cloudSun * 0.032).r);
+  albedo *= 1.0 - cloudShade * 0.257;
+  vec3 vapor = mix(vec3(0.337, 0.529, 0.775), vec3(0.939, 0.917, 0.831), smoothstep(0.538, 0.697, cloudShape - cloudShade * 0.061));
+  albedo = mix(albedo, vapor, cloud * 0.76);
+  gloss = mix(gloss, 0.07, cloud);
 
   vec3 N = normalize(vNormal);
   vec3 Ng = N;
@@ -289,13 +290,17 @@ void main() {
   float dist = length(toCam);
   vec3 V = toCam / dist;
   // Relief on land: ranges catch the light on one side and fall into shade on the other.
-  N = bumpBy(N, (height * 1.32 + relief * 0.046) * land * (1.0 - cloud) * (1.0 - ice));
+  N = bumpBy(N, (max(0.0, height - 0.487) * 1.93 + relief * 0.072) * land * (1.0 - cloud) * (1.0 - ice));
   // Small moving waves break the sun's reflection on the sea into a glinting path.
   float wet = smoothstep(0.15, 0.55, dot(Ng, V)) * (1.0 - land) * (1.0 - cloud) * (1.0 - ice);
-  float waves = wet > 0.001 ? gnoise(d * 90.0 + vec3(uTime * 0.25, 0.0, uTime * 0.18)) + gnoise(d * 170.0 - vec3(0.0, uTime * 0.3, 0.0)) * 0.35 : 0.0;
-  N = bumpBy(N, waves * 0.0035 * wet);
+  float waves = textureCube(tPlanetAux, d + vec3(0.023 * sin(uTime * 0.237), 0.0, 0.047 * cos(uTime * 0.192))).a;
+  waves += 0.116 * sin(d.y * 391.0 + d.x * 71.0 + waves * 33.0 - uTime * 2.24);
+  N = bumpBy(N, waves * 0.0096 * wet);
   float shadow = sunShadow(vWorld, N);
   vec3 col = toyLight(albedo, N, V, vWorld, gloss, 1.0, shadow);
+  // Keep the engraved coasts readable where the glossy globe catches the studio lights.
+  float peak = max(max(col.r, col.g), col.b);
+  col *= 0.934 / (1.0 + max(0.0, peak - 0.837) * 0.334);
 
   // Popcorn drifts advance from the pole, breaking up smoothly at their edge with fwidth AA.
   // Edge noise is sampled at unrotated dir0 from tPlanetAux.b, matching original fbm(vDir * 5.0).
@@ -325,17 +330,17 @@ void main() {
     vec3 dFlatV = vec3(0.0, -sig * flat_.y, 1.0) - flat_.y * dir0;
     vec2 slopeXZ = -bestR / max(cell.x, 0.08) * (0.5 * seam) - bestR2 / max(length(bestR2), 0.08) * (0.14 * seam2 * small);
     vec3 Nd = normalize(Ng + (dFlatU * slopeXZ.x + dFlatV * slopeXZ.y) * 0.72);
-    float crease = 0.55 + (1.0 - gap) * 0.25 + (1.0 - puff) * 0.25;
-    vec3 drift = popcornShade(Nd, V, vWorld, sat(crease), 0.0, 1.0, 0.0, shadow, mix(0.08, 0.5, puff));
+    float crease = 0.176 + (1.0 - gap) * 0.276 + (1.0 - puff) * 0.26 + (1.0 - seam2) * 0.159;
+    vec3 drift = popcornShade(Nd, V, vWorld, sat(crease), 0.0, 1.0, 0.0, shadow, mix(0.09, 0.565, puff));
     // Thin cloud over the drifts: full white cloud read as holes torn in the popcorn.
-    col = mix(col, drift, snow * (1.0 - cloud * 0.3));
+    col = mix(col, drift, snow * (1.0 - cloud * 0.085));
   }
 
   // City lights come out on the night side as the planet turns: static pattern pre-baked in tPlanetAux.g.
   if (uCities > 0.0) {
-    float night = smoothstep(0.12, -0.22, dot(Ng, uSunDir));
+    float night = 1.0 - smoothstep(-0.22, 0.12, dot(Ng, uSunDir));
     // The painted light is soft all round; the night side needs to go properly dark to read.
-    col *= 1.0 - 0.62 * smoothstep(0.1, -0.32, dot(Ng, uSunDir)) * uCities;
+    col *= 1.0 - 0.59 * (1.0 - smoothstep(-0.32, 0.1, dot(Ng, uSunDir))) * uCities;
     // Under the popcorn the lights still glow, softened, as if through snow.
     float city = cityPattern * inland * (1.0 - ice) * (1.0 - snow * 0.55) * (1.0 - cloud * 0.75);
     if (city > 0.001) {
@@ -449,32 +454,109 @@ function* craterGeometry(): Generator<void, THREE.BufferGeometry, void> {
   return kit.build();
 }
 
+const impacts = [
+  [0.28, 0.32, 0.27], [-0.34, -0.14, 0.205], [0.16, -0.46, 0.146], [0.59, -0.13, 0.12],
+  [-0.43, 0.42, 0.105], [-0.076, 0.064, 0.08], [-0.134, 0.682, 0.083], [-0.68, 0.151, 0.146],
+  [0.582, 0.623, 0.067], [0.436, -0.486, 0.061], [-0.391, -0.655, 0.107], [0.04, -0.77, 0.047],
+  [-0.504, 0.622, 0.067], [-0.55, 0.702, 0.037], [-0.052, 0.783, 0.073],
+] as const;
+
+function lunarRadius(nx: number, ny: number): number {
+  let depth = 0;
+  for (const [x, y, size] of impacts) {
+    const d = Math.hypot(nx - x, ny - y) / size;
+    const rim = 1 - smooth(0.04, 0.25, Math.abs(d - 0.93));
+    depth += size * (0.303 * (1 - smooth(0.42, 0.95, d)) - 0.097 * rim);
+  }
+  return MOON_R * (1 - depth);
+}
+
 function moonGeometry(): THREE.BufferGeometry {
   const kit = new Kit();
-  // Sculpt actual basins and a raised lip on the moon's face. Preserve the back
-  // and the top of the sphere where the astronaut and flag are planted.
-  const impact = [[0.28, 0.32, 0.27], [-0.34, -0.14, 0.205], [0.16, -0.46, 0.146],
-    [0.59, -0.13, 0.12], [-0.43, 0.42, 0.1], [-0.076, 0.064, 0.08]] as const;
-  const moon = new THREE.SphereGeometry(MOON_R, 96, 60);
+  const moon = new THREE.SphereGeometry(MOON_R, 128, 78);
   const position = moon.getAttribute('position');
   const point = new THREE.Vector3();
   for (let j = 0; j < position.count; ++j) {
     point.fromBufferAttribute(position, j).divideScalar(MOON_R);
-    if (point.z < 0.38) continue;
-    let depth = 0;
-    for (const [x, y, size] of impact) {
-      const d = Math.hypot(point.x - x, point.y - y) / size;
-      const rim = 1 - smooth(0.04, 0.25, Math.abs(d - 0.93));
-      depth += size * (0.32 * (1 - smooth(0.42, 0.95, d)) - 0.095 * rim);
-    }
-    position.setXYZ(j, ...point.multiplyScalar(MOON_R * (1 - depth)).toArray());
+    if (point.z < 0.348) continue;
+    position.setXYZ(j, ...point.multiplyScalar(lunarRadius(point.x, point.y)).toArray());
   }
   moon.computeVertexNormals();
+  const shadow = new THREE.Color('#c68451');
   kit.add(moon, {
-    color: '#fff1c4', gloss: 0.16,
-    colorFn: (p, _n, out) => out.multiplyScalar(0.54 + 0.46 * smooth(0.946, 1, p.length() / MOON_R)),
+    color: '#fff1c4', gloss: 0.136, soft: 0.413, light: lightGroup(4, LIT.lunar), lightKeepsPaint: true,
+    emissiveFn: (p) => 0.038 + 0.296 * smooth(0.966, 1.006, p.length() / MOON_R),
+    ao: (p) => 0.562 + 0.438 * smooth(0.957, 1, p.length() / MOON_R),
+    colorFn: (p, _n, out) => {
+      const r = p.length() / MOON_R;
+      const baked = Math.sin(p.x * 3.1 + p.z * 1.2) * Math.sin(p.y * 2.2 + p.x);
+      out.lerp(shadow, 0.827 * (1 - smooth(0.965, 1, r))).multiplyScalar(0.906 + baked * 0.057);
+    },
   });
+  // Two soft impressions per boot, alternating down a curved path. Mount
+  // each on its own tangent plane so the last pair hugs the horizon.
+  const trail = new THREE.Vector3(0.41, -0.21, 1).projectOnPlane(ASTRONAUT_ON).normalize();
+  const side = new THREE.Vector3().crossVectors(ASTRONAUT_ON, trail);
+  for (let i = 0; i < 10; ++i) {
+    const stride = 0.62 + i * 0.59;
+    const bend = 0.17 * (i % 2 ? 1 : -1) + 0.033 * stride * stride;
+    const normal = ASTRONAUT_ON.clone().multiplyScalar(MOON_R).addScaledVector(trail, stride).addScaledVector(side, bend).normalize();
+    const centre = normal.clone().multiplyScalar(lunarRadius(normal.x, normal.y));
+    const forward = trail.clone().addScaledVector(side, 0.066 * stride).projectOnPlane(normal).normalize();
+    const matrix = new THREE.Matrix4().makeBasis(new THREE.Vector3().crossVectors(normal, forward), normal, forward).setPosition(centre);
+    for (const toe of [true, false]) {
+      kit.add(P.sphere(0.142, 8, 4), {
+        color: '#ce8b55', gloss: 0.08, outline: 0, light: lightGroup(4, LIT.lunar), lightKeepsPaint: true,
+        matrix: matrix.clone().multiply(at(0, -0.014, toe ? -0.086 : 0.124, [0, 0, 0], [toe ? 1 : 0.8, 0.16, toe ? 0.96 : 0.53])),
+      });
+    }
+  }
   return kit.build();
+}
+
+/** The lunar crust splits along the basins that the camera just visited. The
+ * seams come up through the ground from the centre to the rim, in five waves. */
+function cracks(pieces: SetPieces, moon: THREE.Group): (heat: number) => void {
+  const layers = Array.from({ length: 5 }, () => new Kit());
+  const angular = (x: number, y: number, fade: number): THREE.Vector3 => {
+    const n = new THREE.Vector3(x, y, Math.sqrt(Math.max(0, 1 - x * x - y * y))).normalize();
+    return n.multiplyScalar(lunarRadius(n.x, n.y) - fade);
+  };
+  for (const [index, arc] of [
+    [[-0.04, 0.02], [-0.16, 0.185], [-0.106, 0.264], [-0.348, 0.437], [-0.263, 0.561], [-0.431, 0.756]],
+    [[-0.04, 0.02], [0.123, -0.103], [0.254, -0.046], [0.412, -0.21], [0.62, -0.132], [0.826, -0.337]],
+    [[0.123, -0.103], [0.098, -0.246], [0.226, -0.373], [0.065, -0.65], [0.161, -0.918]],
+    [[-0.04, 0.02], [-0.22, -0.14], [-0.477, -0.188], [-0.536, -0.331], [-0.763, -0.396]],
+    [[-0.16, 0.185], [0.105, 0.269], [0.238, 0.551], [0.367, 0.52], [0.512, 0.75]],
+    [[-0.22, -0.14], [-0.478, 0.015], [-0.721, 0.102], [-0.778, 0.238]],
+  ].entries()) {
+    for (let i = 1; i < arc.length; ++i) {
+      const a = arc[i - 1]!, b = arc[i]!;
+      const points = Array.from({ length: 9 }, (_, j) => {
+        const u = j / 8;
+        return angular(lerp(a[0]!, b[0]!, u), lerp(a[1]!, b[1]!, u), 0.027 * u);
+      });
+      const r = 0.156 - i * 0.016;
+      const layer = Math.min(layers.length - 1, i - 1 + Math.floor(index / 3));
+      const fissure = layers[layer]!;
+      // A darker split in the biscuit crust keeps the hot core readable against the glow.
+      const path = points.map((p) => p.clone().setLength(p.length() - r * 1.2));
+      fissure.add(P.tube(path, r * 1.69, 9, 6), { ...M.coal, color: '#bb4611', emissive: 0.396 });
+      fissure.add(P.tube(points, r * 0.749, 9, 6), { ...M.coal, color: i > 3 ? '#ff641c' : '#ff9919', emissive: 1.16 });
+    }
+  }
+  const lines = layers.map((seams) => {
+    const glow = pieces.part(seams.build(), moon, { shadow: false, ink: false });
+    glow.visible = false;
+    return glow;
+  });
+  return (heat) => {
+    for (let i = 0; i < lines.length; ++i) {
+      const start = 0.182 + 0.119 * i;
+      lines[i]!.visible = heat > start;
+      lines[i]!.scale.setScalar(0.972 + 0.034 * smooth(start, start + 0.18, heat));
+    }
+  };
 }
 
 /**
@@ -507,7 +589,7 @@ vec3 starLayer(vec3 d, float scale, float density, float seed) {
   float twinkle = 0.75 + 0.25 * sin(uTime * (1.5 + h * 3.0) + h * 40.0);
   float bright = (0.6 + 2.2 * pow(fract(h * 97.0), 3.0)) * twinkle * min(1.0, 0.06 / size);
   vec3 tint = mix(vec3(0.85, 0.9, 1.0), vec3(1.0, 0.88, 0.7), step(0.7, fract(h * 13.0)));
-  return tint * bright * smoothstep(size, 0.0, r);
+  return tint * bright * (1.0 - smoothstep(0.0, size, r));
 }
 void main() {
   vec3 d = normalize(vDir);
@@ -542,7 +624,8 @@ void main() {
 function spaceMesh(): THREE.Mesh {
   const hash31 = 'float hash31(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }\n';
   const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(420, 32, 20),
+    // The moon starts over 440 units from the centre. Keep its portrait orbit inside the stars too.
+    new THREE.SphereGeometry(548, 32, 20),
     new THREE.ShaderMaterial({
       name: 'space',
       vertexShader: 'varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -558,73 +641,19 @@ function spaceMesh(): THREE.Mesh {
   return mesh;
 }
 
-const SKIN = { color: '#ffd2ab', gloss: 0.28 };
-const CREASE = { color: '#e9a184', gloss: 0.2, outline: 0 };
-
-/**
- * One bone of a finger, from its joint at the origin up +Y. Fingers curl toward -X, so the back
- * of the hand, with its knuckle creases and nails, faces +X.
- */
-function fingerSegment(length: number, radius: number, tip = false): THREE.BufferGeometry {
-  const kit = new Kit();
-  // Slightly tapered, with a rounded end below the joint so a bent finger never shows a seam.
-  const end = tip ? radius * 0.86 : radius * 0.92;
-  kit.add(
-    P.lathe([[0, -radius * 0.95], [radius * 0.72, -radius * 0.68], [radius, 0], [radius * 0.96, length * 0.55], [end, length], [end * 0.7, length + end * 0.6], [0, length + end * 0.95]], 26, radius * 0.35, 4),
-    SKIN,
-  );
-  // Two soft creases over the joint on the back.
-  for (const y of [radius * 0.12, radius * 0.4]) {
-    kit.add(P.torus(radius * 1.0, radius * 0.045, 4, 14, Math.PI * 0.6), { ...CREASE, matrix: at(0, y, 0, [Math.PI / 2, 0, Math.PI * 0.3]) });
-  }
-  if (tip) {
-    // A glossy nail with its pale half-moon.
-    kit.add(P.box(radius * 0.22, length * 0.52, radius * 1.15, radius * 0.28, 3), { color: '#ffe8de', gloss: 0.85, coat: 0.6, outline: 0.4, matrix: at(radius * 0.86, length * 0.64, 0) });
-    kit.add(P.sphere(radius * 0.34, 12, 8), { color: '#fff6f0', gloss: 0.8, outline: 0, matrix: at(radius * 0.94, length * 0.44, 0, [0, 0, 0], [0.25, 0.45, 1.1]) });
-  }
-  return kit.build();
-}
-
-/** The palm, knuckles along Z; the palm itself faces -X, the back of the hand +X. */
-function palmGeometry(): THREE.BufferGeometry {
-  const kit = new Kit();
-  kit.add(P.box(18, 50, 44, 8.8, 6), SKIN);
-  for (const z of [-15.5, -5.2, 5.2, 15.5]) {
-    // Knuckles on the back, pads on the palm side under each finger.
-    kit.add(P.sphere(5.6, 18, 12), { ...SKIN, matrix: at(5.4, 23, z, [0, 0, 0], [0.8, 0.85, 1]) });
-    kit.add(P.sphere(5.8, 18, 12), { ...SKIN, matrix: at(-6.2, 19, z * 0.98, [0, 0, 0], [0.55, 0.72, 0.95]) });
-  }
-  // The heel of the hand: the thumb's mound and the pad opposite it.
-  kit.add(P.sphere(12, 20, 14), { ...SKIN, matrix: at(-5.2, -10, 10, [0, 0, 0], [0.5, 1.1, 0.9]) });
-  kit.add(P.sphere(10.5, 20, 14), { ...SKIN, matrix: at(-5.2, -11, -12, [0, 0, 0], [0.45, 1.05, 0.85]) });
-  // Palm lines: heart, head and life.
-  const line = (points: THREE.Vector3[]): void => {
-    kit.add(P.tube(points, 0.55, 18, 5), CREASE);
-  };
-  line([new THREE.Vector3(-9.1, 12, -19), new THREE.Vector3(-9.2, 13.5, -6), new THREE.Vector3(-9.1, 11, 6), new THREE.Vector3(-8.8, 13, 15)]);
-  line([new THREE.Vector3(-9.1, 4, -18), new THREE.Vector3(-9.2, 3, -4), new THREE.Vector3(-9.1, 0, 8)]);
-  line([new THREE.Vector3(-9.0, 8, 12), new THREE.Vector3(-9.2, -2, 6), new THREE.Vector3(-9.0, -14, 4)]);
-  // Wrist and a red cuff with two buttons.
-  kit.add(P.capsule(13, 44, 5, 16), { ...SKIN, matrix: at(0, -46, 0) });
-  kit.add(P.torus(14.2, 2.2, 8, 32), { color: '#d8313a', gloss: 0.8, matrix: at(0, -34, 0, [Math.PI / 2, 0, 0]) });
-  kit.add(P.puck(15.2, 15.2, 9, 32, 1.5), { color: '#d8313a', gloss: 0.55, pattern: 5.5, matrix: at(0, -44, 0) });
-  for (const y of [-38.5, -43]) kit.add(P.sphere(1.3, 10, 8), { color: '#f2c14e', gloss: 0.9, metal: 1, outline: 0, matrix: at(15.3, y, 0) });
-  return kit.build();
-}
-
 /** Earth light groups: the neon ad ring once bought, and the lights on the launch tower. */
-const LIT = { ring: 0, pad: 1 } as const;
+const LIT = { ring: 0, pad: 1, lunar: 2 } as const;
 /**
  * The moon starts far off and small, high in the corner of the picture, and closes in on MOON_PLAY
  * as the planet fills up; the ending then glides it on to MOON_HOME, where its own camera wants it.
  */
-const MOON_FAR = new THREE.Vector3(-150, -60, -420);
-const MOON_PLAY = new THREE.Vector3(-52, -11, -128);
+const MOON_FAR = new THREE.Vector3(-169, -55, -405);
+const MOON_PLAY = new THREE.Vector3(-80, -16, -136);
 /** Seconds the ending takes to bring the moon from where play left it. */
 const MOON_GLIDE = 2.6;
 /** Where the toy astronaut stands on the moon, as a direction from its center. */
 const ASTRONAUT_ON = new THREE.Vector3(-0.38, 0.84, 0.39).normalize();
-const PAD_AT = new THREE.Vector3(-28, 0, -2);
+const PAD_AT = new THREE.Vector3(-29.32, 0, -7.137);
 const RING_RADIUS = 50;
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -657,11 +686,16 @@ function rocketGeometry(): THREE.BufferGeometry {
 }
 
 function flagGeometry(): THREE.BufferGeometry {
-  // Planted next to the astronaut: a pole and a red flag with a golden kernel on it.
+  // A miniature of the stove's badge has made it all the way to the moon.
   const kit = new Kit();
-  kit.add(P.puck(0.04, 0.04, 2.1, 8, 0.01), { color: '#d3dce6', gloss: 0.9, metal: 1 });
-  kit.add(P.box(1.1, 0.7, 0.04, 0.03, 1), { color: '#d8313a', gloss: 0.3, pattern: Pattern.Fabric, matrix: at(0.56, 1.7, 0) });
-  kit.add(P.sphere(0.2, 10, 8), { color: '#ffc63f', gloss: 0.6, outline: 0, matrix: at(0.56, 1.7, 0.03, [0, 0, 0], [1, 1.2, 0.3]) });
+  kit.add(P.puck(0.036, 0.032, 1.95, 10, 0.01), { color: '#d3dce6', gloss: 0.8, metal: 0.86 });
+  kit.add(P.sphere(0.067, 10, 6), { ...M.brass, matrix: at(0, 1.95, 0) });
+  kit.add(P.box(1.03, 0.685, 0.052, 0.023, 1), { ...M.canvasRed, matrix: at(0.55, 1.49, 0) });
+  for (const y of [1.198, 1.782]) {
+    kit.add(P.slab(1.04, 0.035, 0.057), { color: '#ffd378', outline: 0, matrix: at(0.55, y, 0) });
+    kit.add(P.puck(0.054, 0.054, 0.074, 10, 0.013), { ...M.brass, outline: 0, matrix: at(0, y - 0.037, 0) });
+  }
+  crest(kit, at(0.55, 1.49, 0.046, [0, 0, 0], 0.245));
   return kit.build();
 }
 
@@ -706,8 +740,10 @@ void main() {
   float height = vUv.y;
   float fade = smoothstep(0.0, 0.18, height) * (1.0 - smoothstep(0.45, 1.0, height));
   vec3 color = mix(vec3(1.0, 0.82, 0.32), vec3(1.0, 0.55, 0.7), smoothstep(0.2, 0.95, height));
-  float face = 0.4 + 0.6 * abs(dot(normalize(vNormal), normalize(cameraPosition - vWorld)));
-  gl_FragColor = vec4(color * streaks * fade * face * uStrength, 0.0);
+  float face = abs(dot(normalize(vNormal), normalize(cameraPosition - vWorld)));
+  vec3 veil = mix(color, vec3(0.316, 0.727, 0.936), 0.477 * sin(height * 3.14159));
+  float back = smoothstep(-0.4, 0.746, dot(normalize(vWorld.xz), normalize(cameraPosition.xz)));
+  gl_FragColor = vec4(veil * streaks * fade * (0.3 + face * 0.64) * (1.0 - 0.712 * back) * uStrength, 0.0);
 }
 `;
 
@@ -759,12 +795,6 @@ function auroraMesh(): THREE.Mesh {
   return mesh;
 }
 
-interface Finger {
-  base: THREE.Group;
-  middle: THREE.Group;
-  tip: THREE.Group;
-}
-
 const steam = new THREE.Color(0.95, 0.92, 0.9);
 const lava = new THREE.Color(2.6, 1, 0.25);
 const flashColor = new THREE.Color(3, 2.4, 1.5);
@@ -773,40 +803,6 @@ const m = new THREE.Matrix4();
 const q = new THREE.Quaternion();
 const v = new THREE.Vector3();
 const s = new THREE.Vector3();
-
-const HEAT_START = 3;
-const POP_AT = 8.3;
-const HAND_IN = 12;
-const GRAB_AT = 15.6;
-const HAND_OUT = 17;
-const FINALE_END = 20.4;
-const HAND_SCALE = 1.55;
-const HAND_REST = new THREE.Vector3(104, 26, 6);
-const LEAVE_X = 330;
-const LEAVE_Y = 60;
-
-/** A little camera satellite in gold foil with two solar wings; centered, lens toward +Z. */
-function satelliteGeometry(): THREE.BufferGeometry {
-  const kit = new Kit();
-  kit.add(P.box(2.4, 2, 2, 0.2, 2), { color: '#e8b44a', gloss: 0.8, metal: 0.9, pattern: Pattern.Brushed });
-  for (const side of [-1, 1]) {
-    kit.add(P.box(0.6, 0.18, 0.18, 0.05, 1), { color: '#c8ced6', gloss: 0.8, metal: 1, outline: 0, matrix: at(side * 1.5, 0, 0) });
-    kit.add(P.box(4.6, 0.1, 1.9, 0.05, 1), { color: '#2c4f9e', gloss: 0.9, coat: 0.6, matrix: at(side * 4.1, 0, 0) });
-    for (let i = 1; i < 4; i += 1) kit.add(P.box(0.06, 0.12, 1.9, 0.01, 1), { color: '#c8ced6', outline: 0, detail: 1, matrix: at(side * (1.8 + i * 1.15), 0, 0) });
-  }
-  kit.add(P.puck(0.55, 0.5, 0.4, 20, 0.05), { color: '#1c1e28', gloss: 0.95, coat: 0.9, matrix: at(0, 0.1, 1.1, [Math.PI / 2, 0, 0]) });
-  kit.add(P.puck(0.32, 0.32, 0.05, 20, 0.02), { color: '#7cc4ff', gloss: 1, emissive: 0.3, outline: 0, matrix: at(0, 0.1, 1.33, [Math.PI / 2, 0, 0]) });
-  kit.add(P.lathe([[0, 0], [0.9, 0.35], [0.95, 0.42], [0, 0.12]], 18, 0.02, 1), { color: '#f4f6fa', gloss: 0.5, matrix: at(0, 1, -0.4, [-0.5, 0, 0]) });
-  return kit.build();
-}
-
-/** A fat toy cloud; origin at its middle. */
-function cloudGeometry(): THREE.BufferGeometry {
-  const kit = new Kit();
-  const puffsAt: Array<[number, number, number, number]> = [[0, 0.3, 0, 2.2], [-2.1, -0.2, 0.2, 1.6], [2.2, -0.1, -0.1, 1.7], [-1, 1.2, -0.3, 1.5], [1.1, 1.1, 0.3, 1.4], [0.2, -0.7, 0.8, 1.5]];
-  for (const [x, y, z, r] of puffsAt) kit.add(P.sphere(r, 16, 12), { color: '#ffffff', gloss: 0.15, matrix: at(x, y, z, [0, 0, 0], [1, 0.82, 0.9]) });
-  return kit.build();
-}
 
 function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
   const sky = new THREE.Group();
@@ -871,7 +867,163 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
   renderer.compile(bakeScene, bakeCamera);
   renderer.setRenderTarget(compileTarget);
   bakeScene.remove(auxQuad);
-  while (!stage.programsReady()) yield;
+  // Building the set needs only the texture handles. Let both climate
+  // shaders link while the globe, clouds, glove and characters take shape.
+
+  const globeUniforms = {
+    ...globals,
+    ...popcornUniforms,
+    uSnowLine: { value: 2 },
+    uSpin: { value: 0 },
+    uCities: { value: 0 },
+    tPlanetGeo: { value: planetGeo.texture },
+    tPlanetAux: { value: planetAux.texture },
+  };
+  const globeKit = new Kit();
+  globeKit.add(new THREE.SphereGeometry(R, 128, 88), { color: '#ffffff', outline: 1.4 });
+  const globeGeometry = globeKit.build();
+  globeGeometry.addEventListener('dispose', () => {
+    planetGeo.dispose();
+    planetAux.dispose();
+  });
+  yield;
+  const globe = new THREE.Mesh(
+    globeGeometry,
+    new THREE.ShaderMaterial({
+      name: 'globe',
+      vertexShader: globeVertex,
+      fragmentShader: `${GLSL_UTIL}\n${hash31}${GLSL_LIGHT_PARS}\n${POPCORN_SHADING}\n${globeFragment}`,
+      uniforms: globeUniforms,
+    }),
+  );
+  globe.position.y = -R;
+  root.add(globe);
+  const globeInk = new THREE.Mesh(globeGeometry, toyMaterials().outline);
+  globeInk.position.y = -R;
+  root.add(globeInk);
+  stage.shadow.add(globe, toyMaterials().depth);
+  yield;
+  const cover = yield* seedDrifts(stage, root, R);
+  // A thin blue shell of air around the planet.
+  const air = new THREE.Mesh(
+    new THREE.SphereGeometry(R * 1.055, 64, 40),
+    new THREE.ShaderMaterial({
+      name: 'atmosphere',
+      vertexShader: 'varying vec3 vN, vP; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: `
+        uniform vec3 uSunDir, uCenter;
+        varying vec3 vN, vP;
+        void main() {
+          float g = pow(smoothstep(0.0, 0.321, abs(dot(normalize(vN), normalize(cameraPosition - vP)))), 2.39);
+          float sunward = dot(normalize(vP - uCenter), uSunDir);
+          float dusk = smoothstep(-0.3, 0.0, sunward) * (1.0 - smoothstep(0.0, 0.35, sunward));
+          vec3 glow = vec3(0.3, 0.55, 1.0) * mix(0.3, 1.0, smoothstep(-0.25, 0.4, sunward)) + vec3(1.0, 0.45, 0.2) * dusk * 0.7;
+          gl_FragColor = vec4(glow * g * 0.549, 0.0);
+        }`,
+      uniforms: { uSunDir: globals.uSunDir, uCenter: { value: new THREE.Vector3(0, -R, 0) } },
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
+    }),
+  );
+  air.position.y = -R;
+  root.add(air);
+  // Start the expensive per-pixel program before the cut, without sampling
+  // either texture. The six faces finish before this generator returns.
+  stage.requestCompile(root);
+  yield;
+
+  const crater = addToy(stage, root, yield* craterGeometry());
+  yield;
+
+  const moon = new THREE.Group();
+  moon.position.copy(MOON_HOME);
+  sky.add(moon);
+  addToy(stage, moon, moonGeometry());
+  yield;
+
+  // The moon's true form: a kernel the size of a moon.
+  const moonFlake = new PieceBatches(stage, sky, 1);
+  const initialFlake = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5, 1.3, 0.2));
+  const flakeQuat = initialFlake.clone();
+  const snow = new PopcornSnow(root, { count: 560, size: 0.4, height: 86, radius: 50, center: [0, -14, -4] });
+  yield;
+
+  const hand = yield* ovenGlove(stage, sky);
+
+  // Every orbital mirror turns on the moon for the finale.
+  const moonBeams = ORBITAL_SLOTS.map((slot) => {
+    const beam = addLightBeam(root, new THREE.Vector3(slot.x, slot.y + 2.6, slot.z), MOON_HOME, 0.5, MOON_R * 0.55, '#ffd28a', 0);
+    beam.visible = false;
+    return beam;
+  });
+  let orbitals = 0;
+  const setBeams = (strength: number): void => {
+    moonBeams.forEach((beam, index) => {
+      beam.visible = strength > 0 && index < orbitals;
+      (beam.material as THREE.ShaderMaterial).uniforms.uStrength!.value = strength;
+    });
+  };
+  yield;
+
+  // The astronaut, the launch pad and the ad ring share one rig; the aurora is a light of its own.
+  const pieces = new SetPieces(root);
+  const splitMoon = cracks(pieces, moon);
+  yield;
+  const astronaut = toyFigure(pieces, sky, { skin: '#f4f6fa', shirt: '#f4f6fa', pants: '#e3e6ec', hat: 'helmet' });
+  astronaut.root.scale.setScalar(2.5);
+  const flag = pieces.group(sky);
+  flag.scale.setScalar(2.5);
+  pieces.part(flagGeometry(), flag);
+  // The figure, the rocket and the ring in one step took 13-14 ms of a frame in the town.
+  yield;
+  const pad = pieces.group(root, PAD_AT.x, sphereY(Math.hypot(PAD_AT.x, PAD_AT.z)) - 0.15, PAD_AT.z);
+  pad.quaternion.setFromUnitVectors(UP, planetUp(R, pad.position.x, pad.position.y, pad.position.z));
+  pad.scale.setScalar(1.25);
+  pieces.part(rocketGeometry(), pad);
+  yield;
+  const ringTilt = pieces.group(root, 0, -R, 0);
+  ringTilt.rotation.set(0.3, 0, -0.2);
+  const ring = pieces.group(ringTilt);
+  pieces.part(adRingGeometry(), ring, { shadow: false });
+  pieces.decoration('decor-ring', ringTilt, 14);
+  yield;
+  // Hidden things to find (src/content/props.ts): a satellite with a camera, a cloud. The moon is the third.
+  const satellite = pieces.group(root, SATELLITE_AT.x, SATELLITE_AT.y, SATELLITE_AT.z);
+  satellite.rotation.set(0.25, 0.9, 0.15);
+  const focusSatellite = weatherStation(pieces, satellite);
+  yield;
+  const cloud = pieces.group(root, CLOUD_AT.x, CLOUD_AT.y, CLOUD_AT.z);
+  const puff = nimbus(pieces, cloud);
+  yield;
+  const courier = new Postbird(pieces, 4);
+  yield;
+  yield* pieces.build(stage);
+  const aurora = auroraMesh();
+  aurora.visible = false;
+  root.add(aurora);
+  const auroraStrength = (aurora.material as THREE.ShaderMaterial).uniforms.uStrength!;
+  let auroraWanted = 0;
+  const bank = new LightBank(4, [{ style: 'neon' }, { at: 0.42, style: 'bulb' }, { style: 'bulb' }]);
+  yield;
+
+  // The asynchronous driver polls once per slice. A synchronous capture can go
+  // straight to a blocking draw after a bounded number of polls.
+  const bakePrograms = [geoBakeMat.name, auxBakeMat.name];
+  try {
+    for (let i = 0; i < 240 && !stage.programsReady(bakePrograms); i++) {
+      stage.waitingForBake = true;
+      yield;
+    }
+  } finally {
+    stage.waitingForBake = false;
+  }
   for (let face = 0; face < 6; face += 1) {
     const prevTarget = renderer.getRenderTarget();
     const prevCubeFace = renderer.getActiveCubeFace();
@@ -897,159 +1049,6 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
   geoBakeMat.dispose();
   auxBakeMat.dispose();
 
-  const globeUniforms = {
-    ...globals,
-    ...popcornUniforms,
-    uSnowLine: { value: 2 },
-    uSpin: { value: 0 },
-    uCities: { value: 0 },
-    tPlanetGeo: { value: planetGeo.texture },
-    tPlanetAux: { value: planetAux.texture },
-  };
-  const globeKit = new Kit();
-  globeKit.add(new THREE.SphereGeometry(R, 128, 88), { color: '#ffffff', outline: 1.4 });
-  const globeGeometry = globeKit.build();
-  yield;
-  const globe = new THREE.Mesh(
-    globeGeometry,
-    new THREE.ShaderMaterial({
-      name: 'globe',
-      vertexShader: globeVertex,
-      fragmentShader: `${GLSL_UTIL}\n${hash31}${GLSL_LIGHT_PARS}\n${POPCORN_SHADING}\n${globeFragment}`,
-      uniforms: globeUniforms,
-    }),
-  );
-  globe.position.y = -R;
-  root.add(globe);
-  const globeInk = new THREE.Mesh(globeGeometry, toyMaterials().outline);
-  globeInk.position.y = -R;
-  root.add(globeInk);
-  stage.shadow.add(globe, toyMaterials().depth);
-  // A thin blue shell of air around the planet.
-  const air = new THREE.Mesh(
-    new THREE.SphereGeometry(R * 1.055, 64, 40),
-    new THREE.ShaderMaterial({
-      name: 'atmosphere',
-      vertexShader: 'varying vec3 vN, vP; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * viewMatrix * w; }',
-      fragmentShader: `
-        uniform vec3 uSunDir, uCenter;
-        varying vec3 vN, vP;
-        void main() {
-          float g = pow(abs(dot(normalize(vN), normalize(cameraPosition - vP))), 3.0);
-          float sunward = dot(normalize(vP - uCenter), uSunDir);
-          float dusk = smoothstep(-0.3, 0.0, sunward) * (1.0 - smoothstep(0.0, 0.35, sunward));
-          vec3 glow = vec3(0.3, 0.55, 1.0) * mix(0.3, 1.0, smoothstep(-0.25, 0.4, sunward)) + vec3(1.0, 0.45, 0.2) * dusk * 0.7;
-          gl_FragColor = vec4(glow * g * 0.75, 0.0);
-        }`,
-      uniforms: { uSunDir: globals.uSunDir, uCenter: { value: new THREE.Vector3(0, -R, 0) } },
-      side: THREE.BackSide,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.CustomBlending,
-      blendEquation: THREE.AddEquation,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneFactor,
-      blendSrcAlpha: THREE.ZeroFactor,
-      blendDstAlpha: THREE.OneFactor,
-    }),
-  );
-  air.position.y = -R;
-  root.add(air);
-  yield;
-
-  const crater = addToy(stage, root, yield* craterGeometry());
-  yield;
-
-  const moon = new THREE.Group();
-  moon.position.copy(MOON_HOME);
-  sky.add(moon);
-  addToy(stage, moon, moonGeometry());
-  yield;
-
-  // The moon's true form: a kernel the size of a moon.
-  const moonFlake = new PieceBatches(stage, sky, 1);
-  const flakeQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.5, 1.3, 0.2));
-  const snow = new PopcornSnow(root, { count: 560, size: 0.4, height: 86, radius: 50, center: [0, -14, -4] });
-  yield;
-
-  // The hand: a palm with four two-jointed fingers and a thumb.
-  const hand = new THREE.Group();
-  hand.visible = false;
-  sky.add(hand);
-  addToy(stage, hand, palmGeometry());
-  yield;
-  const segment = (parent: THREE.Object3D, length: number, radius: number, x: number, y: number, z: number, tip = false): THREE.Group => {
-    const joint = new THREE.Group();
-    joint.position.set(x, y, z);
-    parent.add(joint);
-    addToy(stage, joint, fingerSegment(length, radius, tip));
-    return joint;
-  };
-  hand.scale.setScalar(HAND_SCALE);
-  // Middle finger longest, then ring, index and little finger, as on a real hand.
-  const LENGTHS = [19, 24, 26, 23];
-  const fingers: Finger[] = [-15.5, -5.2, 5.2, 15.5].map((z, index) => {
-    const length = LENGTHS[index]!;
-    const radius = index === 0 ? 4.7 : 5.2;
-    const base = segment(hand, length, radius, 4, 25, z);
-    const middle = segment(base, length * 0.78, radius * 0.92, 0, length, 0);
-    const tip = segment(middle, length * 0.6, radius * 0.84, 0, length * 0.78, 0, true);
-    return { base, middle, tip };
-  });
-  yield;
-  const thumbBase = segment(hand, 22, 6.2, -8, 2, 0);
-  const thumbTip = segment(thumbBase, 17, 5.4, 0, 22, 0, true);
-
-  // Every orbital mirror turns on the moon for the finale.
-  const moonBeams = ORBITAL_SLOTS.map((slot) => {
-    const beam = addLightBeam(root, new THREE.Vector3(slot.x, slot.y + 2.6, slot.z), MOON_HOME, 0.5, MOON_R * 0.55, '#ffd28a', 0);
-    beam.visible = false;
-    return beam;
-  });
-  let orbitals = 0;
-  const setBeams = (strength: number): void => {
-    moonBeams.forEach((beam, index) => {
-      beam.visible = strength > 0 && index < orbitals;
-      (beam.material as THREE.ShaderMaterial).uniforms.uStrength!.value = strength;
-    });
-  };
-  yield;
-
-  // The astronaut, the launch pad and the ad ring share one rig; the aurora is a light of its own.
-  const pieces = new SetPieces(root);
-  const astronaut = toyFigure(pieces, sky, { skin: '#f4f6fa', shirt: '#f4f6fa', pants: '#e3e6ec', hat: 'helmet' });
-  astronaut.root.scale.setScalar(2.5);
-  const flag = pieces.group(sky);
-  flag.scale.setScalar(2.5);
-  pieces.part(flagGeometry(), flag);
-  // The figure, the rocket and the ring in one step took 13-14 ms of a frame in the town.
-  yield;
-  const pad = pieces.group(root, PAD_AT.x, sphereY(Math.hypot(PAD_AT.x, PAD_AT.z)) - 0.15, PAD_AT.z);
-  pad.quaternion.setFromUnitVectors(UP, planetUp(R, pad.position.x, pad.position.y, pad.position.z));
-  pad.scale.setScalar(1.25);
-  pieces.part(rocketGeometry(), pad);
-  yield;
-  const ringTilt = pieces.group(root, 0, -R, 0);
-  ringTilt.rotation.set(0.3, 0, -0.2);
-  const ring = pieces.group(ringTilt);
-  pieces.part(adRingGeometry(), ring, { shadow: false });
-  pieces.decoration('decor-ring', ringTilt, 14);
-  yield;
-  // Hidden things to find (src/content/props.ts): a satellite with a camera, a cloud. The moon is the third.
-  const satellite = pieces.group(root, SATELLITE_AT.x, SATELLITE_AT.y, SATELLITE_AT.z);
-  satellite.rotation.set(0.25, 0.9, 0.15);
-  pieces.part(satelliteGeometry(), satellite);
-  const cloud = pieces.group(root, CLOUD_AT.x, CLOUD_AT.y, CLOUD_AT.z);
-  pieces.part(cloudGeometry(), cloud);
-  yield* pieces.build(stage);
-  const aurora = auroraMesh();
-  aurora.visible = false;
-  root.add(aurora);
-  const auroraStrength = (aurora.material as THREE.ShaderMaterial).uniforms.uStrength!;
-  let auroraWanted = 0;
-  const bank = new LightBank(4, [{ style: 'neon' }, { at: 0.42, style: 'bulb' }]);
-  yield;
-
   const craterKick = new Spring(0, 420, 15);
   const astronautHop = new Spring(0, 60, 6);
   let time = 0;
@@ -1067,22 +1066,24 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
   const satelliteSpot = SATELLITE_AT.clone();
   const cloudSpot = CLOUD_AT.clone();
   const moonSpot = new THREE.Vector3();
+  const lookAtCamera = new THREE.Matrix4();
+  const lensRotation = new THREE.Quaternion();
+  const snap = (ctx: SceneContext) => {
+    selfie.start();
+    cues.after(0.75, () => {
+      satellite.updateMatrixWorld();
+      root.worldToLocal(satellite.localToWorld(lens.set(0, 0.1, 2.115)));
+      ctx.sprites.spawn({ x: lens.x, y: lens.y, z: lens.z, sizeStart: 2, sizeEnd: ctx.director.calm ? 4 : 16, life: 0.32, color: shutterColor, alpha: 0.85, additive: 1, kind: SpriteKind.Puff });
+      gag.sparkle(ctx, lens, 2.5, 6);
+    });
+  };
   const eggs: EggSpot[] = [
     {
       id: 'egg-satellite',
       position: satelliteSpot,
       radius: 4.5,
       active: () => finaleTime < 0 && !selfie.busy,
-      play(ctx) {
-        // It turns round to face the camera and takes a picture of itself, popcorn planet behind.
-        selfie.start();
-        cues.after(0.75, () => {
-          satellite.updateMatrixWorld();
-          root.worldToLocal(satellite.localToWorld(lens.set(0, 0.1, 1.5)));
-          ctx.sprites.spawn({ x: lens.x, y: lens.y, z: lens.z, sizeStart: 2, sizeEnd: 16, life: 0.32, color: shutterColor, alpha: 1, additive: 1, kind: SpriteKind.Puff });
-          gag.sparkle(ctx, lens, 2.5, 6);
-        });
-      },
+      play: snap,
     },
     {
       id: 'egg-cloud',
@@ -1110,7 +1111,6 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
     },
   ];
   let lavaTimer = 0;
-  let grabbed = false;
   let story = 0;
   const carried = new THREE.Vector3();
   const astronautVelocity = new THREE.Vector3();
@@ -1152,25 +1152,6 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
     astronaut.head.rotation.y = Math.sin(time * 0.5) * 0.4;
   };
 
-  const setFingers = (curl: number, t: number): void => {
-    fingers.forEach((finger, index) => {
-      // Each finger closes a beat after its neighbor, and each joint after the one before it,
-      // the way a real hand wraps round something; until then the fingers stir a little.
-      const own = clamp01(curl * 1.15 - index * 0.04);
-      const near = smooth(0, 0.65, own);
-      const mid = smooth(0.12, 0.85, own);
-      const far = smooth(0.28, 1, own);
-      const stir = (1 - own) * 0.04 * Math.sin(t * 2.3 + index * 1.4);
-      const spread = (index - 1.5) * 0.17 * (1 - near * 0.6);
-      const lag = 1 - Math.abs(index - 1.5) * 0.09;
-      finger.base.rotation.set(spread, 0, 0.1 + index * 0.035 + stir + near * 0.55 * lag);
-      finger.middle.rotation.z = 0.12 + stir * 0.8 + mid * 0.95 * lag;
-      finger.tip.rotation.z = 0.1 + stir * 0.6 + far * 0.78 * lag;
-    });
-    thumbBase.rotation.z = 1.5 - smooth(0, 0.7, curl) * 0.42;
-    thumbTip.rotation.z = -0.15 - smooth(0.2, 1, curl) * 0.85;
-  };
-
   const showMoonFlake = (scale: number, pop: number, glow: number): void => {
     moonFlake.begin();
     m.compose(MOON_HOME, q.copy(flakeQuat), s.setScalar(scale));
@@ -1179,20 +1160,9 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
   };
 
   const placeHand = (t: number): void => {
-    // In from the right, fingers over the top of the planet, then away with it.
-    const enter = easeOutCubic(clamp01((t - HAND_IN) / (GRAB_AT - HAND_IN - 0.5)));
-    const leave = easeInOutCubic(clamp01((t - HAND_OUT) / (FINALE_END - 0.9 - HAND_OUT)));
-    const lift = smooth(GRAB_AT + 0.1, HAND_OUT, t) * 7;
-    carried.set(leave * LEAVE_X, lift + leave * LEAVE_Y, 0);
-    hand.position.set(lerp(330, HAND_REST.x, enter), HAND_REST.y, HAND_REST.z).add(carried);
-    hand.rotation.set(0, 0, Math.PI / 2 - 0.06 - leave * 0.12);
-    setFingers(smooth(GRAB_AT - 0.9, GRAB_AT + 0.05, t), t);
-    if (t >= GRAB_AT) grabbed = true;
-    if (grabbed) {
-      // The planet leaves with the hand; the sky stays behind.
-      root.position.copy(carried);
-      sky.position.copy(carried).negate();
-    }
+    hand.move(t, carried);
+    root.position.copy(carried);
+    sky.position.copy(carried).negate();
   };
 
   const finale: FinalePlan = {
@@ -1204,24 +1174,29 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
       [HAND_IN, 'hand'],
       [GRAB_AT, 'grab'],
     ],
-    camera(t) {
-      // One wide two-shot holds both the planet and the moon for the whole ending.
-      const u = easeInOutCubic(clamp01(t / 3));
-      const out = easeInOutCubic(clamp01((t - HAND_IN + 1) / 3));
-      return {
-        position: new THREE.Vector3(lerp(8, -8, u) + out * 16, lerp(30, 20, u), lerp(128, 192, u) + out * 26),
-        target: new THREE.Vector3(lerp(0, -18, u) + out * 16, lerp(-14, 0, u), lerp(0, -16, u)),
-      };
-    },
+    camera: endingCamera,
     update(t, dt, ctx) {
+      if (finaleTime < 10.441 && t >= 10.441) snap(ctx);
       finaleTime = t;
+      cover(-2);
+      // One last postcard. Retract the ring and sail out of the glove's way.
+      const clear = smooth(11.693, 14.07, t);
+      satellite.position.copy(SATELLITE_AT);
+      satellite.position.x -= 78 * clear;
+      satellite.position.y += 17 * clear + 8 * Math.sin(clear * Math.PI);
+      satellite.position.z += Math.sin(clear * Math.PI) * 9 - clear * 19;
+      ring.scale.setScalar(1 - 0.476 * smooth(11.828, 12.826, t));
+      ring.visible = t < 12.85;
       globeUniforms.uSnowLine.value = -2;
       snow.setAmount(1);
       const heat = smooth(HEAT_START, POP_AT - 0.75, t);
+      splitMoon(heat);
+      bank.want(LIT.lunar, !popped);
+      bank.dim(LIT.lunar, heat * 0.852);
       setBeams(popped ? 0 : heat * 0.5);
       if (!popped) {
         // Hold the moon still for the silence in the score before it bursts.
-        const tremble = heat * heat * 0.9 * (1 - smooth(POP_AT - 0.75, POP_AT - 0.45, t));
+        const tremble = heat * heat * (ctx.director.calm ? 0.093 : 0.619) * (1 - smooth(POP_AT - 0.75, POP_AT - 0.45, t));
         const swell = 1 + heat * heat * 0.42;
         moon.position.lerpVectors(MOON_PLAY, MOON_HOME, easeInOutCubic(clamp01(t / MOON_GLIDE)));
         moon.position.x += Math.sin(t * 61) * tremble;
@@ -1247,15 +1222,22 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
         const age = t - POP_AT;
         const pop = age < 0.16 ? lerp(0.1, 1.28, easeOutCubic(age / 0.16)) : 1 + 0.28 * Math.exp(-(age - 0.16) * 7) * Math.cos((age - 0.16) * 22);
         flakeQuat.premultiply(q.setFromAxisAngle(v.set(0.3, 1, 0.2).normalize(), dt * 0.1));
-        showMoonFlake(MOON_R * 1.5 * easeOutBack(clamp01(age / 0.2), 1.4), pop, Math.exp(-age * 2.4));
+        showMoonFlake(MOON_R * 1.5 * easeOutBack(clamp01(age / 0.2), 1.4), pop, 0.85 * Math.exp(-age * 4.4));
       }
       if (t >= HAND_IN - 0.1) {
-        hand.visible = true;
         placeHand(t);
       }
     },
     showFinal() {
       finaleTime = FINALE_END;
+      cover(-2);
+      hand.hide();
+      splitMoon(0);
+      ring.visible = true;
+      ring.scale.setScalar(1);
+      satellite.position.copy(SATELLITE_AT);
+      root.position.set(0, 0, 0);
+      sky.position.set(0, 0, 0);
       globeUniforms.uSnowLine.value = -2;
       snow.setAmount(1);
       popped = true;
@@ -1265,11 +1247,28 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
       setBeams(0);
       showMoonFlake(MOON_R * 1.5, 1, 0);
     },
+    reset() {
+      // showFinal has returned the planet and sky to their original transforms.
+      // Empty the one-piece batch too, including its depth pass.
+      moonFlake.begin();
+      moonFlake.end();
+      flakeQuat.copy(initialFlake);
+      finaleTime = -1;
+      popped = false;
+      moon.visible = astronaut.root.visible = flag.visible = true;
+      moon.position.copy(MOON_PLAY);
+      moon.scale.setScalar(1);
+      astronautVelocity.setScalar(0);
+      updateAstronaut(0);
+      bank.dim(LIT.lunar, 0);
+      bank.want(LIT.lunar, true);
+    },
   };
 
   return {
     finale,
-    eggs,
+    portrait: moon,
+    eggs: [...eggs, courier.spot],
     progress: tell,
     upgradesChanged(owned, animate) {
       pieces.sync(owned, animate);
@@ -1291,6 +1290,7 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
       crater.scale.set(1 - k * 0.008, 1 + k * 0.016, 1 - k * 0.008);
       if (finaleTime < 0) {
         globeUniforms.uSnowLine.value = snowLine(ctx.level);
+        cover(globeUniforms.uSnowLine.value);
         snow.setAmount(0.25 + ctx.level * 0.75);
         // The moon draws in as the planet fills up, until it hangs where the ending needs it.
         const approach = smooth(0, 1, story);
@@ -1306,8 +1306,16 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
       cues.update(dt);
       cloudWobble.update(dt);
       cloud.position.y = CLOUD_AT.y + Math.sin(time * 0.5) * 0.5;
+      cloudSpot.copy(cloud.position);
+      puff(time, rain);
       const look = selfie.update(dt);
-      satellite.rotation.set(0.25 + Math.sin(time * 0.3) * 0.05, lerp(0.9 + time * 0.05, 0.25, look), 0.15);
+      satellite.rotation.set(0.068 + Math.sin(time * 0.3) * 0.102, 0.409 * Math.sin(time * 0.421) - 0.244, 0.197 + 0.126 * Math.sin(time * 0.728));
+      if (look > 0) {
+        // Slerp takes the short arc, even after hours in orbit or a full photo-mode turn.
+        lookAtCamera.lookAt(stage.camera.position, satellite.position, UP);
+        satellite.quaternion.slerp(lensRotation.setFromRotationMatrix(lookAtCamera), look);
+      }
+      focusSatellite(time, look);
       if (rain > 0) {
         rain -= dt;
         const r = ctx.rng;
@@ -1315,10 +1323,11 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
           ctx.sprites.spawn({ x: cloud.position.x + r.range(-2.6, 2.6), y: cloud.position.y - 1.2, z: cloud.position.z + r.range(-1.2, 1.2), vy: -r.range(2, 4), gravity: 14, sizeStart: 0.45, sizeEnd: 0.35, life: 0.9, color: rainColor, alpha: 1, kind: SpriteKind.Fleck, spin: r.range(-6, 6) });
         }
       }
-      moon.rotation.y = time * 0.02;
+      moon.rotation.y = 0.491 * Math.sin(time * 0.083) * (1 - smooth(0, 3.42, finaleTime));
       ring.rotation.y = time * 0.035;
       if (astronaut.root.visible) updateAstronaut(dt);
       pieces.update(dt, ctx);
+      courier.update(dt, ctx);
 
       steamTimer -= dt;
       if (steamTimer <= 0) {
@@ -1338,7 +1347,17 @@ function* buildEarth(stage: Stage, root: THREE.Group): SceneBuild {
   };
 }
 
-const onPlanet = (x: number, z: number, rotation: number, scale: number): UnitSlot => ({ x, y: sphereY(Math.hypot(x, z)) - 0.1, z, rotation, scale });
+/** Twelve lots around the railway. Lot one is the nested town. Recess the
+ * foundations into the sphere so even the outer corners touch the ground. */
+function hillside(lot: number, rotation: number, scale: number): UnitSlot {
+  const a = (lot * 30 + 7) * Math.PI / 180;
+  const r = 23.81 + 0.619 * Math.sin(4.438 * lot);
+  const x = Math.cos(a) * r;
+  const z = Math.sin(a) * r;
+  const y = sphereY(r);
+  const up = planetUp(R, x, y, z);
+  return { x: x - up.x * 0.531, y: y - up.y * 0.531, z: z - up.z * 0.531, up, rotation, scale };
+}
 /** Storms lean with the sea under them, so they lie flat on the curve of the planet. */
 const overSea = (x: number, z: number, rotation: number, scale: number): UnitSlot => {
   const y = sphereY(Math.hypot(x, z));
@@ -1386,12 +1405,9 @@ export const earthSpec: SceneSpec = {
     highlightTint: '#fff9f0',
     aoTint: '#0a0a2c',
   },
-  camera: {
-    position: new THREE.Vector3(8, 30, 128),
-    target: new THREE.Vector3(0, -14, 0),
-    fov: 27,
-  },
-  close: { target: new THREE.Vector3(0, 3, 0), distance: 0.34, lift: 12 },
+  // The saturated globe is also the first frame of the closing shot.
+  camera: { ...endingCamera(0, false), fov: 27 },
+  close: { target: new THREE.Vector3(0, 3, 0), distance: 0.294, lift: 12 },
   focusPoint: new THREE.Vector3(0, 0, 8),
   focusRange: 90,
   aoRadius: 2,
@@ -1412,14 +1428,14 @@ export const earthSpec: SceneSpec = {
   lamps: [{ position: [0, CRATER.rimY + 1, 0], color: '#ff7a30', intensity: 1.3, radius: 26, flicker: 0.1 }],
   slots: {
     airship: [
-      { x: -27, y: 7, z: -6, rotation: 0.2, scale: 1.5 },
-      { x: 26, y: 9, z: -9, rotation: 2.9, scale: 1.5 },
-      { x: -9, y: 14, z: -20, rotation: 0.1, scale: 1.4 },
+      { x: -25.7, y: 7.2, z: -13, rotation: 0.2, scale: 1.5 },
+      { x: 29.55, y: 10, z: -24, rotation: 2.9, scale: 1.5 },
+      { x: 34, y: 11, z: 10, rotation: -0.55, scale: 1.34 },
     ],
     orbital: ORBITAL_SLOTS,
-    factory: [onPlanet(-21, 2, 1.5, 2), onPlanet(20, -8, -2, 2), onPlanet(4, 22, 0, 2)],
-    volcano: [onPlanet(-11, -13, 0.7, 2.4), onPlanet(13, -14, -0.7, 2.4), onPlanet(-20, -9, 1.2, 2.3), onPlanet(22, 7, -1.4, 2.3), onPlanet(-3, -21, 0.1, 2.3), onPlanet(-24, 11, 1.1, 2.2), onPlanet(23, 13, -1.1, 2.2), onPlanet(9, 24, -0.3, 2.2)],
-    typhoon: [overSea(-13, 19, 0.3, 1.35), overSea(17, -2, 1.1, 1.3), overSea(-7, -27, 2, 1.25)],
+    factory: [hillside(6, 0.52, 2), hillside(11, -1.104, 2), hillside(3, 0.036, 2)],
+    volcano: [hillside(8, 0.7, 2.055), hillside(10, -0.7, 2.16), hillside(7, 1.2, 2.08), hillside(0, -1.4, 2.072), hillside(9, 0.1, 2.149), hillside(5, 1.1, 1.98), hillside(2, -0.7, 1.995), hillside(4, -0.3, 2.049)],
+    typhoon: [overSea(-16, 25.4, 0.3, 1.35), overSea(29.69, -5.6, 1.1, 1.3), overSea(-7, -29.18, 2, 1.25)],
   },
   // Round the crater's skirt, leaning with the planet as it goes.
   paths: { train: planetRingPath(R, 14.4, 0, { spacing: 4.4, speed: 2.2, scale: 1.4, capacity: 10 }) },

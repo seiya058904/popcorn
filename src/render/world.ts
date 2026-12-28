@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Recipe } from '../content/flavors.ts';
 import { STAGES } from '../content/stages.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { GameEvents } from '../events/game-events.ts';
@@ -14,27 +15,33 @@ import { QUALITY } from './core/quality.ts';
 import { bindEnvironment } from './core/probe.ts';
 import type { Stage } from './core/stage.ts';
 import { comboColor, comboTier, reachedTier } from './fx/combo.ts';
+import { carryHorizon, KernelFlight } from './fx/relay.ts';
+import { ARRIVAL_SHOTS } from './machines/framing.ts';
 import { popcornUniforms } from './materials/popcorn.ts';
 import { SceneRuntime, type RuntimeHooks } from './scene-runtime.ts';
+import { MachineStudio } from './studio.ts';
 import { alongStory, mixGrade, mixRig, moodScratch, storyMood } from './scenes/story.ts';
 import { cinemaSpec } from './scenes/cinema.ts';
 import { earthSpec } from './scenes/earth.ts';
+import { fitEnding, gradeEnding } from './scenes/ending.ts';
 import { kitchenSpec } from './scenes/kitchen.ts';
 import { setPotSkin, stoveSpec } from './scenes/stove.ts';
 import { townSpec } from './scenes/town.ts';
 import { gag, type EggSpot } from './scenes/eggs.ts';
 import type { FinaleBeat, Grade, SceneSpec, UnitKindName } from './scenes/types.ts';
 
-export type BreakBeat = 'strain' | 'silence' | 'blast' | 'arrive';
+export type BreakBeat = 'strain' | 'silence' | 'blast' | 'pop' | 'arrive';
 
 export interface WorldHooks {
   onBurst(screenX: number, screenY: number, combo: number, gain: number, manual: boolean, golden: boolean): void;
   onLand(gain: number): void;
-  onMachineCannon(): void;
-  onMachineSound(name: string): void;
+  onMachineCannon(pan: number): void;
+  onMachineSound(name: string, pan: number): void;
   /** A run of clicks reached a round number; `tier` 1 to 4 grows at 12, 24, 48 and 96. */
   onCombo(count: number, tier: number): void;
   onBreakBeat(beat: BreakBeat, stage: number): void;
+  canStartFinale(): boolean;
+  onFinaleStart(): void;
   onFinaleBeat(beat: FinaleBeat): void;
   onFinaleDone(): void;
   /** Where the music is within its beat, 0 to 1, so the frenzy lights can pulse in time. */
@@ -62,6 +69,7 @@ export const SCENES: SceneSpec[] = [stoveSpec, kitchenSpec, cinemaSpec, townSpec
 const STRAIN_END = 0.85;
 const ZOOM_START = 1.21;
 const ZOOM_END = 3.1;
+const ARRIVAL = ZOOM_END - 0.24;
 const TRANSITION_END = 3.25;
 /** The breakout camera overshoots its new framing by this share, over the last part of the climb. */
 const SETTLE_OVERSHOOT = 0.03;
@@ -74,6 +82,8 @@ const PRESSURE_SHARE = 0.5;
 const COMBO_STEP = 12;
 /** Seconds the camera takes to glide home after photo mode. */
 const PHOTO_RETURN = 0.8;
+/** Horizontal camera offset per screen-width fraction occupied by the shop. */
+const SHOP_SHIFT = 0.46;
 /** How long the ring of light from a click takes to run out over the heap. */
 const RIPPLE_SECONDS = 0.55;
 const screenScratch = new THREE.Vector3();
@@ -83,9 +93,9 @@ const EGG_COOLDOWN = 4;
 /** Now and then an egg not yet found twinkles, somewhere between these many seconds apart. */
 const WINK_EVERY: [number, number] = [22, 40];
 /** The close look at a machine bought for the first time. */
-const SPOTLIGHT_IN = 0.45;
-const SPOTLIGHT_HOLD = 1.55;
-const SPOTLIGHT_OUT = 0.55;
+const SPOTLIGHT_IN = 0.62;
+const SPOTLIGHT_HOLD = 1.68;
+const SPOTLIGHT_OUT = 0.64;
 const SPOTLIGHT_DISTANCE = 2.45;
 /** Directions tried for a close-up, as turns away from the scene's wide shot. */
 const SPOTLIGHT_TURNS = [0, 0.4, 0.8, 1.2, 1.6, 2, 2.4, 2.8];
@@ -100,6 +110,9 @@ const REFLECTION_REACH = 14;
 const BUILD_BUDGET_MS = 4;
 /** Use the strain beat to submit an unready destination before it first appears. */
 const BREAK_BUILD_BUDGET_MS = 8;
+/** A cold save can be a single click from the next room. Leave time for the
+ * driver before the short silence, with an upper bound if it never signals. */
+const MAX_COLD_WAIT = 2.4;
 /** The miniature focus band, for scenes that do not set their own strength. */
 const TILT_SHIFT = 0.4;
 /** Short-lived lights for big moments: a cannon shot, a golden kernel, a breakout. */
@@ -155,22 +168,30 @@ interface Transition {
   stage: number;
   t: number;
   startPose: Pose | null;
+  flight: KernelFlight | null;
   silenced: boolean;
   arrived: boolean;
+  waiting: number;
+  skip: boolean;
 }
 
 const logLerp = (a: number, b: number, t: number): number => Math.exp(lerp(Math.log(a), Math.log(b), t));
 
 export class World {
   readonly root = new THREE.Group();
-  /** Manual gains still in the air; the counter catches up as they land. */
-  pendingGain = 0;
+  /** Retiring a scene or running out of visible pieces must never strand income. */
+  get pendingGain(): number {
+    return this.current?.director?.pendingGain ?? 0;
+  }
   /** Fraction of the window taken by the shop, used to center the action. */
   uiInset = 0.2;
+  drawerShift: Readonly<{ x: number; y: number }> = { x: 0, y: 0 };
+  private readonly shopOffset = new THREE.Vector2();
   /** Playback speed for breakouts and the ending. */
   showSpeed = 1;
   /** Replaces sweeping camera moves with cuts hidden by a flash. */
   reduceMotion = false;
+  recipe: Recipe = [];
   /** Behind the title screen the camera drifts and the pot pops on its own. */
   attract = false;
   /** How much of the title's drift is still in the camera, easing to 0 once play begins. */
@@ -188,6 +209,7 @@ export class World {
     probe: Generator<void, void, void> | null;
     longestStepMs: number;
     longestProbeStepMs: number;
+    submittedSet: boolean;
   } | null = null;
 
   /** True while the next scene is still being built, compiled or uploaded in the background. */
@@ -207,13 +229,14 @@ export class World {
   /** Where the pointer last moved over the canvas, waiting for the next frame to be looked at. */
   private hoverAt: { x: number; y: number } | null = null;
   private hovered: HoverTarget = null;
-  private readonly runtimes: SceneRuntime[] = [];
+  private readonly runtimes: Array<SceneRuntime | undefined> = [];
   private readonly runtimeHooks: RuntimeHooks;
   private currentIndex = -1;
   private transition: Transition | null = null;
   private level = 0;
   private time = 0;
   private cameraLocked = false;
+  private studio: MachineStudio | null = null;
   /** The first scene's reflection capture, taken a face per frame once it is on screen. */
   private bootProbe: { runtime: SceneRuntime; steps: Generator<void, void, void> } | null = null;
   /** How far the captured reflections have faded in; 1 unless the first capture was put off. */
@@ -226,8 +249,12 @@ export class World {
   private frameOpen = 0;
   private wantedOpen = 0;
   private framedInset = Number.NaN;
+  private framedAspect = 0;
   private readonly framingCamera = new THREE.PerspectiveCamera();
-  private spotlight: { center: THREE.Vector3; size: number; yaw: number; elevation: number; t: number } | null = null;
+  private spotlight: {
+    center: THREE.Vector3; approach?: THREE.Vector3; lead: number;
+    size: number; yaw: number; elevation: number; dolly: number; distance: number; t: number;
+  } | null = null;
   private readonly flashes: Flash[] = Array.from({ length: FLASH_LIGHTS }, () => ({
     lamp: { position: [0, 0, 0], color: new THREE.Color(), intensity: 0, radius: 1 },
     peak: 0,
@@ -266,12 +293,9 @@ export class World {
         this.hooks.onBurst(sx, sy, combo, gain, manual, golden);
         if (golden && manual) this.hooks.onIncome(sx, sy, 10);
       },
-      onLand: (gain) => {
-        this.pendingGain = Math.max(0, this.pendingGain - gain);
-        this.hooks.onLand(gain);
-      },
-      onMachineCannon: () => this.hooks.onMachineCannon(),
-      onMachineSound: (name) => this.hooks.onMachineSound(name),
+      onLand: (gain) => this.hooks.onLand(gain),
+      onMachineCannon: this.hooks.onMachineCannon,
+      onMachineSound: this.hooks.onMachineSound,
       onMachineThump: () => this.impact.hit('medium'),
     };
 
@@ -294,7 +318,7 @@ export class World {
       const lead = this.attract || this.transition ? (land(), 0) : this.hooks.onFlyIn(producer, quantity, () => this.screenOf(runtime.root.localToWorld(screenScratch.copy(point))), land);
       runtime.syncUnits(this.sim.state.owned, true, lead);
       this.updateFraming();
-      if (placed && owned === quantity && producer > 0) this.startSpotlight(producer);
+      if (placed && owned === quantity && producer > 0) this.startSpotlight(producer, lead);
       if (milestone) {
         runtime.celebrate(producer);
         this.impact.hit('medium');
@@ -306,7 +330,9 @@ export class World {
     });
     bus.on('flavor_unlocked', ({ flavor, spent }) => {
       this.scoopPayment(spent);
-      this.current?.flavor?.play(flavor);
+      this.recipe = [];
+      if (this.reduceMotion) this.current?.flavor?.sync(this.sim.state.flavors);
+      else this.current?.flavor?.play(flavor);
       this.impact.hit('medium');
     });
     bus.on('cannon_fired', ({ result }) => {
@@ -341,7 +367,19 @@ export class World {
     return Math.min(stage, SCENES.length - 1);
   }
 
+  private forget(index: number): void {
+    const old = this.runtimes[index];
+    if (!old) return;
+    // A save jump can reuse the nested room independently of its old parent.
+    const inner = this.runtimes[index - 1]?.root;
+    if (inner?.parent === old.root) inner.removeFromParent();
+    if (this.bootProbe?.runtime === old) this.bootProbe = null;
+    old.discard();
+    this.runtimes[index] = undefined;
+  }
+
   private runtime(index: number, live: boolean): SceneRuntime {
+    if (live && this.runtimes[index]?.isLive === false) this.forget(index);
     let runtime = this.runtimes[index];
     if (runtime) return runtime;
     // Needed before the background build got there: finish it now. Normally it is long done.
@@ -354,17 +392,7 @@ export class World {
     while (steps.next().done !== true);
     releaseSharedShapes();
     // Only a scene that is played in needs its room for reflections; a nested one is too small.
-    if (live) {
-      if (this.backgroundBuilds) {
-        // Taken here, before the title, the capture held up a first visit by two and a half
-        // seconds. Instead it runs a face per frame behind the title, and reflections fade in.
-        this.bootProbe = { runtime, steps: runtime.captureProbe(false) };
-        this.envFade = 0;
-      } else {
-        const probe = runtime.captureProbe(true);
-        while (probe.next().done !== true);
-      }
-    }
+    if (live) this.ensureProbe(runtime);
     this.runtimes[index] = runtime;
     return runtime;
   }
@@ -378,8 +406,20 @@ export class World {
     const next = this.currentIndex + 1;
     if (next >= SCENES.length || this.runtimes[next] || this.job?.index === next) return;
     const runtime = new SceneRuntime(this.stage, SCENES[next]!, this.rng, this.runtimeHooks, true);
-    this.job = { index: next, runtime, steps: runtime.construct(), phase: 'build', pending: [], probe: null, longestStepMs: 0, longestProbeStepMs: 0 };
+    this.job = { index: next, runtime, steps: runtime.construct(), phase: 'build', pending: [], probe: null, longestStepMs: 0, longestProbeStepMs: 0, submittedSet: false };
     if (!this.backgroundBuilds) this.finishJob();
+  }
+
+  /** A room prepared on Low may first need its capture when it becomes visible. */
+  private ensureProbe(runtime: SceneRuntime): void {
+    if (!this.stage.quality.probes || runtime.probe.started || this.bootProbe?.runtime === runtime) return;
+    if (this.backgroundBuilds) {
+      this.bootProbe = { runtime, steps: runtime.captureProbe(false) };
+      this.envFade = 0;
+    } else {
+      const probe = runtime.captureProbe(true);
+      while (probe.next().done !== true);
+    }
   }
 
   /**
@@ -388,7 +428,12 @@ export class World {
    */
   private stepBootProbe(): void {
     const { runtime, steps } = this.bootProbe!;
-    if (runtime !== this.current || steps.next().done === true) this.bootProbe = null;
+    if (runtime !== this.current) {
+      this.bootProbe = null;
+      return;
+    }
+    if (!runtime.probe.started && !this.stage.programsReady()) return;
+    if (steps.next().done === true) this.bootProbe = null;
     runtime.resnapStory();
   }
 
@@ -402,6 +447,14 @@ export class World {
         const before = performance.now();
         const done = job.steps.next().done === true;
         job.longestStepMs = Math.max(job.longestStepMs, performance.now() - before);
+        if (this.stage.waitingForBake) return;
+        if (!done && job.runtime.parts && !job.submittedSet) {
+          // The stage set contains the room-specific shaders. Ask for them as
+          // soon as its mesh is ready, while the heap and rigs are still being built.
+          job.submittedSet = true;
+          this.stage.requestCompile(job.runtime.root);
+          return;
+        }
         if (done) {
           releaseSharedShapes();
           this.stage.requestCompile(job.runtime.root);
@@ -426,6 +479,7 @@ export class World {
         if (uploadLimit === 0 || job.phase === 'probe') return;
       } else {
         // One face of the reflection capture per frame: each is a full draw of the set.
+        if (this.bootProbe) return; // The cube camera and its scratch target are shared.
         const before = performance.now();
         const done = job.probe!.next().done === true;
         job.longestProbeStepMs = Math.max(job.longestProbeStepMs, performance.now() - before);
@@ -438,6 +492,14 @@ export class World {
   private finishJob(): void {
     const job = this.job;
     if (!job) return;
+    if (this.backgroundBuilds && job.probe) {
+      // Already uploaded. Carry the incremental capture across the cut instead
+      // of rendering up to eighteen extra views in the blast frame.
+      this.bootProbe = { runtime: job.runtime, steps: job.probe };
+      this.envFade = 0;
+      this.completeJob();
+      return;
+    }
     if (job.phase === 'build') {
       while (job.steps.next().done !== true);
       releaseSharedShapes();
@@ -478,7 +540,14 @@ export class World {
 
   /** Jumps straight to the scene matching the save, without any animation. */
   private showScene(index: number): void {
+    if (this.job && this.job.index !== index && this.job.index !== index + 1) {
+      this.job.steps.return();
+      this.job.runtime.discard();
+      this.job = null;
+      releaseSharedShapes();
+    }
     const runtime = this.runtime(index, true);
+    this.ensureProbe(runtime);
     this.root.add(runtime.root);
     runtime.root.position.set(0, 0, 0);
     runtime.root.scale.setScalar(1);
@@ -493,11 +562,13 @@ export class World {
     }
     // Only this scene and the one nested inside it stay in the world.
     this.runtimes.forEach((other, i) => {
-      if (other && i !== index && i !== index - 1) other.root.removeFromParent();
+      if (!other || i === index || i === index - 1) return;
+      if (i === index + 1 && other.isLive) other.root.removeFromParent();
+      else this.forget(i);
     });
     runtime.syncUnits(this.sim.state.owned, false);
     runtime.syncUpgrades(this.sim.state.upgrades);
-    runtime.flavor?.sync(this.sim.state.flavors);
+    runtime.flavor?.sync(this.sim.state.flavors, this.recipe);
     this.updateFraming();
     this.frameOpen = this.wantedOpen;
     this.applyRest(1);
@@ -508,17 +579,23 @@ export class World {
   private updateFraming(): void {
     const runtime = this.current;
     this.framedInset = this.uiInset;
+    this.framedAspect = this.stage.viewWidth / this.stage.viewHeight;
     this.wantedOpen = 0;
     if (!runtime) return;
     const points = runtime.machinePoints();
     if (points.length === 0) return;
     const camera = this.framingCamera;
     camera.copy(this.stage.camera);
+    // Test the final projection, never yesterday's photo zoom, the title
+    // camera's sideways offset or the old aspect just after a rotation.
+    camera.setViewOffset(this.stage.viewWidth, this.stage.viewHeight, this.stage.viewWidth * this.uiInset * SHOP_SHIFT, 0, this.stage.viewWidth, this.stage.viewHeight);
     const left = -1 + FRAMING_MARGIN;
     const right = 1 - 2 * Math.max(0, this.uiInset) - FRAMING_MARGIN;
     const limitY = 1 - FRAMING_MARGIN * 2;
     const aim = (open: number): void => {
       const pose = this.restPose(runtime.spec, 0, open);
+      camera.fov = pose.fov;
+      camera.updateProjectionMatrix();
       camera.position.copy(pose.position);
       camera.lookAt(pose.target);
       camera.updateMatrixWorld();
@@ -547,19 +624,50 @@ export class World {
   qualityChanged(): void {
     const fraction = this.stage.quality.pileInstances / QUALITY.ultra.pileInstances;
     for (const runtime of this.runtimes) runtime?.setDetail(fraction);
+    this.job?.runtime.pile?.setDetail(fraction);
+    this.stage.requestEffects();
+    if (this.stage.quality.probes) {
+      this.stage.requestProbe();
+      if (this.current) this.ensureProbe(this.current);
+    }
+  }
+
+  /** Yield to the loading screen while constructing a large saved world. Start
+   * linking the set while the machines and its nested miniature are being made. */
+  private async buildInitial(index: number, live: boolean): Promise<void> {
+    const runtime = new SceneRuntime(this.stage, SCENES[index]!, this.rng, this.runtimeHooks, live);
+    const steps = runtime.construct();
+    let submitted = false;
+    let start = performance.now();
+    while (!steps.next().done) {
+      if (live && runtime.parts && !submitted) {
+        this.stage.requestCompile(runtime.root);
+        submitted = true;
+      }
+      if (this.stage.waitingForBake || performance.now() - start > 12) {
+        await new Promise<void>((resolve) => setTimeout(resolve, this.stage.waitingForBake ? 12 : 0));
+        start = performance.now();
+      }
+    }
+    releaseSharedShapes();
+    this.runtimes[index] = runtime;
   }
 
   /** Matches presentation to a freshly loaded save without replaying any animation. */
-  syncToSave(): void {
+  async syncToSave(): Promise<void> {
     setPotSkin(this.sim.state.legacy.potSkin);
     this.transition = null;
-    this.pendingGain = 0;
-    this.showScene(this.sceneIndexForStage(this.sim.state.stage));
+    const index = this.sceneIndexForStage(this.sim.state.stage);
+    if (this.backgroundBuilds && !this.current) {
+      await this.buildInitial(index, true);
+      if (index > 0) await this.buildInitial(index - 1, false);
+    }
+    this.showScene(index);
     this.level = this.targetLevel();
     this.current!.pile.setLevel(this.level);
     this.current!.pile.update(0);
     if (this.sim.hopperActive) this.current!.director?.showHopper();
-    if (this.sim.state.ended) {
+    if (this.sim.state.ended && !this.finalePending) {
       this.finaleTime = -2;
       this.current!.parts.finale?.showFinal();
       this.hooks.onFinaleDone();
@@ -678,7 +786,6 @@ export class World {
     if (press) this.pressTarget(clientX, clientY);
     const { count, gainEach, golden } = this.sim.click();
     this.rayAt(clientX, clientY);
-    this.pendingGain += count * gainEach;
     if (golden) {
       // The other kernels pay what a plain click would; the golden one carries the rest.
       const plainEach = gainEach / this.sim.derived.goldenMultiplier;
@@ -690,7 +797,11 @@ export class World {
     if (!runtime.heapHit(this.raycaster.ray, this.rippleAt)) this.rippleAt.copy(director.lastClickAt);
     this.rippleT = 0;
     // A click during a machine's close-up means the player wants the game back.
-    if (this.spotlight) this.spotlight.t = Math.max(this.spotlight.t, SPOTLIGHT_IN + SPOTLIGHT_HOLD);
+    if (this.spotlight && this.spotlight.t < SPOTLIGHT_IN + SPOTLIGHT_HOLD) {
+      // Reverse the dolly from its current position, even halfway through the approach.
+      const remaining = 1 - clamp01(this.spotlight.t / SPOTLIGHT_IN);
+      this.spotlight.t = SPOTLIGHT_IN + SPOTLIGHT_HOLD + remaining * SPOTLIGHT_OUT;
+    }
     const combo = director.comboCount;
     if (combo > 0 && combo % COMBO_STEP === 0) {
       const power = Math.min(3, combo / (COMBO_STEP * 2));
@@ -709,10 +820,20 @@ export class World {
     }
   }
 
-  private startSpotlight(producer: number): void {
+  private startSpotlight(producer: number, lead: number): void {
     if (this.reduceMotion || this.attract || this.transition || this.finaleTime !== -1) return;
     const copy = this.current?.machineFocus(producer);
-    if (copy) this.spotlight = { center: copy.center, size: copy.size, ...this.spotlightDirection(copy.center, copy.size, copy.rotation), t: 0 };
+    if (!copy) return;
+    const { center, size, kind, rotation } = copy;
+    const shot = ARRIVAL_SHOTS[kind];
+    const firstRoom = shot && shot.room === this.currentIndex;
+    const direction = firstRoom ? shot : this.spotlightDirection(center, size, rotation);
+    center.y += size * (firstRoom ? shot.lift : 0.07);
+    this.spotlight = {
+      center, size, yaw: direction.yaw, elevation: direction.elevation, t: 0, lead,
+      dolly: firstRoom ? shot.dolly ?? 1 : 1, distance: firstRoom ? shot.distance : SPOTLIGHT_DISTANCE,
+      ...(shot?.track ? { approach: copy.approach } : {}),
+    };
   }
 
   /**
@@ -756,19 +877,39 @@ export class World {
   private spotlightPose(rest: Pose): Pose {
     const s = this.spotlight!;
     const u = easeInOutCubic(clamp01(s.t / SPOTLIGHT_IN)) * (1 - easeInOutCubic(clamp01((s.t - SPOTLIGHT_IN - SPOTLIGHT_HOLD) / SPOTLIGHT_OUT)));
-    const distance = s.size * SPOTLIGHT_DISTANCE;
-    const a = s.yaw + s.t * 0.06;
-    const flat = distance * Math.cos(s.elevation);
-    const eye = v2.set(s.center.x + Math.sin(a) * flat, s.center.y + distance * Math.sin(s.elevation), s.center.z + Math.cos(a) * flat);
-    // Aiming a little high leaves the machine clear of the counter at the top of the screen.
     const aim = s.center.clone();
-    aim.y += s.size * 0.1;
+    const start = Math.max(0, s.t - s.lead);
+    if (s.approach) {
+      // Let the ticket land first, then pick up approaching vehicles smoothly.
+      // The train comes in along the tracks. The satellite descends vertically.
+      const follow = smoothstep(start, 0.03, 0.43);
+      aim.addScaledVector(s.approach, follow * Math.min(1, s.size * 1.12 / Math.max(1e-5, s.approach.length())));
+    }
+    const travel = s.approach ? 1 + 0.52 * (1 - smoothstep(start, 0.21, 0.89)) : 1;
+    const distance = s.size * s.distance * s.dolly * travel;
+    const a = s.yaw + (s.t - 1.28) * 0.074;
+    const flat = distance * Math.cos(s.elevation);
+    const position = aim.clone();
+    position.x += Math.sin(a) * flat;
+    position.y += distance * Math.sin(s.elevation);
+    position.z += Math.cos(a) * flat;
+    position.lerp(rest.position, 1 - u);
+    // Crane up during the move. On Earth the first volcano is on the far
+    // slope, so the chord between the two shots runs through the planet.
+    position.y += Math.sin(u * Math.PI) * (this.currentIndex === 4 ? 24 : s.size * 0.73);
+    const room = this.stage.viewWidth / this.stage.viewHeight * (1 - Math.max(0, this.uiInset) * 0.92);
+    // On a short landscape screen the marquee and thumb controls remain
+    // full-size. Leave room for a waving hand, an open lid or the tallest pipe.
+    const clearance = 1 + 0.28 * clamp01((570 - this.stage.viewHeight) / 250);
+    const lens = Math.max(clearance, 1.14 / Math.max(0.32, room)) / s.dolly;
+    const fov = 2 * Math.atan(Math.tan(27 * Math.PI / 360) * lens) * 180 / Math.PI;
+    aim.lerp(rest.target, 1 - u);
     return {
       ...rest,
-      position: rest.position.clone().lerp(eye, u),
-      target: rest.target.clone().lerp(aim, u),
-      focusDistance: lerp(rest.focusDistance, distance, u),
-      focusRange: lerp(rest.focusRange, s.size * 1.1, u),
+      position, target: aim,
+      fov: lerp(rest.fov, fov, u),
+      focusDistance: lerp(rest.focusDistance, position.distanceTo(aim), u),
+      focusRange: lerp(rest.focusRange, s.size * 0.93, u),
       tilt: rest.tilt * (1 - u),
     };
   }
@@ -810,7 +951,9 @@ export class World {
   private beginBreak(broken: number): void {
     const nextIndex = broken + 1;
     if (nextIndex >= SCENES.length) {
-      if (this.current?.parts.finale && this.finaleTime === -1) this.finaleTime = 0;
+      // One offline payout can cross both the town and Earth thresholds.
+      // Keep the cue until the Earth set is on stage and the player is ready.
+      this.finalePending = true;
       return;
     }
     if (!this.current) return;
@@ -824,20 +967,40 @@ export class World {
       stage: broken,
       t: 0,
       startPose: null,
+      flight: null,
       silenced: false,
       arrived: false,
+      waiting: 0,
+      skip: false,
     };
     this.hooks.onBreakBeat('strain', broken);
   }
 
   /** Long shows can always be skipped. */
   skipTransition(): void {
-    if (this.transition) this.finishTransition();
+    const tr = this.transition;
+    if (tr && this.coldDestination(tr)) tr.skip = true;
+    else if (tr) this.finishTransition();
     else if (this.finaleTime >= 0) this.endFinale();
   }
 
   get inFinale(): boolean {
     return this.finaleTime >= 0;
+  }
+
+  /** Return from the last close-up to a playable Earth, or run the film again.
+   * Only the presentation rewinds. No rewards or simulation events are repeated. */
+  leaveCredits(replay: boolean): void {
+    const plan = this.current?.parts.finale;
+    if (!this.sim.state.ended || !plan || this.inFinale) return;
+    if (this.finaleTime === -2) {
+      plan.reset();
+      this.finaleTime = -1;
+      this.returnFrom = replay || this.reduceMotion ? null : {
+        position: this.stage.camera.position.clone(), target: this.cameraTarget.clone(), t: 0,
+      };
+    }
+    this.finalePending = replay;
   }
 
   private endFinale(): void {
@@ -869,6 +1032,7 @@ export class World {
 
   private startBlast(tr: Transition): void {
     const to = this.runtime(tr.stage + 1, true);
+    this.ensureProbe(to);
     tr.to = to;
     const from = tr.from;
     const ctx = from.context(this.time, 1, this.intensity);
@@ -886,9 +1050,12 @@ export class World {
     to.root.position.set(0, 0, 0);
     to.root.scale.setScalar(1);
     this.nest(from, to);
+    if (!this.reduceMotion && !tr.skip) tr.flight = new KernelFlight(from);
     // The burst lights up the room the old scene has just become a corner of.
     from.root.updateWorldMatrix(true, false);
-    this.flashLight(from.root.localToWorld(v.set(0, from.spec.steamY, 0)), '#ffd08a', 4.5, to.spec.pile.k * 16, 0.8);
+    // Size this flash in the departing vessel's space. A lamp spanning the next
+    // world bleached the entire kitchen for a quarter of the shot.
+    this.flashLight(from.root.localToWorld(v.set(0, from.spec.steamY, 0)), '#ffd08a', 3.5, from.spec.pile.k * from.spec.nest!.scale * 9, 0.63);
     from.beginShrinking(this.stage);
     // Whatever was nested inside the old scene is now too small to matter.
     this.runtimes[SCENES.indexOf(from.spec) - 1]?.root.removeFromParent();
@@ -897,7 +1064,7 @@ export class World {
     this.updateFraming();
     this.frameOpen = this.wantedOpen;
     to.syncUpgrades(this.sim.state.upgrades);
-    to.flavor?.sync(this.sim.state.flavors);
+    to.flavor?.sync(this.sim.state.flavors, this.recipe);
     to.setFlockHidden(true);
     to.parts.enter?.(0);
     this.level = 0;
@@ -936,7 +1103,7 @@ export class World {
     if (!tr.to) this.startBlast(tr);
     tr.from.retire(this.stage);
     // The scene nested inside the old one has become far too small to see.
-    this.runtimes[SCENES.indexOf(tr.from.spec) - 1]?.root.removeFromParent();
+    this.forget(tr.stage - 1);
     tr.to!.parts.enter?.(1);
     tr.to!.setFlockHidden(false);
     this.transition = null;
@@ -950,16 +1117,28 @@ export class World {
     this.hooks.onBreakBeat('arrive', tr.stage);
   }
 
+  private coldDestination(tr: Transition): boolean {
+    return !tr.to && this.job?.index === tr.stage + 1 && this.job.phase !== 'probe' && tr.waiting < MAX_COLD_WAIT;
+  }
+
   private updateTransition(dt: number): void {
     const tr = this.transition!;
     tr.t += dt * this.showSpeed;
+    if (tr.skip || tr.t >= STRAIN_END) {
+      if (this.coldDestination(tr)) {
+        tr.waiting += dt;
+        tr.t = Math.min(tr.t, STRAIN_END);
+        return;
+      }
+      if (tr.skip) return this.finishTransition();
+    }
     const t = tr.t;
     if (!tr.silenced && t >= STRAIN_END) {
       tr.silenced = true;
       this.hooks.onBreakBeat('silence', tr.stage);
     }
     if (!tr.to && t >= STRAIN_END + tuning.breakSilenceMs / 1000) this.startBlast(tr);
-    if (!tr.arrived && t >= ZOOM_END - 0.35) this.arrive(tr);
+    if (!tr.arrived && t >= ARRIVAL) this.arrive(tr);
     tr.to?.parts.enter?.(clamp01((t - ZOOM_START) / (ZOOM_END - ZOOM_START)));
     if (t >= TRANSITION_END) this.finishTransition();
   }
@@ -967,6 +1146,10 @@ export class World {
   // Frame ---------------------------------------------------------------------------
 
   update(deltaSeconds: number): void {
+    if (this.studio) {
+      this.studio.update(deltaSeconds);
+      return;
+    }
     const dt = deltaSeconds;
     this.time += dt;
     this.intensity = showIntensity(this.sim.perSecond);
@@ -978,8 +1161,8 @@ export class World {
     // The camera gets the whole frame once it can see both scenes.
     const tr = this.transition;
     if (this.bootProbe) this.stepBootProbe();
-    else if (tr && !tr.to) this.advanceJob(BREAK_BUILD_BUDGET_MS, 3);
-    else if (!tr && this.finaleTime < 0) this.advanceJob(BUILD_BUDGET_MS);
+    if (tr && !tr.to) this.advanceJob(BREAK_BUILD_BUDGET_MS, 3);
+    else if (!this.bootProbe && !tr && this.finaleTime < 0) this.advanceJob(BUILD_BUDGET_MS);
     if (tr) this.updateTransition(dt);
     const active = this.transition;
     this.updateHover();
@@ -1043,12 +1226,18 @@ export class World {
       }
     }
 
+    if (this.finalePending && !active && current.parts.finale && this.hooks.canStartFinale()) {
+      this.finalePending = false;
+      this.returnFrom = null;
+      this.finaleTime = 0;
+      this.hooks.onFinaleStart();
+    }
     if (this.finaleTime >= 0) this.updateFinale(dt);
     // The framing glides when the interface comes or goes.
     this.shownInset += (this.uiInset - this.shownInset) * (1 - Math.exp(-dt * 3));
     // Settle exactly once the glide is invisible, instead of creeping on for many seconds.
     if (Math.abs(this.uiInset - this.shownInset) < 1e-4) this.shownInset = this.uiInset;
-    if (Math.abs(this.uiInset - this.framedInset) > 0.01) this.updateFraming();
+    if (Math.abs(this.uiInset - this.framedInset) > 0.01 || this.framedAspect !== this.stage.viewWidth / this.stage.viewHeight) this.updateFraming();
     this.frameOpen += (this.wantedOpen - this.frameOpen) * (1 - Math.exp(-dt * 1.6));
     this.updateEventLights(dt);
     this.punch = Math.max(0, this.punch - dt / 0.9);
@@ -1058,6 +1247,7 @@ export class World {
   private readonly cameraTarget = new THREE.Vector3();
   /** -1 before the ending, -2 after it, otherwise seconds into the closing show. */
   private finaleTime = -1;
+  private finalePending = false;
 
   /**
    * The resting camera for this scene. Without `out` it returns a pose of its own; the per-frame
@@ -1072,7 +1262,16 @@ export class World {
     position.y += spec.close.lift * (1 - t);
     // A tight opening shot gets a tight shadow map, so close-ups stay crisp.
     const shadowTight = lerp(0.62, 1, t);
-    pose.fov = spec.camera.fov;
+    const aspect = this.stage.viewWidth / this.stage.viewHeight;
+    const room = aspect * (1 - Math.max(0, this.uiInset) * 0.92);
+    let fit = Math.max(1, (1.025 + 0.23 * t) / Math.max(0.34, room));
+    // Keep the lid inside the right edge on squarer screens, and the hot
+    // kernels in the window between title and play button in portrait.
+    if (spec.id === 0 && (this.attract || this.attractWeight > 0.001)) {
+      const opening = aspect <= 1 ? Math.max(fit * 1.09, 1.36) : Math.max(fit, 1.69 / aspect);
+      fit = lerp(fit, opening, this.attract ? 1 : this.attractWeight);
+    }
+    pose.fov = fit === 1 ? spec.camera.fov : 2 * Math.atan(Math.tan(spec.camera.fov * Math.PI / 360) * fit) * 180 / Math.PI;
     pose.focusDistance = position.distanceTo(spec.focusPoint);
     pose.focusRange = spec.focusRange * near * FOCUS_DEPTH;
     pose.aoRadius = spec.aoRadius;
@@ -1103,8 +1302,11 @@ export class World {
     let roomBlend = -1;
     const plan = this.current!.parts.finale;
     if (plan && this.finaleTime !== -1) {
-      const shot = plan.camera(this.finaleTime === -2 ? plan.duration : this.finaleTime);
-      pose = { ...rest, position: shot.position, target: shot.target, focusDistance: shot.position.distanceTo(shot.target), focusRange: 150, shadowCenter: new THREE.Vector3(0, -14, 0), shadowRadius: 62 };
+      const t = this.finaleTime === -2 ? plan.duration : this.finaleTime;
+      const shot = plan.camera(t, this.reduceMotion);
+      gradeEnding(t, this.mood);
+      const fov = fitEnding(this.current!.spec.camera.fov, this.stage.viewWidth / this.stage.viewHeight);
+      pose = { ...rest, ...shot, fov, focusDistance: shot.position.distanceTo(shot.target), focusRange: 150, shadowCenter: new THREE.Vector3(0, -14, 0).add(this.current!.root.position), shadowRadius: 62 };
     } else if (tr && !(this.reduceMotion && tr.to)) {
       if (!tr.to) {
         // The camera leans in while the pressure builds.
@@ -1139,8 +1341,20 @@ export class World {
       pose = { ...pose, position: back.position.clone().lerp(pose.position, e), target: back.target.clone().lerp(pose.target, e) };
       if (back.t >= 1) this.returnFrom = null;
     }
+    const adjust = this.reduceMotion ? 1 : 1 - Math.exp(-dt * 13);
+    const offset = this.shopOffset;
+    offset.x = lerp(offset.x, this.drawerShift.x, adjust);
+    offset.y = lerp(offset.y, this.drawerShift.y, adjust);
+    if (Math.abs(offset.x - this.drawerShift.x) < 1e-4) offset.x = this.drawerShift.x;
+    if (Math.abs(offset.y - this.drawerShift.y) < 1e-4) offset.y = this.drawerShift.y;
     this.applyPose(pose);
     this.applyRoomLight(tr?.to ? tr : null, roomBlend, dt);
+    if (tr?.flight && tr.to && !this.reduceMotion) {
+      const progress = (tr.t - ZOOM_START) / (ARRIVAL - ZOOM_START);
+      const camera = this.stage.camera;
+      camera.updateMatrixWorld();
+      if (tr.flight.draw(tr.to, camera, pose.position.distanceTo(pose.target), progress)) this.hooks.onBreakBeat('pop', tr.stage);
+    }
 
     const post = this.stage.post.params;
     post.motion = motion;
@@ -1192,7 +1406,11 @@ export class World {
     camera.position.copy(pose.position);
     this.cameraTarget.copy(pose.target);
     camera.fov = pose.fov;
-    camera.up.set(0, 1, 0);
+    const departure = this.transition;
+    if (departure?.to && departure.from.spec.nest?.tilt && !this.reduceMotion) {
+      const progress = clamp01((departure.t - ZOOM_START) / (ZOOM_END - ZOOM_START));
+      carryHorizon(camera.up, departure.from.root.quaternion, progress);
+    } else camera.up.set(0, 1, 0);
     camera.lookAt(pose.target);
     camera.updateMatrixWorld();
 
@@ -1208,7 +1426,8 @@ export class World {
     camera.near = Math.max(0.05, distance * 0.03);
     // Far enough for the sky domes even when the camera is close to the action.
     camera.far = 1400;
-    this.stage.viewShiftX = this.shownInset * 0.46;
+    this.stage.viewShiftX = this.shownInset * SHOP_SHIFT + this.shopOffset.x;
+    this.stage.viewShiftY = this.shopOffset.y;
     camera.updateProjectionMatrix();
 
     applyLightRig(pose.rig);
@@ -1333,6 +1552,7 @@ export class World {
     const sky = globals.uSkyColor.value;
     globals.uBounceColor.value
       .copy(popcornUniforms.uPopCream.value)
+      .lerp(popcornUniforms.uCreamB.value, popcornUniforms.uPair.value ? 0.5 : 0)
       .multiply(bounceLight.setRGB(lit.r * 0.5 + sky.r, lit.g * 0.5 + sky.g, lit.b * 0.5 + sky.b))
       .multiplyScalar(strength);
 
@@ -1436,9 +1656,34 @@ export class World {
 
   // Photo mode -------------------------------------------------------------------------
 
+  get studioTime(): number | undefined {
+    return this.studio?.time;
+  }
+
+  showMachine(unit: number, owned: number) {
+    this.studio ??= new MachineStudio(this.stage, this.reduceMotion, (name) => this.hooks.onMachineSound(name, 0));
+    this.root.visible = false;
+    return this.studio.show(unit, owned);
+  }
+
+  hideMachine(): void {
+    if (!this.studio) return;
+    this.studio.dispose();
+    this.studio = null;
+    this.root.visible = true;
+    // Restore the room's lighting, probes and projection before the photo
+    // controls take back their saved crop, filter and focus.
+    this.cameraLocked = false;
+    this.applyView(0);
+    this.cameraLocked = true;
+    this.stage.viewShiftX = 0;
+  }
+
   /** Hands the camera over to photo mode; says where it was looking and from how far. */
   holdCamera(): { target: THREE.Vector3; distance: number } {
     this.cameraLocked = true;
+    this.stage.viewShiftY = 0;
+    this.shopOffset.set(0, 0);
     this.spotlight = null;
     this.returnFrom = null;
     this.unhover();
@@ -1449,13 +1694,15 @@ export class World {
   /** Takes the camera back from photo mode, gliding from where it was left to the usual shot. */
   releaseCamera(position: THREE.Vector3, target: THREE.Vector3): void {
     this.cameraLocked = false;
-    // Photo mode centered the picture; it slides back beside the shop with the camera.
-    this.shownInset = 0;
+    // A quick exit can interrupt the glide to center. Return from the
+    // visible projection so taps still hit what was under the pointer.
+    this.shownInset = this.stage.viewShiftX / SHOP_SHIFT;
     this.returnFrom = this.reduceMotion ? null : { position: position.clone(), target: target.clone(), t: 0 };
   }
 
   /** How far from the camera the machine or heap under this point on screen is; null over neither. */
   distanceAt(clientX: number, clientY: number): number | null {
+    if (this.studio) return this.studio.focus(this.rayAt(clientX, clientY));
     const runtime = this.current;
     if (!runtime) return null;
     const ray = this.rayAt(clientX, clientY);
@@ -1477,7 +1724,7 @@ export class World {
     this.stage.viewShiftX = 0;
     camera.updateProjectionMatrix();
     post.params.focusDistance = camera.position.distanceTo(v.set(...target));
-    post.params.focusRange = 1.4;
+    post.params.focusRange = Math.max(1.4, post.params.focusDistance * 0.34);
   }
 
   /** QA view of one machine from any side. */

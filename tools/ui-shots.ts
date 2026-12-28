@@ -114,7 +114,7 @@ const steps: Step[] = [
     name: 'dialog-credits',
     async run(page) {
       await closeAll(page);
-      await qa(page, (api) => api.game.hud.showCredits(() => undefined), null);
+      await qa(page, (api) => api.game.hud.showCredits(), null);
     },
   },
   {

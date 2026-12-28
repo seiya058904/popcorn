@@ -11,6 +11,91 @@ async function open(page: Page): Promise<void> {
   await ready(page);
 }
 
+test('seasoning a fresh pot from the album preserves production, persists and yields to a new purchase', async ({ page }) => {
+  await open(page);
+  await qa(page, (api) => {
+    api.set({ popcorn: 650, totalEarned: 650 });
+    api.game.sim.state.legacy.flavorAlbum = 5;
+    api.advance(0.6);
+  });
+  const state = () => qa(page, ({ game }) => {
+    const { popcorn, flavors, totalEarned } = game.sim.state;
+    // Passive income keeps accruing while the player samples a flavor.
+    return { spent: totalEarned - popcorn, flavors, rate: game.sim.perSecond, recipe: game.world.recipe };
+  });
+  const initial = await state();
+  const flavor = page.locator('.shop-tab', { hasText: '口味' });
+  const choose = (id: number) => page.locator(`[data-taste="${id}"]`);
+  await flavor.click();
+  await expect(choose(5)).toBeDisabled();
+  await choose(4).click();
+  await page.locator('[data-action="pair"]').click();
+  await choose(3).click();
+  await expect(choose(4)).toHaveAttribute('aria-pressed', 'true');
+  await expect(choose(3)).toHaveAttribute('aria-pressed', 'true');
+  expect(await state()).toEqual({ ...initial, recipe: [4, 3] });
+  await qa(page, ({ game }) => game.saves.save());
+  await page.reload();
+  await ready(page);
+  await flavor.click();
+  expect((await state()).recipe).toEqual([4, 3]);
+  await expect(page.locator('.taste-label')).toHaveText('抹茶 + 草莓');
+  await page.locator('[data-flavor="next"]').click();
+  expect(await state()).toMatchObject({ recipe: [], flavors: 1 });
+  expect((await state()).spent).toBeCloseTo(400, 6);
+  await expect(choose(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect(choose(4)).toHaveAttribute('aria-pressed', 'false');
+  await expect(choose(4)).toBeEnabled();
+});
+
+test('a player who stays on step buys the first machine at the single price', async ({ page }) => {
+  await page.goto('/?capture=1');
+  await ready(page);
+  await qa(page, (api) => { api.earn(10); api.advance(0.2); });
+  await page.locator('.bulk .seg-item', { hasText: '升档' }).click();
+  const ticket = page.locator('[data-unit="0"]');
+  await expect(ticket.locator('.ticket-price')).toHaveText('10');
+  await expect(ticket.locator('.ticket-milestone')).toHaveText('第 1 台 · 下档 10 台');
+  await ticket.click();
+  await expect(ticket.locator('.ticket-owned')).toHaveText('1');
+  await expect(ticket.locator('.ticket-batch')).toHaveText('×9');
+  await expect(page.locator('[data-unit="1"] .ticket-batch')).toHaveText('×1');
+});
+
+test('the step button buys exactly one advertised milestone, including when held', async ({ page }) => {
+  await open(page);
+  const price = await qa(page, ({ game }) => {
+    game.stop();
+    const { sim } = game;
+    sim.state.popcorn = 1000;
+    sim.buyProducer(0, 8);
+    game.frame(0.1);
+    sim.state.popcorn = 1e9;
+    return sim.price(0, 2);
+  });
+  const ticket = page.locator('[data-unit="0"]');
+  await page.locator('.bulk .seg-item', { hasText: '升档' }).click();
+  await expect(ticket.locator('.ticket-batch')).toHaveText('×2');
+  await expect(ticket.locator('.ticket-price')).toHaveText(String(price));
+  await expect(ticket.locator('.ticket-milestone')).toHaveText('到 10 台 · 每台 ×1.75');
+  await expect(ticket.locator('.ticket-blurb')).toContainText('常态增产 +4.8/秒');
+  await ticket.click({ delay: 830 });
+  const paid = await qa(page, ({ game }) => ({ wallet: game.sim.state.popcorn, n: game.sim.state.owned[0] }));
+  expect(paid).toEqual({ wallet: 1e9 - price, n: 10 });
+  await expect(ticket.locator('.ticket-batch')).toHaveText('×15');
+  await page.locator('.bulk .seg-item', { hasText: '最大' }).click();
+  await expect(ticket.locator('.ticket-batch')).not.toHaveText('×15');
+  await page.locator('.bulk .seg-item').first().click();
+  await expect(ticket.locator('.ticket-batch')).toBeHidden();
+  // Losing focus must cancel an ordinary repeating purchase too.
+  await ticket.hover();
+  await page.mouse.down();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.waitForTimeout(640);
+  await page.mouse.up();
+  expect(await qa(page, ({ game }) => game.sim.state.owned[0])).toBe(10);
+});
+
 const visibleIds = (page: Page, selector: string, key: 'unit' | 'upgrade'): Promise<string[]> =>
   page.locator(selector).evaluateAll((nodes, name) => nodes.filter((node) => (node as HTMLElement).offsetParent !== null).map((node) => (node as HTMLElement).dataset[name]!), key);
 

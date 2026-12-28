@@ -395,13 +395,15 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(68rem, 100%);
+  width: min(68rem, 39vw);
 }
 
 .title-logo {
   position: relative;
   width: 100%;
-  height: 40rem;
+  aspect-ratio: 68 / 40;
+  container-type: inline-size;
+  flex: none;
   margin: 0;
   background: url('./marquee.svg') center / contain no-repeat;
   display: flex;
@@ -412,12 +414,16 @@
   color: #fff6df;
 }
 
-@media (max-aspect-ratio: 1/1) {
+@media (orientation: portrait) {
   .title {
-    padding: var(--edge);
+    padding: max(var(--edge), 3vh);
     justify-content: center;
-    background: radial-gradient(ellipse at center, rgb(9 32 52 / 93%) 10%, rgb(9 32 52 / 82%) 36%, transparent 80%);
+    background: linear-gradient(180deg, rgb(9 32 52 / 89%), transparent 44% 59%, rgb(9 32 52 / 90%));
   }
+  .title-stack { height: 100%; width: min(42vh, 87vw, 650px); }
+  .title-stack .title-line { margin-bottom: auto; }
+  .title-stack .title-start, .title-stack .title-row { width: max(246px, 32rem); }
+  .title-stack .title-row .btn { min-height: 42px; }
 }
 
 .title-logo span span {
@@ -428,8 +434,8 @@
 
 .title-pop {
   position: absolute;
-  top: 6.6rem;
-  font-size: 16.2rem;
+  top: 9.7cqw;
+  font-size: 23.82cqw;
   padding-left: 0.42em;
   letter-spacing: -0.09em;
   color: #ffda48;
@@ -456,8 +462,8 @@
 
 .title-rest {
   position: absolute;
-  top: 26.8rem;
-  font-size: 8.2rem;
+  top: 39.4cqw;
+  font-size: 12.05cqw;
   text-shadow: 0 0.55rem #63132b;
 }
 
@@ -492,15 +498,28 @@
 }
 
 .btn.title-start {
+  position: relative;
   min-width: 32rem;
   height: 7.2rem;
   gap: 1.6rem;
   box-shadow:
     inset 0 0.3rem 0 #ff8c65, inset 0 -0.6rem #ac1733,
     0 0 0 0.32rem #ffdf8c, 0 0.7rem 0 #541b2f, 0 1rem 2rem rgb(2 12 22 / 46%);
-  /* A slow breath, so the way in is obvious without shouting. */
-  animation: title-breathe 1.6s ease-in-out infinite alternate;
 }
+
+/* Let the light breathe. The button and its touch target stay still. */
+.title-start::after {
+  content: '';
+  position: absolute;
+  inset: -0.45rem;
+  border: 0.32rem solid #ffe197;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  animation: title-breathe 2.1s ease-out infinite;
+}
+
+:root[data-motion='reduced'] .title-start::after { display: none; }
 
 .title-start::before {
   content: '';
@@ -511,9 +530,9 @@
 }
 
 @keyframes title-breathe {
-  to {
-    transform: scale(1.035);
-  }
+  0%, 22% { transform: scale(1); opacity: 0; }
+  30% { opacity: 0.68; }
+  80%, 100% { transform: scale(1.09, 1.33); opacity: 0; }
 }
 
 .title-row {
@@ -546,6 +565,9 @@
   gap: var(--s-2);
 }
 
+.is-compact .title-hint.for-keys,
+#ui:not(.is-compact) .title-hint.for-touch { display: none; }
+
 .title-hint kbd,
 kbd {
   display: inline-grid;
@@ -569,6 +591,7 @@ kbd {
 
   .title-pop,
   .title-start,
+  .title-start::after,
   .marquee::before,
   .marquee::after,
   .hint,
@@ -578,55 +601,64 @@ kbd {
   }
 }
 
-/* A word for phones and small windows, over the title (src/ui/handheld.ts). */
-.handheld {
-  position: absolute;
-  inset: 0;
-  z-index: 40;
-  display: grid;
-  place-items: center;
-  padding: var(--s-5);
-  background: rgb(20 7 16 / 72%);
-  pointer-events: auto;
-  transition: opacity 0.2s ease-in;
+/* Touch-first title. Keep the stamp proportional and leave a window onto the stove. */
+#ui.is-compact .title {
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
 }
 
-.handheld.is-gone {
-  opacity: 0;
-  pointer-events: none;
+#ui.is-compact .title-stack {
+  width: min(380px, 100%);
 }
 
-.handheld-card {
-  display: grid;
-  justify-items: center;
-  gap: var(--s-3);
-  width: min(100%, 48rem);
-  max-height: 100%;
-  overflow: auto;
-  padding: var(--s-6) var(--s-5) var(--s-5);
-  border-radius: var(--r-l);
-  background: var(--paper-raised);
-  color: var(--ink);
-  text-align: center;
-  box-shadow: inset 0 0 0 0.1rem var(--paper-line), var(--e3);
+#ui.is-compact .title-line {
+  margin: 10px 0 17px;
+  font-size: clamp(14px, 2.3vh, 19px);
 }
 
-.handheld-icon svg {
-  display: block;
-  width: 7.2rem;
-  height: 7.2rem;
+#ui.is-compact .title-hints {
+  font-size: 12px;
+  margin-top: 12px;
+  gap: 4px 12px;
 }
 
-.handheld-card h2 {
-  margin: 0;
-  font-size: 3.2rem;
-  font-weight: 400;
+#ui.is-compact .title-row,
+#ui.is-compact .btn.title-start {
+  width: min(238px, 90%);
+  min-width: 0;
 }
 
-.handheld-card p {
-  margin: 0 0 var(--s-2);
-  font-family: var(--font-text);
-  font-size: 2.2rem;
-  line-height: 1.5;
-  color: var(--ink-2);
+#ui.is-compact .btn.title-start {
+  height: 50px;
+  font-size: 22px;
+}
+
+#ui.is-compact .title-row .btn {
+  min-height: 42px;
+  font-size: 16px;
+}
+
+@media (orientation: portrait) {
+  #ui.is-compact .title-stack { width: min(44vh, 94vw, 480px); }
+  #ui.is-compact .title-line { margin-bottom: auto; }
+}
+
+@media (orientation: landscape) {
+  #ui.is-compact .title {
+    padding-left: max(5vw, env(safe-area-inset-left));
+    background: linear-gradient(90deg, rgb(9 32 52 / 93%), rgb(9 32 52 / 74%) 37%, transparent 62%);
+  }
+  #ui.is-compact .title-stack { width: min(43vw, 65vh); }
+  #ui.is-compact .title-logo { width: min(100%, 53vh); }
+  #ui.is-compact .title-line { font-size: min(2.72vw, 14px); margin: 4px 0 12px; }
+  #ui.is-compact .title-hints { font-size: 11px; width: 140%; }
+  #ui.is-compact .title-row { margin-top: 12px; }
+  #ui.is-compact .btn.title-start { height: 42px; font-size: 19px; }
+  #ui.is-compact .title-row .btn { min-height: 37px; }
+}
+
+@media (max-height: 345px) and (orientation: landscape) {
+  #ui.is-compact .title-logo { width: 41vh; }
+  #ui.is-compact .title-line { margin: 2px 0 8px; letter-spacing: 0; }
+  #ui.is-compact .title-row { margin-top: 8px; }
+  #ui.is-compact .title-hints { margin-top: 5px; gap: 3px; }
 }

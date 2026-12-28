@@ -1,3 +1,5 @@
+import { PRODUCERS_IN_ORDER } from './producers.ts';
+
 export interface StageDef {
   readonly id: number;
   readonly name: string;
@@ -9,12 +11,21 @@ export interface StageDef {
   readonly breakLine: string;
 }
 
+export const CANNON_UNLOCK_STAGE = 1;
+
+/** Take the list from the same catalog as the shop, including machines added to earlier rooms. */
+function nextRoom(id: number, name: string, threshold: number, breakLine: string): StageDef {
+  const reward = 1.1;
+  const names = PRODUCERS_IN_ORDER.filter((item) => item.unlockStage === id + 1).map((item) => item.name);
+  if (id + 1 === CANNON_UNLOCK_STAGE) names.push('大炮“砰！”');
+  const rewardText = `产量 ×${reward}，解锁${names.slice(0, -1).join('、')}和${names.at(-1)}`;
+  return { id, name, threshold, reward, rewardText, breakLine };
+}
+
 export const STAGES: readonly StageDef[] = [
-  { id: 0, name: '灶台', threshold: 2_000, reward: 1.1, rewardText: '产量 ×1.1，解锁推车、老式爆米花炮和大炮“砰！”', breakLine: '锅盖飞了。它不会回来了。' },
-  { id: 1, name: '厨房', threshold: 33e6, reward: 1.1, rewardText: '产量 ×1.1，解锁影院爆米花机和爆米花卡车', breakLine: '冰箱门被顶开，窗户也放弃了抵抗。' },
-  { id: 2, name: '电影院', threshold: 300e9, reward: 1.1, rewardText: '产量 ×1.1，解锁焦糖工厂和爆米花飞艇', breakLine: '银幕撑破了。观众说这段特效不错。' },
-  { id: 3, name: '小城', threshold: 250e12, reward: 1.1, rewardText: '产量 ×1.1，解锁火山炉和轨道聚光站', breakLine: '今日路况：全城爆米花河，请绕行。' },
+  nextRoom(0, '灶台', 2_000, '锅盖飞了。它不会回来了。'),
+  nextRoom(1, '厨房', 33e6, '冰箱门被顶开，窗户也放弃了抵抗。'),
+  nextRoom(2, '电影院', 300e9, '银幕撑破了。观众说这段特效不错。'),
+  nextRoom(3, '小城', 250e12, '今日路况：全城爆米花河，请绕行。'),
   { id: 4, name: '地球', threshold: 130e15, reward: 1, rewardText: '进入结局', breakLine: '全球下起了爆米花雪。' },
 ];
-
-export const CANNON_UNLOCK_STAGE = 1;

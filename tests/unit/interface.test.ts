@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { recipeFrom } from '../../src/content/flavors.ts';
 import { defaultSettings, parseSettings } from '../../src/platform/settings.ts';
 import { MOTION, spring } from '../../src/ui/motion.ts';
 
@@ -33,6 +34,18 @@ describe('interface springs', () => {
 });
 
 describe('interface settings', () => {
+  it('admits only distinct real flavors that have been collected on the loaded save', () => {
+    const defaults = defaultSettings();
+    expect(parseSettings('{"recipe":[-1,11]}', defaults).recipe).toEqual([-1, 11]);
+    expect(parseSettings('{"screenShake":false}', defaults).recipe).toEqual([]);
+    for (const input of [null, undefined, {}, 'x', [12], [0, 0.1], ['1'], [-2], [1, 2, 3]]) {
+      expect(recipeFrom(input)).toEqual([]);
+    }
+    expect(recipeFrom([2, 2], 3)).toEqual([2]);
+    expect(recipeFrom([2, 5], 5)).toEqual([]);
+    expect(recipeFrom([2, 5], 6)).toEqual([2, 5]);
+  });
+
   it('keep the interface volume and haptics, and fall back for damaged values', () => {
     const defaults = defaultSettings();
     expect(parseSettings(JSON.stringify({ ui: 0.3, haptics: false }), defaults)).toMatchObject({ ui: 0.3, haptics: false });

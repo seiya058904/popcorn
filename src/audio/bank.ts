@@ -140,16 +140,103 @@ function organPipe(duration: number, hz: number, level = 1): Float32Array {
   return out;
 }
 
+/** A little tin whistle with a sliding piston. */
+function chirp(start: number, end: number, length: number): Float32Array {
+  const out = tone(length, t => {
+    const u = t / length;
+    const w = TAU * (start + (end - start) * u * 0.5) * t + 0.28 * Math.sin(82 * t);
+    return (Math.sin(w) + 0.16 * Math.sin(2 * w)) * Math.sin(Math.PI * u) ** 1.45;
+  });
+  mixIn(out, hiss(length, 81, 3900, 2, u => Math.sin(Math.PI * u)), 0, 0.23);
+  return out;
+}
+
+const C4 = 261.626;
+
 export const SOUND_RECIPES: Record<string, () => Float32Array> = {
+  postbird: () => {
+    const out = seconds(0.82);
+    mixIn(out, knock(370, 0.027, 203), 0, 0.5);
+    mixIn(out, chirp(1030, 1510, 0.118), 0.045, 0.63);
+    mixIn(out, chirp(1620, 1230, 0.19), 0.177, 0.57);
+    mixIn(out, hiss(0.23, 201, 2000, 1.3, u => Math.sin(Math.PI * u)), 0.32, 0.38);
+    mixIn(out, knock(266, 0.036, 204), 0.504, 0.56);
+    mixIn(out, tone(0.29, bell(1046, 0.092, 0.22)), 0.516);
+    return fadeEdges(normalizePeak(out, 0.48), 0.001, 0.031);
+  },
+
+  // Each soloist plays a single C, transposed under the original score in ensemble.ts.
+  'note-spoon': () => {
+    const out = tone(0.48, struck([C4, C4 * 3.03, C4 * 5.21], 0.094));
+    mixIn(out, knock(1010, 0.017, 621), 0, 0.26);
+    return fadeEdges(normalizePeak(out, 0.4), 0.001, 0.06);
+  },
+  'note-mandolin': () => {
+    const out = tone(1.17, t => {
+      const w = TAU * C4 * t;
+      const pair = Math.sin(w) + 0.81 * Math.sin(w * 1.006);
+      const bridge = Math.sin(w * 2.006) + 0.63 * Math.sin(3 * w);
+      return (pair + bridge * Math.exp(-8 * t)) * Math.exp(-t * 3.8);
+    });
+    mixIn(out, hiss(0.025, 610, 4420, 0.7, u => (1 - u) ** 2), 0, 0.52);
+    return fadeEdges(normalizePeak(out, 0.36), 0.002, 0.09);
+  },
+  'note-reed': () => fadeEdges(normalizePeak(tone(1.32, t => {
+    const w = TAU * C4 * t + 0.224 * Math.sin(31 * t);
+    const air = 0.82 + 0.064 * Math.cos(31 * t);
+    return Math.tanh((Math.sin(w) + 0.36 * Math.sin(3 * w) + 0.099 * Math.sin(5 * w)) * air) * Math.exp(-2.85 * t);
+  }), 0.188), 0.049, 0.19),
+  'note-pipe': () => fadeEdges(normalizePeak(organPipe(0.39, C4), 0.219), 0.008, 0.09),
+  'note-glass': () => fadeEdges(normalizePeak(tone(2.43, struck([C4, C4 * 2.002, C4 * 4.014, C4 * 6.08], 0.66)), 0.33), 0.053, 0.25),
+
+  // An occasional sound behind the action, separated by real stretches of quiet.
+  'ambient-stove': () => {
+    const out = hiss(1.84, 552, 2200, 0.79, u => Math.sin(Math.PI * u) ** 1.32);
+    for (let i = 0; i < 3; i++) mixIn(out, tone(0.64, struck([706, 1216, 1899], 0.092)), [0.38, 0.49, 1.06][i]!, 0.37);
+    return fadeEdges(normalizePeak(out, 0.147), 0.14, 0.23);
+  },
+  'ambient-kitchen': () => {
+    // The tabby purring through a little yawn.
+    const out = hiss(2.53, 811, 256, 0.89, u => Math.sin(Math.PI * u) * (0.55 + 0.46 * Math.sin(382 * u)));
+    mixIn(out, tone(0.66, t => {
+      const w = TAU * (382 + 587 * t - 649 * t * t) * t;
+      return (Math.sin(w) + 0.52 * Math.sin(2 * w) + 0.21 * Math.sin(3 * w)) * Math.sin(Math.PI * t / 0.66) ** 2;
+    }), 0.85, 0.093);
+    return fadeEdges(normalizePeak(out, 0.152), 0.08, 0.156);
+  },
+  'ambient-cinema': () => {
+    const out = hiss(2.62, 914, 395, 1.31, u => Math.sin(Math.PI * u));
+    for (let i = 0; i < 51; i++) mixIn(out, knock(i % 3 ? 463 : 628, 0.009, i + 170, 0.04), i / 20, 0.21 * Math.sin(Math.PI * i / 51));
+    return fadeEdges(normalizePeak(out, 0.13), 0.41, 0.54);
+  },
+  'ambient-town': () => {
+    const out = hiss(2.95, 815, 780, 0.61, u => Math.sin(Math.PI * u) ** 1.59);
+    mixIn(out, chirp(1423, 2016, 0.21), 0.33, 0.26);
+    mixIn(out, chirp(1956, 1347, 0.36), 0.571, 0.21);
+    mixIn(out, chirp(1135, 1540, 0.24), 1.62, 0.27);
+    return fadeEdges(normalizePeak(out, 0.16), 0.31, 0.52);
+  },
+  'ambient-earth': () => {
+    const out = hiss(3.55, 819, 327, 3.89, u => Math.sin(Math.PI * u));
+    [880, 1320, 660].forEach((hz, i) => {
+      mixIn(out, tone(1.68, bell(hz, 0.47)), 0.58 + i * 0.41, 0.15);
+      mixIn(out, tone(1.5, bell(hz, 0.29)), 0.77 + i * 0.41, 0.067);
+    });
+    return fadeEdges(normalizePeak(out, 0.223), 0.16, 0.39);
+  },
+
   // Production layers, quietest to loudest. `mix.ts` decides how they cross over.
   'layer-crackle': () => normalizeRms(grainBed(7, 16, 301, () => 0.7), 0.05, 0.5),
   'layer-dense': () => normalizeRms(grainBed(6, 110, 302, () => 0.55), 0.075, 0.55),
   'layer-rain': () => {
-    const band = new Biquad('band', 3200, 0.55);
+    const band = new Biquad('band', 2270, 0.83);
     const air = new OnePole(900);
     const bed = filteredNoise(6, 303, (n) => air.high(band.run(n)));
     const grains = grainBed(6.0, 240, 304, () => 0.4);
-    for (let i = 0; i < Math.min(bed.length, grains.length); i += 1) bed[i]! += grains[i]! * 0.45;
+    for (let i = 0; i < Math.min(bed.length, grains.length); i += 1) {
+      const swell = Math.cos(i * TAU * 4 / bed.length);
+      bed[i] = bed[i]! * (0.46 + swell * 0.13) + grains[i]! * 0.91;
+    }
     return normalizeRms(bed, 0.075, 0.5);
   },
   // Popcorn by the truckload: the same crackle, but from much bigger pieces.
@@ -175,7 +262,7 @@ export const SOUND_RECIPES: Record<string, () => Float32Array> = {
       out[i] =
         low.run(n) * 1.6 * (0.72 + 0.28 * Math.sin((TAU * 3 * t) / length)) +
         mid.run(n) * 1.1 * (0.7 + 0.3 * Math.sin((TAU * 5 * t) / length + 1.3)) +
-        high.run(n) * 0.34 * (0.65 + 0.35 * Math.sin((TAU * 7 * t) / length + 2.4));
+        high.run(n) * 0.25 * (0.65 + 0.35 * Math.sin((TAU * 7 * t) / length + 2.4));
     }
     return normalizeRms(makeLoop(out, 0.5), 0.1, 0.6);
   },
@@ -649,6 +736,14 @@ export const SOUND_RECIPES: Record<string, () => Float32Array> = {
     }
     return normalizePeak(out, 0.42);
   },
+  'break-seed': () => {
+    const out = seconds(1.18);
+    mixIn(out, knock(246, 0.053, 513), 0, 0.84);
+    mixIn(out, hiss(0.13, 514, 1560, 0.85, u => (1 - u) ** 1.9), 0.011, 0.83);
+    mixIn(out, boing(0.38, 390, 355), 0.015, 0.68);
+    [523, 659, 1047].forEach((hz, i) => mixIn(out, tone(0.75, bell(hz, 0.21, 0.31)), 0.036 + 0.074 * i));
+    return fadeEdges(normalizePeak(out, 0.67), 0.001, 0.053);
+  },
   'break-arrive': () => {
     const out = seconds(1.8);
     [392, 523, 659, 784].forEach((frequency) => mixIn(out, tone(1.6, bell(frequency, 0.5, 0.42)), 0));
@@ -713,4 +808,10 @@ SOUND_RECIPES['music-world-bed'] = () => stems('world', MUSIC_WORLD).bed;
 SOUND_RECIPES['music-world-lead'] = () => stems('world', MUSIC_WORLD).lead;
 
 /** Sounds the player needs first come first, so a slow machine still gets feedback early. */
-export const LOAD_ORDER: readonly string[] = Object.keys(SOUND_RECIPES).sort((a, b) => Number(a.startsWith('music')) - Number(b.startsWith('music')));
+const priority = (name: string): number => {
+  if (name.startsWith('ui-') || name === 'buy' || name === 'shovel') return 0;
+  if (name.startsWith('music-')) return 3;
+  if (name.startsWith('layer-') || name.startsWith('ambient-')) return 2;
+  return 1;
+};
+export const LOAD_ORDER: readonly string[] = Object.keys(SOUND_RECIPES).sort((a, b) => priority(a) - priority(b));

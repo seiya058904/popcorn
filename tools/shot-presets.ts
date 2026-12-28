@@ -81,6 +81,92 @@ const kitchen = (name: string, progress: number, units: number[]): ShotPreset =>
 const scene = (name: string, stage: number, progress: number, units: number[]): ShotPreset => stageShot(name, stage, progress, units, stage * 2, 3.5);
 
 export const shotPresets: ShotPreset[] = [
+  ...['egg-post-0', 'egg-fridge', 'egg-post-1', 'egg-post-2', 'egg-post-3', 'egg-post-4'].map((id) => ({
+    name: id,
+    size: { width: 1600, height: 900 },
+    async run(page: Page) {
+      const stage = id === 'egg-fridge' ? 1 : Number(id.slice(-1));
+      await qa(page, (api, input) => {
+        api.set({ stage: input.stage, totalEarned: input.earned, popcorn: input.earned });
+        api.advance(1.35);
+        const point = api.eggPoint(input.id);
+        if (!point) throw new Error('Missing ' + input.id);
+        api.click(point.x, point.y);
+        api.advance(input.id === 'egg-fridge' ? 0.55 : 0.64);
+        if (input.id === 'egg-fridge') {
+          api.viewFrom([-15.4, 3.1, 4], [-21, 1, -12], 50);
+          api.advance(1 / 60);
+        }
+      }, { id, stage, earned: totalAt(stage, id === 'egg-fridge' ? 0.48 : 0.19) });
+    },
+  })),
+  scene('range-lineup', 0, 0.32, [4, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2]),
+  {
+    name: 'first-taste',
+    size: { width: 1600, height: 1000 },
+    async run(page) {
+      await qa(page, (api) => {
+        api.advance(0.2);
+        api.viewFrom([-0.93, 1.31, 4.14], [-1.48, 0.68, 1.85], 32);
+        api.advance(3.66);
+      }, null);
+    },
+  },
+  ...['satellite', 'rain', 'summit', 'poles'].map((name) => ({
+    name,
+    async run(page: Page) {
+      await qa(page, (api, { total, angle }) => {
+        api.set({ stage: 4, totalEarned: total, popcorn: total, upgrades: ['decor-aurora', 'decor-ring'] });
+        api.advance(0.25);
+        if (angle === 'satellite') api.viewFrom([31, -1, 56], [25, -11, 38], 29);
+        else if (angle === 'rain') api.viewFrom([-7, 13, 35], [-16, 9, 16], 31);
+        else if (angle === 'summit') api.viewFrom([6, 9, 30], [0, 3, 0], 27);
+        else api.viewFrom([-15, 14, 163], [0, -22, 0], 37);
+        api.advance(0.5);
+        const point = api.eggPoint(angle === 'satellite' ? 'egg-satellite' : 'egg-cloud');
+        if (point && (angle === 'rain' || angle === 'satellite')) api.click(point.x, point.y);
+        api.advance(angle === 'rain' ? 0.552 : 0.662);
+      }, { total: totalAt(4, name === 'summit' ? 0.033 : 0.593), angle: name });
+    },
+  })),
+  scene('palace-lineup', 2, 0.48, [6, 0, 4, 2, 6, 2, 0, 0, 0, 0, 0, 2, 2]),
+  ...['wheel', 'clocktower', 'park', 'canal'].map((name) => ({
+    name,
+    async run(page: Page) {
+      await qa(page, (api, { total, angle }) => {
+        api.set({ stage: 3, totalEarned: total, popcorn: total });
+        api.advance(0.2);
+        if (angle === 'wheel') api.viewFrom([56, 27, 11], [39.7, 14, -26], 43);
+        else if (angle === 'clocktower') api.viewFrom([5, 27, -10.4], [20, 19, -40], 58);
+        else if (angle === 'canal') api.viewFrom([15, 18, 76.5], [0, 0, 51], 41);
+        else api.viewFrom([-9, 9.7, 22], [0, 2.8, 0], 27);
+        api.advance(2.52);
+      }, { total: totalAt(3, name === 'park' ? 0.007 : name === 'wheel' ? 0.76 : 0.32), angle: name });
+    },
+  })),
+  ...['reel', 'reverse', 'palace', 'marquee'].map((name) => ({
+    name,
+    async run(page: Page) {
+      await qa(page, (api, { total, angle }) => {
+        api.set({ stage: 2, totalEarned: total, popcorn: total });
+        api.advance(0.25);
+        if (angle === 'reverse') api.viewFrom([-14, 2.72, 13.1], [-15, -2, 24], 37);
+        else if (angle !== 'palace') api.viewFrom([0, 16, 19], [0, 16, -44], 37);
+        api.advance(angle === 'reverse' ? 0.41 : 4.71);
+      }, { total: totalAt(2, name === 'marquee' ? 0.03 : name === 'reel' ? 0.56 : 0.31), angle: name });
+    },
+  })),
+  {
+    name: 'kitchen-cat',
+    async run(page) {
+      await qa(page, (api, total) => {
+        api.set({ stage: 1, totalEarned: total, popcorn: total });
+        api.advance(0.5);
+        api.viewFrom([0.4, -1.37, 12.15], [5.568, -3.971, 5.824], 31);
+        api.advance(0.72);
+      }, totalAt(1, 0.22));
+    },
+  },
   {
     name: 'm6-title',
     query: 'title=1',

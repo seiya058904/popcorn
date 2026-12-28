@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { setKitDetail } from '../geometry/kit.ts';
-import { glassUniforms } from '../materials/toy.ts';
+import { glassUniforms, toyMaterials } from '../materials/toy.ts';
 import { GLASS_LAYER, globals } from './globals.ts';
 import { prepareProbe } from './probe.ts';
 import { PostPipeline } from './pipeline.ts';
@@ -39,6 +39,7 @@ export class Stage {
   quality: QualitySettings;
   /** Horizontal principal-point shift as a fraction of width: keeps the action clear of the shop. */
   viewShiftX = 0;
+  viewShiftY = 0;
   /**
    * The canvas's size in CSS pixels, kept up to date by a ResizeObserver. Reading clientWidth on
    * every frame, right after the interface changed its text, forced a layout each time: about 8% of
@@ -50,9 +51,12 @@ export class Stage {
   private height = 0;
   private ratio = 0;
   private appliedShift = Number.NaN;
+  private appliedLift = Number.NaN;
   /** Same pixel format as the scene target, so warmed-up shaders are the ones really used. */
   private readonly preloadTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
   private readonly glass: GlassPiece[] = [];
+  /** A scene generator has no CPU work to do before its bake shaders link. */
+  waitingForBake = false;
 
   constructor(options: StageOptions) {
     this.cssWidth = Math.max(1, options.canvas.clientWidth);
@@ -80,11 +84,25 @@ export class Stage {
     this.post = new PostPipeline(this.renderer, this.quality);
     this.shadow.setSize(this.quality.shadowSize, this.quality.softShadows);
     this.resize();
+    // The enamel, cloth and wood shader is shared by every set and independent
+    // of quality. Submit it before opening IndexedDB, building menus or painting
+    // signs. compile() needs the mesh type, but uploads no vertex buffers.
+    const geometry = new THREE.BufferGeometry();
+    // Match the Kit attributes that participate in Three's program key.
+    for (const name of ['position', 'normal', 'color']) {
+      geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(0), 3));
+    }
+    const material = toyMaterials().body;
+    this.renderer.setRenderTarget(this.preloadTarget);
+    this.renderer.compile(new THREE.Mesh(geometry, material), this.camera, this.scene);
+    this.renderer.setRenderTarget(null);
   }
 
   setQuality(tier: QualityTier): void {
+    if (tier === this.quality.tier && this.post.dynamicScale === 1) return;
     this.quality = QUALITY[tier];
     setKitDetail(this.quality.detail);
+    this.post.dynamicScale = 1;
     this.post.setQuality(this.quality);
     this.shadow.setSize(this.quality.shadowSize, this.quality.softShadows);
     this.width = 0;
@@ -105,7 +123,7 @@ export class Stage {
 
   /** True when the window changed size since the last frame, which also clears the canvas. */
   needsResize(): boolean {
-    return this.cssWidth !== this.width || this.cssHeight !== this.height;
+    return this.cssWidth !== this.width || this.cssHeight !== this.height || Math.min(window.devicePixelRatio || 1, 2) !== this.ratio;
   }
 
   /** The canvas size in CSS pixels, without asking the page for a layout. */
@@ -136,7 +154,7 @@ export class Stage {
     const height = this.cssHeight;
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const sized = width === this.width && height === this.height && ratio === this.ratio;
-    if (sized && this.appliedShift === this.viewShiftX) return;
+    if (sized && this.appliedShift === this.viewShiftX && this.appliedLift === this.viewShiftY) return;
     if (!sized) {
       this.width = width;
       this.height = height;
@@ -148,8 +166,9 @@ export class Stage {
       globals.uOutlinePx.value = Math.max(0.9, this.outputHeight / 640);
     }
     this.appliedShift = this.viewShiftX;
+    this.appliedLift = this.viewShiftY;
     this.camera.aspect = width / height;
-    this.camera.setViewOffset(width, height, width * this.viewShiftX, 0, width, height);
+    this.camera.setViewOffset(width, height, width * this.viewShiftX, height * this.viewShiftY, width, height);
     this.camera.updateProjectionMatrix();
   }
 
@@ -182,6 +201,30 @@ export class Stage {
       while (node && node !== root) node = node.parent;
       if (node === root) piece.distant = true;
     }
+  }
+
+  /** No other scene will draw this tree again. Release each local buffer once,
+   * including the instance matrices Three keeps outside BufferGeometry. */
+  discardTree(root: THREE.Object3D): void {
+    root.removeFromParent();
+    this.shadow.removeTree(root);
+    const geometry = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    const nodes = new Set<THREE.Object3D>();
+    root.traverse((node) => {
+      nodes.add(node);
+      const mesh = node as THREE.Mesh;
+      if (!mesh.geometry) return;
+      geometry.add(mesh.geometry);
+      if (Array.isArray(mesh.material)) mesh.material.forEach((material) => materials.add(material));
+      else materials.add(mesh.material);
+      if (node instanceof THREE.InstancedMesh) node.dispose();
+    });
+    for (let i = this.glass.length - 1; i >= 0; i--) {
+      if (nodes.has(this.glass[i]!.simple)) this.glass.splice(i, 1);
+    }
+    for (const buffer of geometry) buffer.dispose();
+    for (const material of materials) if (!material.userData.shared) material.dispose();
   }
 
   private glassInView(): boolean {
@@ -239,6 +282,18 @@ export class Stage {
     camera.layers.enable(0);
   }
 
+  requestEffects(): void {
+    this.post.requestCompile(this.preloadTarget);
+  }
+
+  requestProbe(): void {
+    if (!this.quality.probes) return;
+    const previous = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.preloadTarget);
+    prepareProbe(this.renderer);
+    this.renderer.setRenderTarget(previous);
+  }
+
   /**
    * Asks the driver to compile every program `root` will need, exactly as it will be drawn, and
    * returns at once: with parallel compilation the work happens off the main thread. Wait for
@@ -249,16 +304,15 @@ export class Stage {
     // Every form of the glass, whichever one this machine ends up using.
     this.showGlass(true, true);
     this.renderer.setRenderTarget(this.preloadTarget);
-    prepareProbe(this.renderer);
     this.renderer.compile(root, this.camera, this.scene);
     this.shadow.compile(this.renderer, root, this.scene);
     this.renderer.setRenderTarget(previous);
   }
 
   /** True once the driver has finished every program asked for so far. */
-  programsReady(): boolean {
-    const programs = (this.renderer.info.programs ?? []) as unknown as Array<{ isReady(): boolean }>;
-    return programs.every((program) => program.isReady());
+  programsReady(names?: readonly string[]): boolean {
+    const programs = (this.renderer.info.programs ?? []) as unknown as Array<{ name: string; isReady(): boolean }>;
+    return programs.every((program) => (names && !names.includes(program.name)) || program.isReady());
   }
 
   /**

@@ -24,9 +24,9 @@ export interface UnitHost {
   sparkle(x: number, y: number, z: number, size: number): void;
   /** Something heavy landed: the camera feels it. */
   thump(): void;
-  onCannonFired(): void;
+  onCannonFired(x: number, y: number, z: number): void;
   /** A machine's own working noise; the world keeps these from piling up. */
-  sound(name: string): void;
+  sound(name: string, x: number, y: number, z: number): void;
   /** True when the player asked for reduced motion. */
   readonly calm: boolean;
 }
@@ -43,6 +43,8 @@ export interface UnitState {
   /** Seconds until the next work cycle fires, out of `period`. */
   timer: number;
   period: number;
+  /** Real seconds since the last shot, for the delayed spill at the end of a motion. */
+  sinceShot: number;
   hop: Spring;
   /** 1 at the moment of firing, fading quickly. */
   shake: number;
@@ -52,7 +54,9 @@ export interface UnitState {
   lidSpin: number;
   /** 0 standing clear, 1 swallowed by the heap; negative until first placed. */
   sunk: number;
-  /** Progress through the change of look at 25, 50 and 100 owned; negative while it waits, 1 when done. */
+  /** Number of production milestones reached, including the repeat awards after 100. */
+  rank: number;
+  /** Progress through an upgrade; negative while it waits, 1 when done. */
   morph: number;
   /** How far a machine on a path has rolled, in its own units, for turning its wheels. */
   travel: number;
@@ -80,22 +84,49 @@ export interface UnitDef {
   shadowParts?: number;
   /** How many leading parts get an outline; small moving parts look better, and cost less, without. */
   inkParts?: number;
+  /** Set when articulated equipment reaches past the main shell. */
+  reach?: number;
   /** Seconds between work cycles. */
   interval: [number, number];
   tints?: string[];
   muzzle: [number, number, number];
+  /** A train's following cars spill from the load, away from the engine's stack. */
+  wagonMuzzle?: [number, number, number];
+  /** Batch delivery beats after the sound and recoil. Coordinates follow that frame's
+   * machine or the given moving part. By default a single flake leaves the muzzle at once. */
+  release?: readonly { after: number; at: [number, number, number]; part?: number }[];
   signs?: MachineSign[];
-  /**
-   * Where the rosette pinned on at 50 owned (silver) and 100 owned (gold) sits, facing +Z after
-   * `ry`. Machines that show those milestones their own way leave it out.
-   */
+  /** Mount for the bronze pin, silver rosette and gold star. Faces +Z after `ry`. */
   badge?: { at: [number, number, number]; size: number; ry?: number; rx?: number };
   /** For machines on a path: the track, in pieces laid one after another when the first arrives. */
   track?(path: import('../scenes/types.ts').UnitPath): THREE.BufferGeometry[];
   /** Chunked generator form of `track`, yielding periodically so background builds never stall. */
   trackSteps?(path: import('../scenes/types.ts').UnitPath): Generator<void, THREE.BufferGeometry[], void>;
   pose(st: UnitState, time: number, index: number, tier: number, base: THREE.Matrix4, put: PutPart): void;
-  fire?(st: UnitState, host: UnitHost, x: number, y: number, z: number, scale: number): void;
+  fire?(st: UnitState, host: UnitHost, x: number, y: number, z: number, scale: number, index: number): void;
+}
+
+/** A small copper button with the silhouette of a corn cob, awarded to the first ten. */
+export function cornPin(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.puck(0.375, 0.326, 0.075, 16, 0.014), { ...M.copper, matrix: at(0, 0, 0, [Math.PI / 2, 0, 0]) });
+  kit.add(P.puck(0.285, 0.276, 0.026, 16, 0.01), { ...M.deepRed, outline: 0, matrix: at(0, 0, 0.07, [Math.PI / 2, 0, 0]) });
+  kit.add(P.sphere(0.115, 7, 5), { ...M.butter, outline: 0, matrix: at(0, 0.04, 0.099, [0, 0, -0.22], [1, 1.54, 0.4]) });
+  for (const s of [-1, 1]) kit.add(P.sphere(0.055, 6, 4), { ...M.cream, outline: 0, matrix: at(s * 0.08, -0.091, 0.132, [0, 0, -s * 0.82], [1, 2.6, 0.4]) });
+  return kit.build();
+}
+
+/** At 75 a pair of pinions unfolds around the silver or gold star. */
+export function pinions(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (const s of [-1, 1]) {
+    for (let j = 0; j < 3; ++j) {
+      kit.add(P.box(0.51 - j * 0.093, 0.081, 0.045, 0.021, 1), {
+        ...M.brass, emissive: 0.16, outline: 0, matrix: at(s * (0.53 - j * 0.047), 0.13 - j * 0.108, 0.055, [0, 0, s * 0.24]),
+      });
+    }
+  }
+  return kit.build();
 }
 
 /** The milestone rosette: a pressed medal with a star, a pleated ring and two ribbon tails. */
@@ -125,15 +156,6 @@ export function rosette(gold: boolean): THREE.BufferGeometry {
   kit.add(P.torus(0.267, 0.025, 6, 24), { ...metal, outline: 0, matrix: at(0, 0, 0.072) });
   kit.add(P.sphere(0.245, 16, 6), { ...M.navy, outline: 0, matrix: at(0, 0, 0.072, [0, 0, 0], [1, 1, 0.15]) });
   kit.add(star(5, 0.52), { ...metal, emissive: 0.21, outline: 0, matrix: at(0, 0, 0.115, [0, 0, 0], 0.231) });
-  if (gold) {
-    for (const s of [-1, 1]) {
-      for (let j = 0; j < 3; ++j) {
-        kit.add(P.box(0.43 - j * 0.085, 0.081, 0.045, 0.021, 1), {
-          ...metal, outline: 0, matrix: at(s * (0.506 - j * 0.041), 0.13 - j * 0.108, 0.055, [0, 0, s * 0.24]),
-        });
-      }
-    }
-  }
   return kit.build();
 }
 
@@ -203,6 +225,35 @@ export const M = {
 } satisfies Record<string, Paint>;
 
 export const paint = (base: Paint, extra: Partial<Paint>): Paint => ({ ...base, ...extra });
+
+/** An enamel dial. Zero is at the top, operating range ±120 degrees.
+ * Origin lies on the face, with a separate red hand driven by the machine. */
+export function dial(kit: Kit, frame: THREE.Matrix4, housing: Paint = M.brass): void {
+  const place = (local: THREE.Matrix4) => frame.clone().multiply(local);
+  kit.add(P.lathe([[0, -0.33], [0.94, -0.33], [1, -0.24], [1, 0.02], [0.88, 0.08], [0.81, 0], [0, 0]], 20, 0, 1),
+    { ...housing, matrix: place(at(0, 0, 0, [Math.PI / 2, 0, 0])) });
+  kit.add(P.sphere(0.86, 18, 5), { ...M.cream, emissive: 0.32, outline: 0, matrix: place(at(0, 0, 0.003, [0, 0, 0], [1, 1, 0.05])) });
+  for (let i = -6; i <= 6; i++) {
+    const angle = -i * Math.PI / 9;
+    kit.add(P.slab(0.062, i % 3 ? 0.12 : 0.21, 0.032), {
+      ...(i >= 4 ? M.red : M.navy), outline: 0, matrix: place(at(-0.68 * Math.sin(angle), 0.68 * Math.cos(angle), 0.054, [0, 0, angle])),
+    });
+  }
+  kit.add(P.slab(0.39, 0.09, 0.03), { ...M.teal, outline: 0, matrix: place(at(0, -0.44, 0.05)) });
+}
+
+export function needle(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.slab(0.086, 0.91, 0.051), { ...M.red, outline: 0, matrix: at(0, 0.245, 0.105) });
+  kit.add(P.sphere(0.134, 9, 5), { ...M.navy, outline: 0, matrix: at(0, 0, 0.133) });
+  return kit.build();
+}
+
+/** Needle winds clockwise over the batch, quivers near pressure and bounces back at release. */
+export function pressure(st: UnitState): number {
+  return (0.5 - cycleOf(st)) * 4.08 + windUp(st, 0.81) * Math.sin(st.spin * 14) * 0.084 -
+    st.shake * Math.sin((1 - st.shake) * 10) * 0.34;
+}
 
 /** A straight rod between two points. */
 export function rod(kit: Kit, a: THREE.Vector3, b: THREE.Vector3, radius: number, material: Paint, radial = 8): void {

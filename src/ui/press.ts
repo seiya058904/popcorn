@@ -13,7 +13,7 @@ export interface PressOptions {
   /** How far it sinks while held: 0.96 for buttons, 0.98 for big cards, 0.9 for small icons. */
   scale?: number;
   /** Holding keeps repeating the action, faster and faster. */
-  repeat?: boolean;
+  repeat?: boolean | (() => boolean);
   /** Holding this long does it, with progress shown on the way; letting go earlier cancels. */
   holdMs?: number;
   onHoldProgress?(progress: number): void;
@@ -104,7 +104,7 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
   };
 
   const end = (): void => {
-    if (options.holdMs) {
+    if (options.holdMs || options.repeat) {
       window.removeEventListener('blur', end);
       document.removeEventListener('visibilitychange', end);
       keyHeld = false;
@@ -124,6 +124,7 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
 
   const repeatStep = (wait: number): void => {
     timer = window.setTimeout(() => {
+      if (!node.isConnected || (node as HTMLButtonElement).disabled || (typeof options.repeat === 'function' && !options.repeat())) return end();
       repeated = true;
       node.classList.add('is-repeating');
       if (!run()) {
@@ -172,7 +173,11 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
     }
     down();
     if (!options.quiet) feedback.press();
-    if (options.repeat) repeatStep(REPEAT_AFTER_MS);
+    if (options.repeat) {
+      window.addEventListener('blur', end);
+      document.addEventListener('visibilitychange', end);
+      if (typeof options.repeat !== 'function' || options.repeat()) repeatStep(REPEAT_AFTER_MS);
+    }
     if (options.holdMs) startHold();
   });
 
@@ -191,6 +196,9 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
   node.addEventListener('pointercancel', (event) => {
     if (event.pointerId === pointer) end();
   });
+  node.addEventListener('lostpointercapture', (event) => {
+    if (event.pointerId === pointer) end();
+  });
 
   // Enter and Space on a focused button arrive as a click with no pointer behind it.
   node.addEventListener('click', (event) => {
@@ -205,9 +213,6 @@ export function pressable(node: HTMLElement, options: PressOptions): () => void 
     const releaseKey = (): void => {
       if (keyHeld) end();
     };
-    node.addEventListener('lostpointercapture', (event) => {
-      if (event.pointerId === pointer) end();
-    });
     node.addEventListener('keydown', (event) => {
       if ((event.key !== 'Enter' && event.key !== ' ') || event.repeat || keyHeld || pointer !== null || (node as HTMLButtonElement).disabled) return;
       event.preventDefault();

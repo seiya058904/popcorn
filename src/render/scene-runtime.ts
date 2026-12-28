@@ -22,11 +22,10 @@ import { Pile } from './popcorn/pile.ts';
 import { EGGS } from '../content/props.ts';
 import type { EggSpot } from './scenes/eggs.ts';
 import { moodScratch, storyMood } from './scenes/story.ts';
+import { wings } from './scenes/wings.ts';
 import type { SceneContext, SceneParts, SceneSpec, UnitKindName } from './scenes/types.ts';
-import { UnitRig, type UnitHost } from './units.ts';
+import { UNIT_ORDER, UnitRig, type UnitHost } from './units.ts';
 
-/** Same order as the producers, so a unit's index in the save picks its rig. */
-const UNIT_ORDER: UnitKindName[] = ['pan', 'microwave', 'cart', 'cannon', 'cinema', 'truck', 'factory', 'airship', 'volcano', 'orbital', 'toaster', 'mixer', 'organ', 'train', 'typhoon'];
 /** The vessel simmers on its own, matching the small income it makes without any machine. */
 const SIMMER_POPS_PER_SECOND = 0.55;
 /** New machines wait for the shovel to dig before they drop in. */
@@ -50,6 +49,7 @@ const sceneRay = new THREE.Ray();
 const toScene = new THREE.Matrix4();
 const heapBox = new THREE.Box3();
 const heapPoint = new THREE.Vector3();
+const soundPoint = new THREE.Vector3();
 const emberColor = new THREE.Color(2.8, 1.05, 0.25);
 const butterColor = new THREE.Color('#ffd25a').multiplyScalar(1.3);
 
@@ -57,8 +57,8 @@ export interface RuntimeHooks {
   onBurst(position: THREE.Vector3, combo: number, gain: number, manual: boolean, golden: boolean): void;
   onLand(gain: number): void;
   onSquash(): void;
-  onMachineCannon(): void;
-  onMachineSound(name: string): void;
+  onMachineCannon(pan: number): void;
+  onMachineSound(name: string, pan: number): void;
   onMachineThump(): void;
 }
 
@@ -107,6 +107,7 @@ export class SceneRuntime {
   private butterDue = 0;
   private fountainBudget = 0;
   private live: boolean;
+  private wings: THREE.Group | null = null;
 
   /** Cheap: the scene itself is made by construct(). */
   constructor(stage: Stage, spec: SceneSpec, rng: Rng, hooks: RuntimeHooks, live: boolean) {
@@ -126,6 +127,7 @@ export class SceneRuntime {
       for (const child of this.root.children) child.userData.budget ??= label;
     };
     this.parts = yield* spec.build(stage, this.root);
+    if (live) this.wings = wings(stage, this.root, spec.id);
     tagNew('set');
     yield;
     this.pile = new Pile(stage, this.root, spec.pile, live);
@@ -139,6 +141,8 @@ export class SceneRuntime {
     if (!live) {
       this.pile.setLevel(1);
       this.pile.update(0);
+      this.dropOutlines();
+      stage.setGlassDistant(this.root);
       this.parts.settleAsMiniature?.();
       return;
     }
@@ -154,6 +158,7 @@ export class SceneRuntime {
       this.sprites,
       rng,
       {
+        camera: stage.camera,
         onSquash: () => {
           this.parts.kick?.(0);
           hooks.onSquash();
@@ -233,14 +238,18 @@ export class SceneRuntime {
         this.lastThump = this.clock;
         hooks.onMachineThump();
       },
-      onCannonFired: () => {
+      onCannonFired: (x, y, z) => {
         this.flock?.scare();
-        hooks.onMachineCannon();
+        if (this.clock - (this.soundClock.get('work-cannon') ?? -9) < SOUND_GAP) return;
+        this.soundClock.set('work-cannon', this.clock);
+        this.root.localToWorld(soundPoint.set(x, y, z));
+        hooks.onMachineCannon(soundPoint.project(stage.camera).x);
       },
-      sound: (name) => {
+      sound: (name, x, y, z) => {
         if (this.clock - (this.soundClock.get(name) ?? -9) < SOUND_GAP) return;
         this.soundClock.set(name, this.clock);
-        hooks.onMachineSound(name);
+        this.root.localToWorld(soundPoint.set(x, y, z));
+        hooks.onMachineSound(name, soundPoint.project(stage.camera).x);
       },
     };
     for (const kind of UNIT_ORDER) {
@@ -260,6 +269,7 @@ export class SceneRuntime {
    */
   *captureProbe(immediate: boolean): Generator<void, void, void> {
     const { spec, stage } = this;
+    if (!stage.quality.probes) return;
     const k = spec.pile.k;
     const position = spec.probe?.clone() ?? new THREE.Vector3(spec.pile.centerX, spec.steamY + 0.9 * k, spec.pile.centerZ);
     const scratch = moodScratch();
@@ -459,7 +469,6 @@ export class SceneRuntime {
     }
   }
 
-  /** A burst from the vessel when a run of clicks reaches a round number. */
   /**
    * Every 12 clicks in a run: a ring over the heap and a few extra pops. Each tier (12, 24, 48, 96)
    * changes the ring's color and adds sparks; the top tier's rings run through the rainbow.
@@ -485,7 +494,18 @@ export class SceneRuntime {
       const speed = (this.rng.range(2.8, 3.4) + arc * 0.86) * k;
       this.sprites.spawn({ x, y: top, z, vx: Math.cos(a) * speed, vy: (this.rng.range(5, 5.8) - arc) * k, vz: Math.sin(a) * speed, gravity: 12 * k, drag: 0.8, sizeStart: 0.12 * k, sizeEnd: 0.04 * k, life: this.rng.range(0.45, 0.75), color: tierColor(tier, hue + i / 6, burstColor), alpha: 1.2, additive: 1, kind: arc === 0 ? SpriteKind.Star : SpriteKind.Spark });
     }
-    for (let i = 0; i < 4 + power * 2; i += 1) this.popFromVessel(k);
+    // The real flakes open into a crown between the sparks. Two alternating
+    // heights keep the silhouette legible when the fountain is already busy.
+    const petals = 4 + tier * 2;
+    for (let i = 0; i < petals; i += 1) {
+      const a = hue * Math.PI * 2 + i * Math.PI * 2 / petals;
+      const tall = i % 2 === 0;
+      this.director.launch(x + Math.cos(a) * 0.18 * k, top, z + Math.sin(a) * 0.18 * k, {
+        flight: (tall ? 0.86 : 0.68) + tier * 0.055,
+        scale: tall ? 0.42 : 0.31, reach: 1.32, azimuth: a, radius: tall ? 0.75 : 1, quiet: true,
+      });
+    }
+    this.pile.impact(x, z, -1.4 - tier * 0.6, this.spec.homeRadius * 0.62);
   }
 
   dropParcel(): void {
@@ -634,7 +654,10 @@ export class SceneRuntime {
     for (let i = 0; i < count; i += 1) {
       const fx = x + (i ? this.rng.range(-0.06, 0.06) * reach : 0);
       const fz = z + (i ? this.rng.range(-0.06, 0.06) * reach : 0);
-      this.director.launch(fx, this.pile.heightAt(fx, fz) + 0.04 * shape.k, fz, { flight: this.rng.range(0.35, 0.55), scale: this.rng.range(0.32, 0.42), reach: 1.05, silent: true });
+      this.director.launch(fx, this.pile.heightAt(fx, fz) + 0.12 * shape.k, fz, {
+        flight: this.rng.range(0.26, 0.44), scale: this.rng.range(0.24, 0.34), reach: 1.05,
+        azimuth: a + this.rng.range(-0.18, 0.18), radius: this.rng.range(0.74, 1), silent: true,
+      });
     }
     if (slide) this.pile.impact(x, z, HEAP_LIFE.slideDent, HEAP_LIFE.slideRadius * reach);
   }
@@ -701,6 +724,10 @@ export class SceneRuntime {
 
   /** As the camera pulls away, this scene stops casting shadows: they would be too small to see. */
   beginShrinking(stage: Stage): void {
+    if (this.wings) {
+      stage.discardTree(this.wings);
+      this.wings = null;
+    }
     stage.setGlassDistant(this.root);
     stage.shadow.removeTree(this.root);
     this.dropOutlines();
@@ -720,12 +747,20 @@ export class SceneRuntime {
     });
   }
 
+  /** Once the camera is two worlds further out even the miniature is invisible.
+   * This also covers an abandoned, partly built room after jumping to a save. */
+  discard(): void {
+    this.probe.dispose();
+    this.pile?.retireSurface();
+    this.stage.discardTree(this.root);
+  }
+
   /** Called once this scene has been outgrown and shrinks into a prop in the next one. */
   retire(stage: Stage): void {
     this.live = false;
-    stage.setGlassDistant(this.root);
-    stage.shadow.removeTree(this.root);
-    this.dropOutlines();
+    // A save import can jump one room without ever playing the camera transition.
+    // The old room's wraparound walls must go before it becomes a miniature.
+    this.beginShrinking(stage);
     this.pile.retireSurface();
     if (this.batches) this.batches.group.visible = false;
     this.sprites.mesh.visible = false;

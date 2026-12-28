@@ -1,6 +1,8 @@
 import { AudioEngine } from './audio/engine.ts';
 import { MUSIC_HOME } from './audio/music.ts';
+import { recipeFrom } from './content/flavors.ts';
 import { formatAmount } from './content/format.ts';
+import { isLetter } from './content/props.ts';
 import { HOLD_POP } from './content/skills.ts';
 import { EventBus } from './events/bus.ts';
 import type { GameEvents } from './events/game-events.ts';
@@ -12,6 +14,7 @@ import type { QualityTier } from './render/core/quality.ts';
 import { COMBO_PITCH } from './render/fx/combo.ts';
 import { Stage } from './render/core/stage.ts';
 import type { FinaleBeat } from './render/scenes/types.ts';
+import { sights } from './render/sights.ts';
 import { World, type BreakBeat } from './render/world.ts';
 import { showIntensity } from './sim/economy.ts';
 import type { UpgradeConversion } from './sim/save.ts';
@@ -73,6 +76,8 @@ const DYNAMIC_SCALES = [1, 0.85, 0.72];
 /** A window this fast means frames arrive with the display, so there may be room to spare. */
 const SMOOTH_FRAME_SECONDS = 0.0175;
 const RAISE_AFTER_WINDOWS = 10;
+const MAX_RAISE_WINDOWS = 40;
+const TIER_RECOVERY_WINDOWS = 50;
 
 /** What a save from before the upgrade rows is told when it is first loaded. */
 export function conversionText(converted: UpgradeConversion, offline: number): string {
@@ -81,8 +86,9 @@ export function conversionText(converted: UpgradeConversion, offline: number): s
   return `升级合并成了手艺、产线、玩法、装修四栏。你原来的升级折算成 ${converted.rungs} 档${refund}。设备的四档升级改成了里程碑，台数一到自动翻倍。进度都还在。${away}`;
 }
 
-/** A cautious first guess; the frame-time watcher corrects it downward if needed. */
+/** Start here on automatic and allow the frame-time watcher to recover this far. */
 function initialTier(gpuName: string): QualityTier {
+  if (/SwiftShader|llvmpipe|Microsoft Basic Render/i.test(gpuName)) return 'low';
   return /RTX|GTX 1[06-9]|Radeon RX|Radeon Pro|Arc A|Apple M\d (Pro|Max|Ultra)/i.test(gpuName) ? 'ultra' : 'high';
 }
 
@@ -96,8 +102,8 @@ export class Game {
   /** Tickets flying in from the shop, and popcorn streaming into the counter. */
   private readonly flyIn: FlyIn;
   private readonly photo: PhotoMode;
-  /** In photo mode, whether the scene goes on moving while the economy is held. */
-  private photoAnimate = false;
+  /** In photo mode, how quickly the picture moves while the economy is held. */
+  private photoSpeed = 0;
   readonly menus: Menus;
   readonly audio = new AudioEngine();
   readonly capture: boolean;
@@ -122,14 +128,19 @@ export class Game {
   private away = false;
   private running = false;
   private clickActivity = 0;
+  private creditsDue = false;
+  private receipt: LoadOutcome['offline'] = null;
   /** Where the mouse is being held down, and how long until the next pop. */
   private hold: { pointer: number; x: number; y: number; wait: number } | null = null;
   private perfSum = 0;
   private perfFrames = 0;
   private slowWindows = 0;
   private smoothWindows = 0;
-  /** Smooth windows needed before trying a sharper picture again; doubles after every retreat. */
+  /** Back off after a failed recovery. Do not punish a long run with an unbounded wait. */
   private raiseAfter = RAISE_AFTER_WINDOWS;
+  private autoTier: QualityTier = 'high';
+  private qualityChoice: Settings['quality'] = 'auto';
+  private probing = false;
   private pausedFrames = 0;
 
   constructor(options: GameOptions) {
@@ -145,27 +156,29 @@ export class Game {
       },
     });
     this.hud.onSkip = () => this.world.skipTransition();
+    this.hud.onRestart = (skin) => void this.restartRun(skin);
+    this.hud.onLeaveCredits = (replay) => this.world.leaveCredits(replay);
     this.world = new World(this.stage, this.sim, this.bus, this.impact, {
       onBurst: (x, y, combo, gain, manual, golden) => {
         if (manual) {
-          this.audio.pop(combo);
+          this.audio.pop(combo, 2 * x / this.stage.viewWidth - 1);
           this.hud.floatGain(x, y, gain, golden);
           if (golden) {
             this.audio.effect('chime', 'small', 1.5);
             feedback.bought();
           }
         } else {
-          this.audio.crackle();
+          this.audio.crackle(2 * x / this.stage.viewWidth - 1);
         }
       },
       onLand: (gain) => {
         if (gain > 0) this.hud.popCounter();
       },
-      onMachineCannon: () => {
-        this.audio.effect('cannon-fire', 'tap', 1.5);
-        this.audio.effect('pigeons');
+      onMachineCannon: (pan) => {
+        this.audio.effect('cannon-fire', 'tap', 1.5, pan);
+        this.audio.effect('pigeons', 'tap', 1, pan * 0.52);
       },
-      onMachineSound: (name) => this.audio.machine(name),
+      onMachineSound: (name, pan) => this.audio.machine(name, pan),
       onCombo: (_count, tier) => {
         this.audio.effect('combo', tier >= 3 ? 'medium' : 'small', COMBO_PITCH[Math.max(0, tier - 1)]);
         this.hud.comboGlow(tier);
@@ -175,15 +188,22 @@ export class Game {
       onBreakBeat: (beat, stage) => this.onBreakBeat(beat, stage),
       // Without music yet, a steady beat at the opening tempo stands in.
       beatPhase: () => this.audio.beatPhase() ?? (this.visualTime * (MUSIC_HOME.bpm / 60)) % 1,
+      canStartFinale: () => this.readyForFilm(),
+      onFinaleStart: () => {
+        this.cancelInput();
+        this.hud.setCinematic(true);
+        this.hud.setSkipVisible(true);
+        this.audio.duck(false);
+      },
       onFinaleBeat: (beat) => this.onFinaleBeat(beat),
       onFinaleDone: () => {
         this.audio.duck(false);
         this.hud.setCinematic(false);
         this.hud.setSkipVisible(false);
-        this.hud.showCredits(() => void this.restartRun());
+        this.creditsDue = true;
       },
       onEgg: (id, first, x, y) => {
-        this.audio.effect(EGG_SOUNDS[id] ?? 'boing', 'small');
+        this.audio.effect(isLetter(id) ? 'postbird' : EGG_SOUNDS[id] ?? 'boing', 'small', 1, 2 * x / this.stage.viewWidth - 1);
         if (first) {
           this.audio.effect('unveil', 'small');
           feedback.milestone();
@@ -196,7 +216,14 @@ export class Game {
       },
       onHover: (target) => this.hud.setHover(target),
     });
+    this.world.drawerShift = this.hud.shop.drawer.shift;
     this.world.backgroundBuilds = !options.capture;
+    this.hud.shop.tasting.onPick = (pick) => {
+      this.world.recipe = this.settings.recipe = pick;
+      saveSettings(this.store, this.settings);
+      this.world.current?.flavor?.season(pick, this.settings.reduceMotion);
+      this.audio.effect('shake', 'tap', pick.length === 2 ? 1.21 : 1.01);
+    };
     this.flyIn = new FlyIn(options.uiRoot);
     this.flyIn.onCrumb = (last) => this.hud.popCounter(last ? 1 : 0.3);
     this.onFrame((dt) => this.flyIn.update(dt));
@@ -210,7 +237,11 @@ export class Game {
       setPaused: (paused) => this.setPaused(paused),
       showAchievements: () => this.hud.showAchievements(),
       closeOverlay: () => {
-        if (!this.hud.sheetOpen) return false;
+        if (this.world.inFinale && !this.hud.sheetOpen) {
+          this.world.skipTransition();
+          return true;
+        }
+        if (!this.hud.sheetOpen) return this.hud.shop.drawer.close();
         this.hud.closeDialog();
         return true;
       },
@@ -227,18 +258,23 @@ export class Game {
       post: this.stage.post.params,
       canEnter: () => !this.attract && !this.paused && !this.menus.isOpen && !this.hud.sheetOpen && !this.world.inTransition && !options.uiRoot.classList.contains('is-cinematic'),
       begin: () => {
-        this.photoAnimate = false;
+        this.hud.shop.drawer.close();
+        this.photoSpeed = 0;
         this.cancelInput();
         return this.world.holdCamera();
       },
       end: (position, target) => this.world.releaseCamera(position, target),
-      setAnimate: (on) => (this.photoAnimate = on),
+      sights: () => sights(this.world.current!, this.sim.state.legacy.found),
+      owned: () => this.sim.state.owned,
+      showMachine: (unit, owned) => this.world.showMachine(unit, owned),
+      hideMachine: () => this.world.hideMachine(),
+      setSpeed: (speed) => (this.photoSpeed = speed),
       distanceAt: (x, y) => this.world.distanceAt(x, y),
       setViewShift: (shift) => (this.stage.viewShiftX = shift),
       viewShift: () => this.stage.viewShiftX,
       snapshot: () => {
         // Drawn and read in the same task, while the canvas still holds the picture.
-        this.stage.render(this.visualTime);
+        this.stage.render(this.world.studioTime ?? this.visualTime);
         return new Promise((resolve) => options.canvas.toBlob(resolve, 'image/png'));
       },
       fileName: () => photoFileName(this.sim.state.stage, new Date()),
@@ -286,6 +322,7 @@ export class Game {
       if (document.visibilityState === 'hidden') this.saveBeforeLeaving();
       else if (this.away) {
         this.away = false;
+        this.audio.setPaused(this.paused);
         this.handleReturn();
       }
     });
@@ -300,6 +337,7 @@ export class Game {
   saveBeforeLeaving(): void {
     if (this.away) return;
     this.away = true;
+    this.audio.setPaused(true);
     this.cancelInput();
     // Loading and the idle title have no new play to save, even if the load itself paid a bonus.
     if (!this.attract) this.saves.saveForExit();
@@ -316,12 +354,14 @@ export class Game {
     } else if (beat === 'blast') {
       audio.duck(false);
       audio.effect('break-blast', 'epic');
-      audio.effect('break-whoosh', 'large');
+      audio.effect('break-whoosh', 'large', 1 - 0.036 * stage);
+    } else if (beat === 'pop') {
+      audio.effect('break-seed', 'medium', [1, 1.122, 1.26, 1.498][stage]!, stage % 2 ? 0.26 : -0.26);
     } else {
       audio.effect('break-arrive', 'large');
       audio.setTrack(stage + 1 >= WORLD_MUSIC_STAGE ? 'world' : 'home');
       audio.setSpace(stage + 1);
-      this.hud.showSlate(stage + 1);
+      if (!this.sim.state.ended) this.hud.showSlate(stage + 1);
       this.hud.setSkipVisible(false);
     }
   }
@@ -337,10 +377,14 @@ export class Game {
     else audio.effect('hand-grab', 'large');
   }
 
+  private readyForFilm(): boolean {
+    return !this.attract && !this.paused && !this.away && !this.photo.active && !this.hud.sheetOpen && !this.menus.isOpen;
+  }
+
   /** A new pot starts from a clean page, so nothing from the old world lingers in memory. */
-  private async restartRun(): Promise<void> {
+  private async restartRun(skin: number): Promise<void> {
     if (!this.sim.state.ended) return;
-    if (await this.saves.restartRun()) location.reload();
+    if (await this.saves.restartRun(skin)) location.reload();
     else this.hud.restartFailed();
   }
 
@@ -359,6 +403,12 @@ export class Game {
       audio.effect('shovel');
     });
     bus.on('flavor_unlocked', () => {
+      // New purchases go on the table automatically. Never charge for using the album.
+      if (this.settings.recipe.length) {
+        this.settings.recipe = [];
+        this.hud.shop.tasting.restore([]);
+        saveSettings(this.store, this.settings);
+      }
       audio.effect('shake', 'medium');
       audio.effect('chime', 'medium');
     });
@@ -377,11 +427,6 @@ export class Game {
       audio.effect('pigeons');
       if (result === 'perfect') audio.effect('cannon-perfect', 'large');
     });
-    bus.on('ending_reached', () => {
-      this.hud.setCinematic(true);
-      this.hud.setSkipVisible(true);
-      audio.duck(false);
-    });
     bus.on('kernel_popped', () => {
       this.clickActivity = Math.min(1, this.clickActivity + 0.1);
     });
@@ -393,8 +438,10 @@ export class Game {
     const fonts = document.fonts.load('64px Kuaile', '爆米花').catch(() => undefined).then(() => performance.mark('boot:fonts'));
     this.store = this.capture ? memoryStore() : await openStore();
     Object.assign(this.settings, await loadSettings(this.store, this.settings));
+    this.autoTier = initialTier(this.stage.gpuName());
+    this.qualityChoice = this.settings.quality;
     if (!this.fixedQuality && !this.capture) {
-      this.stage.setQuality(this.settings.quality === 'auto' ? initialTier(this.stage.gpuName()) : this.settings.quality);
+      this.stage.setQuality(this.settings.quality === 'auto' ? this.autoTier : this.settings.quality);
     }
     this.applySettings();
     this.saves = new SaveManager(this.sim, this.store);
@@ -402,9 +449,16 @@ export class Game {
       if (this.store.persistent === false) this.menus.setSaveStatus('temporary');
       else this.saves.onSave = (saved) => this.menus.setSaveStatus(saved ? 'ok' : 'failed');
     }
-    const [outcome] = await Promise.all([this.saves.load(), fonts]);
+    const saved = this.saves.load();
+    this.stage.requestEffects();
+    const [outcome] = await Promise.all([saved, fonts]);
     performance.mark('boot:save');
-    this.world.syncToSave();
+    const { flavors, legacy } = this.sim.state;
+    const pick = recipeFrom(this.settings.recipe, Math.max(flavors, legacy.flavorAlbum));
+    this.world.recipe = this.settings.recipe = pick;
+    this.hud.shop.tasting.update(flavors, legacy.flavorAlbum);
+    this.hud.shop.tasting.restore(pick);
+    await this.world.syncToSave();
     performance.mark('boot:scene');
     this.audio.setTrack(this.sim.state.stage >= WORLD_MUSIC_STAGE ? 'world' : 'home');
     this.audio.setSpace(this.sim.state.stage);
@@ -422,6 +476,17 @@ export class Game {
     performance.mark('boot:compile');
     this.stage.preload(this.stage.scene);
     performance.mark('boot:preload');
+    // The first draw uses painted reflections. Let the driver finish the room
+    // integration passes in the background, without making the title wait.
+    this.stage.requestProbe();
+    return outcome;
+  }
+
+  /** A hidden migration notice must never take focus or Escape from the title. */
+  private startPlaying(outcome: LoadOutcome): void {
+    this.attract = false;
+    this.world.attract = false;
+    this.hud.setHidden(false);
     if (outcome.migrated) {
       this.hud.showNotice('配方大改版', '这一版的数值全部重做，这一锅要从头开始。成就、口味图鉴和再来一锅的记录都还在。');
     } else if (outcome.converted) {
@@ -433,7 +498,6 @@ export class Game {
         outcome.source === 'backup' ? '最新存档已损坏，已从备份恢复。' : '存档已损坏且没有可用备份，只能重新开始。',
       );
     }
-    return outcome;
   }
 
   applySettings(): void {
@@ -450,27 +514,43 @@ export class Game {
     this.impact.prefs.flash = s.reduceMotion ? 0.35 : 1;
     this.world.showSpeed = s.showSpeed;
     this.world.reduceMotion = s.reduceMotion;
-    if (s.quality !== 'auto' && !this.fixedQuality && this.stage.quality.tier !== s.quality) this.setTier(s.quality);
+    if (!this.fixedQuality && this.qualityChoice !== s.quality) {
+      this.qualityChoice = s.quality;
+      this.perfFrames = this.perfSum = this.slowWindows = this.smoothWindows = 0;
+      this.raiseAfter = RAISE_AFTER_WINDOWS;
+      this.probing = false;
+      this.setTier(s.quality === 'auto' ? this.autoTier : s.quality);
+    }
   }
 
   private setTier(tier: QualityTier): void {
-    this.stage.setDynamicScale(1);
+    if (tier === this.stage.quality.tier && this.stage.dynamicScale === 1) return;
     this.stage.setQuality(tier);
     this.world.qualityChanged();
+    this.pausedFrames = 0;
+  }
+
+  resize(): void {
+    this.stage.resize();
+    this.photo.resize();
+    this.pausedFrames = 0;
   }
 
   /** Shows the title over the idling world and waits for the player. */
-  async showTitle(): Promise<void> {
+  async showTitle(outcome: LoadOutcome): Promise<void> {
     this.world.attract = true;
-    this.world.snapInset(TITLE_INSET);
+    this.world.snapInset(this.titleInset);
     await this.menus.showTitle(this.uiRoot, this.sim.state.stats.clicks > 0 || this.sim.state.totalEarned > 0);
-    this.attract = false;
-    this.world.attract = false;
+    this.startPlaying(outcome);
   }
 
-  startImmediately(): void {
-    this.attract = false;
+  startImmediately(outcome: LoadOutcome): void {
     this.menus.startImmediately();
+    this.startPlaying(outcome);
+  }
+
+  private get titleInset(): number {
+    return this.stage.viewHeight >= this.stage.viewWidth ? 0 : TITLE_INSET;
   }
 
   private cancelInput(): void {
@@ -480,8 +560,9 @@ export class Game {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
+    if (paused) this.hud.shop.drawer.close();
     if (paused) this.cancelInput();
-    this.audio.setPaused(paused);
+    this.audio.setPaused(paused || this.away);
     this.lastTimestamp = 0;
     if (paused && !this.attract && !this.away) void this.saves.save();
   }
@@ -489,9 +570,25 @@ export class Game {
   /** Time spent with the tab hidden or the machine asleep counts as being away. */
   private handleReturn(): void {
     const report = this.attract ? null : this.saves.resume(Date.now(), this.lastActive);
-    if (report) this.hud.showOffline(report.seconds, report.gained);
+    if (report) {
+      // An offline payout may have already started a breakout. Return its
+      // camera and make the welcome-back dialog reachable before drawing.
+      this.photo.exit();
+      // Avoid two modal sheets claiming the keyboard at once. The balance
+      // has already changed. Only the receipt waits for a free screen.
+      this.receipt = this.receipt
+        ? { seconds: this.receipt.seconds + report.seconds, gained: this.receipt.gained + report.gained }
+        : report;
+      this.showReceipt();
+    }
     this.lastTimestamp = 0;
     this.stepper.reset();
+  }
+
+  private showReceipt(): void {
+    if (!this.receipt || !this.readyForFilm()) return;
+    this.hud.showOffline(this.receipt.seconds, this.receipt.gained);
+    this.receipt = null;
   }
 
   onFrame(listener: (deltaSeconds: number) => void): void {
@@ -516,8 +613,10 @@ export class Game {
     const startedAt = performance.now();
     // Photo mode holds the economy; the scene goes on moving only if the player asks for it.
     const photo = this.photo.active;
+    // A DPR change may not dispatch resize. Fit the new lens before exposing the still.
+    if (photo && this.stage.needsResize()) this.resize();
     const delta = this.paused || photo ? 0 : Math.min(deltaSeconds, MAX_FRAME_SECONDS);
-    const viewDelta = photo && this.photoAnimate && !this.paused ? Math.min(deltaSeconds, MAX_FRAME_SECONDS) : delta;
+    const viewDelta = photo && !this.paused ? Math.min(deltaSeconds, MAX_FRAME_SECONDS) * this.photoSpeed : delta;
     if (!this.attract) {
       this.stepper.advance(delta, (step) => {
         this.sim.step(step);
@@ -528,13 +627,22 @@ export class Game {
       this.stepHold(delta);
     }
 
-    const visualDelta = viewDelta * this.impact.timeScale(viewDelta);
-    this.impact.update(viewDelta);
-    this.visualTime += visualDelta;
-    // Sprites read the shared clock while spawning, so it must advance first.
-    this.stage.setTime(this.visualTime);
-    this.world.uiInset = this.attract ? TITLE_INSET : this.hud.shopInset;
+    const studio = this.world.studioTime !== undefined;
+    const visualDelta = studio ? viewDelta : viewDelta * this.impact.timeScale(viewDelta);
+    if (!studio) {
+      this.impact.update(viewDelta);
+      this.visualTime += visualDelta;
+      // Sprites read the shared clock while spawning, so it must advance first.
+      this.stage.setTime(this.visualTime);
+    }
+    if (this.receipt) this.showReceipt();
+    this.world.uiInset = this.attract ? this.titleInset : this.hud.shopInset;
     this.world.update(visualDelta);
+    // Do not replace a return receipt, storage warning or migration notice.
+    if (this.creditsDue && this.readyForFilm()) {
+      this.creditsDue = false;
+      this.hud.showCredits();
+    }
     this.hud.setHidden(this.attract);
     this.hud.update(delta, this.world.pendingGain);
     this.clickActivity = Math.max(0, this.clickActivity - delta * 0.12);
@@ -542,7 +650,7 @@ export class Game {
     this.photo.update();
     // A paused world does not change, so the last picture stays on screen and the GPU rests.
     // A resize clears the canvas, so that still gets one new frame.
-    if (!this.paused || this.pausedFrames < 1 || this.stage.needsResize()) this.stage.render(this.visualTime);
+    if (!this.paused || this.pausedFrames < 1 || this.stage.needsResize()) this.stage.render(this.world.studioTime ?? this.visualTime);
     this.pausedFrames = this.paused ? this.pausedFrames + 1 : 0;
     this.lastFrameCpuMs = performance.now() - startedAt;
     for (const listener of this.frameListeners) listener(delta);
@@ -559,9 +667,9 @@ export class Game {
     }
   }
 
-  /** Steps quality down when frames stay slow, and never fights an explicit choice. */
+  /** Resolution recovers first, then a sustained smooth spell earns one tier. */
   private watchPerformance(seconds: number): void {
-    if (this.settings.quality !== 'auto' || this.fixedQuality || this.paused) return;
+    if (this.settings.quality !== 'auto' || this.fixedQuality || this.paused || this.photo.active) return;
     this.perfSum += Math.min(seconds, 0.1);
     this.perfFrames += 1;
     if (this.perfFrames < PERF_WINDOW_FRAMES) return;
@@ -575,22 +683,35 @@ export class Game {
     if (this.slowWindows >= SLOW_WINDOWS_TO_DROP) {
       this.slowWindows = 0;
       this.smoothWindows = 0;
+      if (this.probing) this.raiseAfter = Math.min(MAX_RAISE_WINDOWS, this.raiseAfter * 2);
+      this.probing = false;
       if (step >= 0 && step < DYNAMIC_SCALES.length - 1) {
         this.stage.setDynamicScale(DYNAMIC_SCALES[step + 1]!);
-        // Coming back down after trying higher: wait longer before trying again.
-        this.raiseAfter *= 2;
       } else if (index > 0) {
         this.setTier(TIER_ORDER[index - 1]!);
       }
-    } else if (this.smoothWindows >= this.raiseAfter && step > 0) {
+    } else if (this.smoothWindows >= this.raiseAfter && step > 0 && !this.world.inTransition) {
       this.smoothWindows = 0;
+      this.probing = true;
       this.stage.setDynamicScale(DYNAMIC_SCALES[step - 1]!);
+    } else if (step === 0 && this.smoothWindows >= TIER_RECOVERY_WINDOWS + this.raiseAfter && !this.world.inTransition) {
+      this.smoothWindows = 0;
+      this.probing = index < TIER_ORDER.indexOf(this.autoTier);
+      if (this.probing) this.setTier(TIER_ORDER[index + 1]!);
+      else this.raiseAfter = RAISE_AFTER_WINDOWS;
     }
   }
 
   private readonly tick = (timestamp: number): void => {
     if (!this.running) return;
-    if (this.away) {
+    if (this.photo.canRest && !this.away && !this.stage.needsResize()) {
+      this.lastTimestamp = timestamp;
+      requestAnimationFrame(this.tick);
+      return;
+    }
+    if (this.away || (this.paused && this.pausedFrames > 0 && !this.stage.needsResize())) {
+      // The menu animates in CSS. A paused diorama needs no scene traversal,
+      // shadow update, income refresh or audio scheduling between resizes.
       requestAnimationFrame(this.tick);
       return;
     }

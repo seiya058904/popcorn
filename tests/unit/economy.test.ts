@@ -20,6 +20,8 @@ import {
   milestoneMultiplier,
   nextMilestone,
   producerPrice,
+  purchaseGain,
+  stepQuantity,
 } from '../../src/sim/economy.ts';
 import { legacyCost } from '../../src/sim/legacy-upgrades.ts';
 import { checksum, elapsedSince, migrationResetsRun, parseSave, serializeSave } from '../../src/sim/save.ts';
@@ -40,11 +42,11 @@ describe('content tables', () => {
     expect(PRODUCERS).toHaveLength(15);
     expect(FLAVORS).toHaveLength(12);
     expect(STAGES).toHaveLength(5);
-    expect(ACHIEVEMENTS).toHaveLength(45);
+    expect(ACHIEVEMENTS).toHaveLength(46);
     expect(UPGRADES.length).toBeGreaterThanOrEqual(30);
     expect(UPGRADES.length).toBeLessThanOrEqual(40);
     expect(DECOR).toHaveLength(10);
-    expect(EGGS).toHaveLength(15);
+    expect(EGGS).toHaveLength(20);
   });
 
   it('uses unique ids', () => {
@@ -191,6 +193,48 @@ describe('multipliers', () => {
 });
 
 describe('purchases', () => {
+  it('prices each step exactly and predicts every linked per-second gain without touching the wallet', () => {
+    const { sim } = setup();
+    const state = sim.state;
+    state.stage = 4;
+    state.flavors = 11;
+    state.frenzy = 5;
+    state.upgrades = UPGRADES.map(u => u.id);
+    for (const { id } of PRODUCERS) {
+      for (const n of [0, 1, 8, 9, 10, 22, 25, 49, 50, 74, 75, 99, 100, 149, 150, 187]) {
+        state.owned = PRODUCERS.map(p => p.id === id ? n : 21 + p.id);
+        sim.invalidate();
+        const count = stepQuantity(n);
+        const target = n + count;
+        expect(target).toBe(n === 0 ? 1 : nextMilestone(n).at);
+        const quote = sim.price(id, count);
+        expect(quote).toBe(bulkPrice(id, n, count));
+        rich(sim, quote * (1 - 1e-8));
+        expect(sim.buyProducer(id, count)).toBe(false);
+        rich(sim, quote);
+        const before = sim.derived;
+        const preview = purchaseGain(state, before, id, count);
+        expect(state.owned[id]).toBe(n);
+        expect(preview).toBeGreaterThan(0);
+        expect(sim.buyProducer(id, count)).toBe(true);
+        expect(state.owned[id]).toBe(target);
+        expect(state.popcorn).toBe(0);
+        // Difference per line avoids cancellation against a very large late-game total.
+        const actual = sim.derived.unitRates.reduce((sum, v, i) => sum + (v - before.unitRates[i]!), 0);
+        expect(preview / actual).toBeCloseTo(1, 10);
+      }
+    }
+  });
+
+  it('rejects broken ids, fractional and non-finite batches atomically', () => {
+    const { sim } = setup();
+    rich(sim);
+    const before = structuredClone(sim.state);
+    expect(sim.buyProducer(-1, 2)).toBe(false);
+    for (const count of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER]) expect(sim.buyProducer(0, count)).toBe(false);
+    expect(sim.state).toEqual(before);
+  });
+
   it('refuses unaffordable or locked purchases without changing anything', () => {
     const { sim } = setup();
     expect(sim.buyProducer(0)).toBe(false);
@@ -787,6 +831,45 @@ describe('saves', () => {
 });
 
 describe('new game plus', () => {
+  it('keeps the original fifteen discoveries and awards the new set once across restarts', () => {
+    const { sim, bus } = setup();
+    const old = EGGS.filter(e => !e.id.startsWith('egg-post-'));
+    const letters = EGGS.filter(e => e.id.startsWith('egg-post-'));
+    expect(old).toHaveLength(15);
+    const save = createState();
+    save.legacy.found = old.map(e => e.id);
+    save.legacy.achievements = ['egg-all'];
+    save.ended = true;
+    save.stage = STAGES.length;
+    const parsed = parseSave(serializeSave(save));
+    if (!parsed.ok) throw new Error('expected existing album');
+    sim.load(parsed.state);
+    const awards: string[] = [];
+    bus.on('achievement_unlocked', event => awards.push(event.id));
+    sim.load(sim.nextRunState()!);
+    expect(sim.state.legacy.achievements).toContain('egg-all');
+    for (const letter of letters) {
+      expect(sim.state.legacy.achievements).not.toContain('egg-world');
+      expect(sim.findEgg(letter.id)).toBe(true);
+      expect(sim.findEgg(letter.id)).toBe(false);
+    }
+    expect(sim.state.legacy.found).toHaveLength(20);
+    expect(awards.filter(id => id === 'egg-world' || id === 'egg-all')).toEqual(['egg-world']);
+  });
+
+  it('lets the next pot use any earned enamel without unlocking future colors or losing the bonus', () => {
+    const { sim } = setup();
+    sim.state.ended = true;
+    sim.state.legacy.runs = 2;
+    for (const invalid of [-1, 4, 1.5, NaN, Infinity]) expect(sim.nextRunState(invalid)).toBeNull();
+    expect(sim.nextRunState()!.legacy.potSkin).toBe(3);
+    const oldColor = sim.nextRunState(0)!;
+    expect(oldColor.legacy).toMatchObject({ runs: 3, potSkin: 0 });
+    expect(sim.state.legacy.runs).toBe(2);
+    sim.state.legacy.runs = 23;
+    expect(sim.nextRunState()!.legacy.potSkin).toBe(5);
+  });
+
   it('needs a finished run, then keeps the album, achievements and bonus', () => {
     const { sim } = setup();
     expect(sim.restartRun()).toBe(false);

@@ -1,3 +1,4 @@
+import { recipeFrom, type Recipe } from '../content/flavors.ts';
 import type { QualityTier } from '../render/core/quality.ts';
 import type { KeyValueStore } from './storage.ts';
 
@@ -17,6 +18,7 @@ export interface Settings {
   showSpeed: number;
   reduceMotion: boolean;
   screenShake: boolean;
+  recipe: Recipe;
   /** Reserved for future translations; only Simplified Chinese ships today. */
   language: Language;
 }
@@ -34,6 +36,7 @@ export function defaultSettings(prefersReducedMotion = false): Settings {
     showSpeed: 1,
     reduceMotion: prefersReducedMotion,
     screenShake: !prefersReducedMotion,
+    recipe: [],
     language: 'zh-CN',
   };
 }
@@ -63,6 +66,7 @@ export function parseSettings(text: string | null, defaults: Settings): Settings
     showSpeed: SHOW_SPEEDS.includes(raw.showSpeed as number) ? (raw.showSpeed as number) : defaults.showSpeed,
     reduceMotion: typeof raw.reduceMotion === 'boolean' ? raw.reduceMotion : defaults.reduceMotion,
     screenShake: typeof raw.screenShake === 'boolean' ? raw.screenShake : defaults.screenShake,
+    recipe: recipeFrom(raw.recipe),
     language: 'zh-CN',
   };
 }

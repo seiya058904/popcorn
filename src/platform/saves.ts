@@ -181,8 +181,8 @@ export class SaveManager {
     }
   }
 
-  async restartRun(): Promise<boolean> {
-    const fresh = this.sim.nextRunState();
+  async restartRun(skin?: number): Promise<boolean> {
+    const fresh = this.sim.nextRunState(skin);
     if (!fresh || !await this.replaceForReload(fresh)) return false;
     return this.sim.restartRun(fresh);
   }

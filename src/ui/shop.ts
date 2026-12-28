@@ -1,22 +1,25 @@
 import { FLAVOR_MULTIPLIER, FLAVORS } from '../content/flavors.ts';
 import { formatAmount } from '../content/format.ts';
-import { PRODUCERS_IN_ORDER, type ProducerDef } from '../content/producers.ts';
+import { PRODUCERS, PRODUCERS_IN_ORDER, type ProducerDef } from '../content/producers.ts';
 import { STAGES } from '../content/stages.ts';
 import { TRACK_RUNGS, TRACKS, type TrackDef, type UpgradeDef, type UpgradeTrack } from '../content/upgrades.ts';
-import { hasUpgrade, nextMilestone } from '../sim/economy.ts';
+import { hasUpgrade, milestoneMultiplier, nextMilestone, purchaseGain, stepQuantity } from '../sim/economy.ts';
 import type { Simulation } from '../sim/simulation.ts';
 import { el, setClass, Text } from './dom.ts';
 import { feedback } from './feedback.ts';
+import { ShopDrawer } from './handheld.ts';
+import { TastingCard } from './tasting.ts';
 import { ICONS, UNIT_ICONS } from './icons.ts';
 import { MOTION, motionPrefs, play } from './motion.ts';
 import { pressable } from './press.ts';
 import { Segmented } from './segmented.ts';
 
-type Bulk = 1 | 10 | 100 | 'max';
+type Bulk = 1 | 10 | 100 | 'step' | 'max';
 const BULK_OPTIONS: ReadonlyArray<readonly [Bulk, string]> = [
   [1, '×1'],
   [10, '×10'],
   [100, '×100'],
+  ['step', '升档'],
   ['max', '最大'],
 ];
 
@@ -101,16 +104,15 @@ function setProgress(parts: TicketParts, value: number): void {
   const rounded = Math.round(value * 50) / 50;
   if (rounded === parts.lastProgress) return;
   parts.lastProgress = rounded;
-  parts.progress.style.transform = `scaleX(${rounded})`;
+  parts.progress.style.width = `${Math.round(rounded * 100)}%`;
 }
 
 /** Ready or not; the moment a ticket becomes affordable, a gleam crosses it once. */
 function setReady(parts: TicketParts, ready: boolean): void {
-  if (parts.ready === false && ready) {
-    parts.root.classList.remove('is-shine');
-    void parts.root.offsetWidth;
-    parts.root.classList.add('is-shine');
-  }
+  // Disarming on the falling edge avoids forcing layout for each ready ticket
+  // during a large payout or a change of batch size.
+  if (parts.ready === false && ready) setClass(parts.root, 'is-shine', true);
+  else if (!ready) setClass(parts.root, 'is-shine', false);
   parts.ready = ready;
   setClass(parts.root, 'is-ready', ready);
   setClass(parts.root, 'is-dim', !ready);
@@ -123,14 +125,15 @@ function hop(node: HTMLElement, from = 1.28): void {
 
 export class Shop {
   readonly root: HTMLElement;
+  readonly drawer: ShopDrawer;
   private readonly sim: Simulation;
   private bulk: Bulk = 1;
   private readonly tabs: Array<{ button: HTMLButtonElement; section: HTMLElement; badge: Text }> = [];
   /** Indexed by machine id. */
-  private readonly units: (TicketParts & { milestone: Text })[] = [];
+  private readonly units: (TicketParts & { milestone: Text; count: Text })[] = [];
   private readonly groups: UnitGroup[] = [];
   private readonly flavor: TicketParts;
-  private readonly albumCells: HTMLElement[] = [];
+  readonly tasting: TastingCard;
   private readonly rows: RowParts[] = [];
   private readonly tabControl: Segmented;
   private readonly bulkControl: Segmented;
@@ -154,7 +157,9 @@ export class Shop {
         button.classList.add('shop-tab');
         el('span', '', button, label);
       },
+      () => this.drawer.isOpen ? this.drawer.close() : this.drawer.open(),
     );
+    this.drawer = new ShopDrawer(parent, this.root, head, body);
     this.tabControl.items.forEach((button, index) => {
       const badge = el('span', 'badge num', button);
       this.tabs.push({ button, section: sections[index]!, badge: new Text(badge) });
@@ -169,14 +174,14 @@ export class Shop {
       this.update();
     });
     for (const item of this.bulkControl.items) item.classList.add('num');
+    this.bulkControl.items[BULK_OPTIONS.findIndex(([mode]) => mode === 'step')]!.title = '先买第 1 台，再一次买到下一档';
     for (const stage of STAGES) this.addGroup(unitSection, stage.id);
 
     const flavorSection = sections[1]!;
     this.flavor = ticket(flavorSection, ICONS.flavor);
     this.flavor.root.dataset.flavor = 'next';
     pressable(this.flavor.root, { scale: 0.98, silentRelease: true, action: () => this.sim.buyFlavor() });
-    const album = el('div', 'album', flavorSection);
-    for (const flavor of FLAVORS) this.albumCells.push(el('span', '', album, flavor.name));
+    this.tasting = new TastingCard(flavorSection);
 
     const upgradeSection = sections[2]!;
     for (const track of TRACKS) this.addRow(upgradeSection, track);
@@ -230,11 +235,12 @@ export class Shop {
       const parts = ticket(body, UNIT_ICONS[producer.id]!);
       parts.root.dataset.unit = String(producer.id);
       parts.root.classList.add('is-unit');
-      // Holding a machine's ticket keeps buying it, faster and faster.
-      pressable(parts.root, { scale: 0.98, repeat: true, silentRelease: true, action: () => this.buyUnit(producer.id) });
+      // A milestone is a deliberate one-step purchase, even on a long press.
+      pressable(parts.root, { scale: 0.98, repeat: () => this.bulk !== 'step', silentRelease: true, action: () => this.buyUnit(producer.id) });
       const detail = parts.blurb.element;
       parts.blurb = new Text(el('span', '', detail));
-      this.units[producer.id] = { ...parts, milestone: new Text(el('span', 'ticket-milestone', detail)) };
+      const count = new Text(el('span', 'ticket-batch num', parts.root.querySelector('.ticket-icon')!));
+      this.units[producer.id] = { ...parts, count, milestone: new Text(el('span', 'ticket-milestone', detail)) };
     }
     pressable(head, { quiet: true, scale: 0.98, action: () => this.toggleGroup(group) });
     this.groups.push(group);
@@ -289,7 +295,10 @@ export class Shop {
     if (stage === this.foldedAt) return;
     const animate = this.foldedAt >= 0;
     this.foldedAt = stage;
-    for (const group of this.groups) if (group.stage < stage - 1 && !group.collapsed) this.setCollapsed(group, true, animate);
+    for (const group of this.groups) {
+      setClass(group.root, 'is-current', group.stage === stage);
+      if (group.stage < stage - 1 && !group.collapsed) this.setCollapsed(group, true, animate);
+    }
   }
 
   /**
@@ -297,12 +306,15 @@ export class Shop {
    * as tall as its contents, eases to its new height instead of jumping.
    */
   private showSection(index: number, previous: number): void {
-    const before = this.root.getBoundingClientRect().height;
+    const before = this.drawer.compact ? 0 : this.root.getBoundingClientRect().height;
     this.heightAnimation?.cancel();
     this.heightAnimation = null;
     this.tabs.forEach((tab, i) => setClass(tab.section, 'is-active', i === index));
-    const after = this.root.getBoundingClientRect().height;
-    if (!motionPrefs.reduced && Math.abs(after - before) > 1) {
+    this.tabs[index]!.section.parentElement!.scrollTop = 0;
+    if (!this.drawer.isOpen) this.drawer.open();
+    else this.drawer.reveal();
+    const after = this.drawer.compact ? 0 : this.root.getBoundingClientRect().height;
+    if (!this.drawer.compact && !motionPrefs.reduced && Math.abs(after - before) > 1) {
       const animation = this.root.animate([{ height: `${before}px` }, { height: `${after}px` }], { duration: MOTION.slide.duration, easing: MOTION.slide.easing });
       this.heightAnimation = animation;
       const clear = (): void => {
@@ -317,12 +329,23 @@ export class Shop {
 
   private quantityFor(producer: number): number {
     if (this.bulk === 'max') return Math.max(1, this.sim.maxAffordable(producer));
+    if (this.bulk === 'step') return stepQuantity(this.sim.state.owned[producer]!);
     return this.bulk;
   }
 
   private buyUnit(producer: number): boolean {
     if (!this.sim.producerUnlocked(producer)) return false;
-    return this.sim.buyProducer(producer, this.quantityFor(producer));
+    // Make room for a first arrival on phones. Holding to keep buying,
+    // keyboard navigation and reduced motion all keep the list in place.
+    const reveal = this.drawer.isOpen && !motionPrefs.reduced && producer > 0 && !this.sim.state.owned[producer]
+      && PRODUCERS[producer]!.unlockStage === this.sim.state.stage
+      && !this.units[producer]!.root.classList.contains('is-pressed');
+    const ok = this.sim.buyProducer(producer, this.quantityFor(producer));
+    if (ok) {
+      this.update();
+      if (reveal) this.drawer.close();
+    }
+    return ok;
   }
 
   private setBadge(index: number, count: number): void {
@@ -358,6 +381,8 @@ export class Shop {
           parts.root.style.display = index === 0 ? '' : 'none';
           setClass(parts.root, 'is-locked', true);
           parts.name.set('？？？');
+          parts.count.set('');
+          setClass(parts.root, 'is-step', false);
           parts.milestone.set('');
           parts.blurb.set(`突破「${STAGES[producer.unlockStage - 1]!.name}」后解锁`);
           parts.owned.set('');
@@ -376,16 +401,28 @@ export class Shop {
         if (ready) groupReady += 1;
         groupOwned += owned[id]!;
         if (owned[id]! > 0) kinds += 1;
-        parts.name.set(quantity > 1 ? `${producer.name} ×${quantity}` : producer.name);
-        const each = formatAmount(sim.derived.unitEach[id]!);
-        const percent = sim.derived.baseRate > 0 ? (sim.derived.unitRates[id]! / sim.derived.baseRate) * 100 : 0;
-        // A working machine is never "0%": early machines fall that low once the scene moves on.
-        const share = percent > 0 && percent < 0.5 ? '<1' : String(Math.round(percent));
-        const milestone = nextMilestone(owned[id]!);
-        // The joke greets a new machine; once it is working, the numbers matter more, and the next
-        // milestone says what more of them will bring.
-        parts.blurb.set(owned[id]! > 0 ? `每台 ${each}/秒 · 占 ${share}%` : `每台 ${each}/秒 · ${producer.blurb}`);
-        parts.milestone.set(owned[id]! > 0 ? `满 ${milestone.at} 台 · 产量 ×${milestone.mult}` : '');
+        const have = owned[id]!;
+        const after = have + quantity;
+        const milestone = nextMilestone(have);
+        const jumps = after >= milestone.at;
+        parts.count.set(quantity > 1 || this.bulk === 'step' ? `×${quantity}` : '');
+        parts.name.set(producer.name);
+        setClass(parts.root, 'is-step', jumps);
+        if (this.bulk !== 1 || jumps) {
+          // Include both the bonus on already-owned machines and all links to
+          // other production lines. Do not count a temporary frenzy as permanent.
+          const gain = purchaseGain(sim.state, sim.derived, id, quantity);
+          const factor = jumps ? milestoneMultiplier(after) / milestoneMultiplier(have) : 1;
+          parts.blurb.set(`常态增产 +${formatAmount(gain)}/秒`);
+          const target = !have && this.bulk === 'step' ? '第 1 台' : `到 ${after} 台`;
+          parts.milestone.set(jumps ? `${target} · 每台 ×${factor}` : `${target} · 下档 ${milestone.at} 台`);
+        } else {
+          const each = formatAmount(sim.derived.unitEach[id]!);
+          const percent = (sim.derived.unitRates[id]! / sim.derived.baseRate) * 100;
+          const share = percent > 0 && percent < 0.5 ? '<1' : String(Math.round(percent));
+          parts.blurb.set(have ? `每台 ${each}/秒 · 占 ${share}%` : `每台 ${each}/秒 · ${producer.blurb}`);
+          parts.milestone.set(have ? `满 ${milestone.at} 台 · 产量 ×${milestone.mult}` : '');
+        }
         if (parts.owned.set(String(owned[id])) && owned[id]! > 0) hop(parts.owned.element);
         parts.price.set(formatAmount(price));
         setReady(parts, ready);
@@ -406,18 +443,20 @@ export class Shop {
     const popcorn = sim.state.popcorn;
     const next = sim.nextFlavorPrice;
     const flavors = sim.state.flavors;
+    if (this.flavor.root.disabled !== (next === null)) this.flavor.root.disabled = next === null;
     if (next === null) {
       this.flavor.name.set('十二味已集齐');
       this.flavor.blurb.set('再往下，就只剩月亮的味道了。');
       this.flavor.owned.set('12');
       this.flavor.price.set('');
-      setClass(this.flavor.root, 'is-ready', false);
+      setReady(this.flavor, false);
+      setClass(this.flavor.root, 'is-dim', false);
       setProgress(this.flavor, 0);
       this.setBadge(1, 0);
     } else {
       const def = FLAVORS[flavors]!;
       const ready = popcorn >= next;
-      this.flavor.name.set(`${def.name}味`);
+      this.flavor.name.set(def.name.endsWith('味道') ? def.name : `${def.name}味`);
       this.flavor.blurb.set(`全部产量 ×${FLAVOR_MULTIPLIER}。${def.blurb}`);
       if (this.flavor.owned.set(`${flavors}/12`) && flavors > 0) hop(this.flavor.owned.element);
       this.flavor.price.set(formatAmount(next));
@@ -425,15 +464,7 @@ export class Shop {
       setProgress(this.flavor, ready ? 0 : Math.min(1, popcorn / next));
       this.setBadge(1, ready ? 1 : 0);
     }
-    this.albumCells.forEach((cell, index) => {
-      const seen = index < Math.max(flavors, sim.state.legacy.flavorAlbum);
-      if (seen && !cell.classList.contains('is-owned')) {
-        cell.classList.add('is-owned');
-        cell.style.background = FLAVORS[index]!.bottle;
-        cell.style.color = index === 5 || index === 9 || index === 11 ? '#fff6e3' : '';
-        hop(cell, 0.6);
-      }
-    });
+    this.tasting.update(flavors, sim.state.legacy.flavorAlbum);
   }
 
   /**

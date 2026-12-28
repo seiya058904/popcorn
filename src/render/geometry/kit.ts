@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { toyMaterials, type ToyMaterials } from '../materials/toy.ts';
 import { LIGHT_GROUPS } from '../core/globals.ts';
 import type { Stage } from '../core/stage.ts';
+import { bakeChannel, KIT_CHANNELS } from './storage.ts';
 
 /** Surface relief, painted by the shader. The fraction picks the scale: .5 is the default. */
 export const Pattern = {
@@ -67,7 +68,7 @@ export interface Paint {
   /** Outline width multiplier; 0 removes the part from the ink pass. */
   outline?: number;
   matrix?: THREE.Matrix4;
-  colorFn?: (p: THREE.Vector3, n: THREE.Vector3, out: THREE.Color) => void;
+  colorFn?: (p: THREE.Vector3, n: THREE.Vector3, out: THREE.Color, index: number) => void;
   /** Per-vertex glow, for things like lava running through rock. */
   emissiveFn?: (p: THREE.Vector3, n: THREE.Vector3) => number;
   /**
@@ -138,7 +139,9 @@ export class Kit {
   private indices = new Uint32Array(4096);
   private indexCount = 0;
   private glass: Kit | null = null;
-  private inked = false;
+  private inkCount = 0;
+  /** Contiguous index spans of the primitives that requested a visible outline. */
+  private readonly strokes: number[] = [];
   /** Running bounds, so a huge set never has to be scanned again to find its extent. */
   private readonly box = new THREE.Box3();
 
@@ -164,7 +167,6 @@ export class Kit {
     const gloss = paint.gloss ?? 0.25;
     const emissive = paint.emissive ?? 0;
     const outline = paint.outline ?? 1;
-    if (outline > 0) this.inked = true;
     const metal = paint.metal ?? 0;
     const coat = paint.coat ?? 0;
     const pattern = paint.pattern ?? 0;
@@ -274,7 +276,7 @@ export class Kit {
         tempN.set(nx, ny, nz);
         if (colorFn) {
           const out = tempC.setRGB(cr, cg, cb);
-          colorFn(tempP, tempN, out);
+          colorFn(tempP, tempN, out, i);
           r = out.r;
           g = out.g;
           b = out.b;
@@ -287,12 +289,15 @@ export class Kit {
       C[oc + j3 + 1] = g;
       C[oc + j3 + 2] = b;
       M[om + j4] = gloss;
-      M[om + j4 + 1] = glow + group;
-      M[om + j4 + 2] = ao;
+      // The next even number belongs to a different bank of switchable lamps.
+      M[om + j4 + 1] = Math.min(glow, 1.98) + group;
+      // Tile scale is exponential and uses world-sized coordinates. Keep it
+      // beside the lamp index in the full-precision channel to avoid phase drift.
+      M[om + j4 + 2] = pattern;
       M[om + j4 + 3] = outline;
       M2[om2 + j4] = metal;
       M2[om2 + j4 + 1] = coat;
-      M2[om2 + j4 + 2] = pattern;
+      M2[om2 + j4 + 2] = ao;
       M2[om2 + j4 + 3] = wear;
       M3[om3 + j4] = sway;
       M3[om3 + j4 + 1] = sheen;
@@ -318,6 +323,12 @@ export class Kit {
       for (let i = 0; i < indexCount; i += 1) out[at + i] = base + i;
     }
     this.indexCount += indexCount;
+    if (outline > 0) {
+      const last = this.strokes.length - 1;
+      if (last >= 0 && this.strokes[last] === at) this.strokes[last] = this.indexCount;
+      else this.strokes.push(at, this.indexCount);
+      this.inkCount += indexCount;
+    }
     geometry.dispose();
     return this;
   }
@@ -325,15 +336,11 @@ export class Kit {
   /** `frozen` is for large sets that are never read or changed again after they are drawn. */
   build(options: { frozen?: boolean } = {}): THREE.BufferGeometry {
     const geometry = new THREE.BufferGeometry();
-    // A frozen set leaves main memory after upload, so its arrays are handed over without a copy.
-    const grab = (grow: Grow): Float32Array => (options.frozen ? grow.view() : grow.take());
-    geometry.setAttribute('position', new THREE.BufferAttribute(grab(this.positions), 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(grab(this.normals), 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(grab(this.colors), 3));
-    geometry.setAttribute('aMat', new THREE.BufferAttribute(grab(this.mats), 4));
-    geometry.setAttribute('aMat2', new THREE.BufferAttribute(grab(this.mats2), 4));
-    geometry.setAttribute('aMat3', new THREE.BufferAttribute(grab(this.mats3), 4));
-    geometry.setAttribute('aTint', new THREE.BufferAttribute(grab(this.tints), 1));
+    const arrays = [this.positions, this.normals, this.colors, this.mats, this.mats2, this.mats3, this.tints];
+    for (const [i, [name, size]] of KIT_CHANNELS.entries()) {
+      const grow = arrays[i]!;
+      geometry.setAttribute(name, options.frozen ? bakeChannel(name, size, grow.view()) : new THREE.BufferAttribute(grow.take(), size));
+    }
     const vertices = this.positions.length / 3;
     const indices = this.indices.subarray(0, this.indexCount);
     geometry.setIndex(new THREE.BufferAttribute(vertices > 65535 ? (options.frozen ? indices : indices.slice()) : Uint16Array.from(indices), 1));
@@ -344,7 +351,11 @@ export class Kit {
       geometry.computeBoundingSphere();
     }
     if (this.glass) geometry.userData.glass = this.glass.build();
-    geometry.userData.noInk = !this.inked;
+    geometry.userData.noInk = this.inkCount === 0;
+    if (this.inkCount < this.indexCount) {
+      geometry.userData.strokes = this.strokes.slice();
+      geometry.userData.inkCount = this.inkCount;
+    }
     if (options.frozen) releaseGeometryArraysOnUpload(geometry);
     return geometry;
   }
@@ -358,6 +369,49 @@ export function releaseGeometryArraysOnUpload(geometry: THREE.BufferGeometry): v
 
 function releaseArray(this: { array: unknown }): void {
   this.array = null;
+}
+
+export function inkCount(geometry: THREE.BufferGeometry): number {
+  return geometry.userData.inkCount ?? geometry.getIndex()!.count;
+}
+
+/**
+ * An outline shares the painted body's attributes. Only the index buffer differs,
+ * omitting both whole parts and individual primitives with no ink. Work from
+ * spans recorded during construction, never a scan of the vertex buffers.
+ */
+export function inkShell(body: THREE.BufferGeometry, parts: { geometry: THREE.BufferGeometry; ink: boolean }[] = [{ geometry: body, ink: true }]): THREE.BufferGeometry {
+  const full = body.getIndex()!.array;
+  let count = 0;
+  for (const part of parts) if (part.ink) count += inkCount(part.geometry);
+  if (count === full.length) return body;
+  const indices = full instanceof Uint32Array ? new Uint32Array(count) : new Uint16Array(count);
+  let from = 0;
+  let to = 0;
+  for (const { geometry, ink } of parts) {
+    const n = geometry.getIndex()!.count;
+    if (ink) {
+      const strokes = geometry.userData.strokes as number[] | undefined;
+      if (strokes) {
+        for (let i = 0; i < strokes.length; i += 2) {
+          const start = strokes[i]!;
+          const end = strokes[i + 1]!;
+          indices.set(full.subarray(from + start, from + end), to);
+          to += end - start;
+        }
+      } else {
+        indices.set(full.subarray(from, from + n), to);
+        to += n;
+      }
+    }
+    from += n;
+  }
+  const shell = new THREE.BufferGeometry();
+  shell.attributes = body.attributes;
+  shell.boundingBox = body.boundingBox;
+  shell.boundingSphere = body.boundingSphere;
+  shell.setIndex(new THREE.BufferAttribute(indices, 1).onUpload(releaseArray));
+  return shell;
 }
 
 /** Transform helper: position, Euler rotation, uniform or per-axis scale. */
@@ -446,7 +500,7 @@ function roundedBox(w: number, h: number, d: number, radius: number, segments: n
   const divisions = segments * 2 + 1;
   const geometry = new THREE.BoxGeometry(1, 1, 1, divisions, divisions, divisions);
   geometry.deleteAttribute('uv');
-  if (divisions === 1) return geometry;
+  if (divisions === 1) return geometry.scale(w, h, d);
 
   const position = geometry.getAttribute('position');
   const normal = geometry.getAttribute('normal');
@@ -523,7 +577,7 @@ export function addToy(
   const body = new THREE.Mesh(geometry, materials.body);
   group.add(body);
   if (options.shadow !== false) stage.shadow.add(body, materials.depth);
-  if (options.outline !== false) group.add(new THREE.Mesh(geometry, materials.outline));
+  if (options.outline !== false && geometry.userData.noInk !== true) group.add(new THREE.Mesh(inkShell(geometry), materials.outline));
   const glass = geometry.userData.glass as THREE.BufferGeometry | undefined;
   if (glass) {
     addGlassPiece(stage, group, (material) => new THREE.Mesh(glass, material));
@@ -564,11 +618,12 @@ export function addToyInstances(
 ): ToyInstances {
   const materials = toyMaterials();
   const body = new THREE.InstancedMesh(geometry, materials.body, capacity);
-  const ink = new THREE.InstancedMesh(geometry, materials.outline, capacity);
+  const drawInk = withInk && geometry.userData.noInk !== true;
+  const ink = new THREE.InstancedMesh(drawInk ? inkShell(geometry) : geometry, materials.outline, capacity);
   body.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   ink.instanceMatrix = body.instanceMatrix;
   // Parts that are all fine detail have no outline, so their ink pass would draw nothing.
-  ink.visible = withInk && geometry.userData.noInk !== true;
+  ink.visible = drawInk;
   body.frustumCulled = false;
   ink.frustumCulled = false;
   body.count = 0;

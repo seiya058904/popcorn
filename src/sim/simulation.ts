@@ -2,7 +2,7 @@ import { ACHIEVEMENTS, type AchievementView } from '../content/achievements.ts';
 import { FLAVORS } from '../content/flavors.ts';
 import { PRODUCERS } from '../content/producers.ts';
 import { EGG_IDS } from '../content/props.ts';
-import { CANNON, HOPPER, OFFLINE, POT_SKINS } from '../content/skills.ts';
+import { CANNON, HOPPER, newestSkin, OFFLINE } from '../content/skills.ts';
 import { CANNON_UNLOCK_STAGE, STAGES } from '../content/stages.ts';
 import { sceneUnits, TRACK_RUNGS, TRACKS, UPGRADE_BY_ID, type UpgradeDef, type UpgradeTrack } from '../content/upgrades.ts';
 import type { EventBus } from '../events/bus.ts';
@@ -306,9 +306,12 @@ export class Simulation {
   }
 
   buyProducer(producer: number, quantity = 1): boolean {
-    if (quantity < 1 || !this.producerUnlocked(producer)) return false;
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || !PRODUCERS[producer] || !this.producerUnlocked(producer)) return false;
+    // A non-finite last price can never be paid. Do not try to build a running
+    // total with billions of entries for an invalid request.
+    if (!Number.isFinite(producerPrice(producer, this.state.owned[producer]! + quantity - 1))) return false;
     const cost = this.price(producer, quantity);
-    if (this.state.popcorn < cost) return false;
+    if (!Number.isFinite(cost) || this.state.popcorn < cost) return false;
     const before = this.state.owned[producer]!;
     this.spend(cost);
     this.state.owned[producer] = before + quantity;
@@ -445,13 +448,13 @@ export class Simulation {
 
   // New game plus -------------------------------------------------------------
 
-  nextRunState(): GameState | null {
+  nextRunState(skin = newestSkin(this.state.legacy.runs)): GameState | null {
     const old = this.state;
-    if (!old.ended) return null;
+    if (!old.ended || !Number.isInteger(skin) || skin < 0 || skin > newestSkin(old.legacy.runs)) return null;
     // Keep the completed run intact until the next pot has been saved.
     const legacy = { ...old.legacy };
     legacy.runs += 1;
-    legacy.potSkin = Math.min(legacy.runs, POT_SKINS.length - 1);
+    legacy.potSkin = skin;
     const fresh = createState(old.rng);
     fresh.legacy = legacy;
     fresh.savedAt = old.savedAt;
@@ -467,7 +470,7 @@ export class Simulation {
 
   // Achievements --------------------------------------------------------------
 
-  private view(): AchievementView {
+  achievementView(): AchievementView {
     const s = this.state;
     let decorOwned = 0;
     let goldOwned = 0;
@@ -497,7 +500,7 @@ export class Simulation {
   checkAchievements(): void {
     const earned = this.state.legacy.achievements;
     if (earned.length >= ACHIEVEMENTS.length) return;
-    const view = this.view();
+    const view = this.achievementView();
     for (const achievement of ACHIEVEMENTS) {
       if (!earned.includes(achievement.id) && achievement.test(view)) {
         earned.push(achievement.id);

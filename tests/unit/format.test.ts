@@ -19,6 +19,9 @@ describe('formatAmount', () => {
     [3e15, '3000万亿'],
     [1.3e17, '13亿亿'],
     [2e21, '20万亿亿'],
+    [1e24, '1e24'],
+    [9.999e32, '9.99e32'],
+    [Number.MAX_VALUE, '1.79e308'],
   ])('%d → %s', (value, text) => {
     expect(formatAmount(value)).toBe(text);
   });

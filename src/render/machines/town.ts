@@ -1,10 +1,23 @@
 import * as THREE from 'three';
 import { star } from '../geometry/insignia.ts';
 import { SIGN_TEXT } from '../../content/signs.ts';
-import { at, glassCase, Kit, M, P, paint, Pattern, puffs, putIf, putLocal, rod, smooth, V, windUp, type UnitDef } from './common.ts';
+import { at, cycleOf, glassCase, HIDDEN, Kit, M, P, paint, Pattern, puffs, putIf, putLocal, rod, smooth, V, windUp, type UnitDef } from './common.ts';
 import { CINEMA_TOP } from './entrances.ts';
 
 const TRUCK_WHEEL_RADIUS = 0.46;
+const truckFrame = new THREE.Matrix4();
+
+/** A tapered striped cup with separate panels, so the print stays sharp along the folds. */
+function serving(kit: Kit, x: number, y: number, z: number): void {
+  for (let j = 0; j < 12; j++) {
+    const angle = j * Math.PI / 6;
+    const panel = new THREE.LatheGeometry([new THREE.Vector2(0.119, 0), new THREE.Vector2(0.17, 0.31)], 2, angle, Math.PI / 6);
+    kit.add(panel, { ...(j % 2 ? M.red : M.cream), pattern: Pattern.Paper, gloss: 0.28, outline: 0, matrix: at(x, y, z) });
+  }
+  kit.add(P.torus(0.167, 0.017, 5, 16), { ...M.cream, matrix: at(x, y + 0.31, z, [Math.PI / 2, 0, 0]) });
+  kit.add(P.torus(0.122, 0.012, 5, 12), { ...M.brass, matrix: at(x, y + 0.02, z, [Math.PI / 2, 0, 0]) });
+  puffs(kit, x, y + 0.286, z, 0.114, 0.11, 5, 0.072, 41);
+}
 
 // Cinema popcorn machine ---------------------------------------------------------
 
@@ -19,6 +32,12 @@ function cinemaBody(): THREE.BufferGeometry {
       kit.add(P.slab(0.96, 0.8, 0.03), { ...M.deepRed, outline: 0, matrix: at(x, 0.66, side * 0.76) });
       kit.add(P.slab(0.8, 0.64, 0.02), { ...M.red, outline: 0, matrix: at(x, 0.66, side * 0.78) });
       kit.add(P.sphere(0.038, 8, 6), { ...M.brass, outline: 0, matrix: at(x + (x < 0 ? 0.36 : -0.36), 0.66, side * 0.81) });
+      for (const e of [-1, 1]) {
+        kit.add(P.slab(0.72, 0.018, 0.012), { ...M.brass, outline: 0, matrix: at(x, 0.66 + 0.269 * e, side * 0.797) });
+        kit.add(P.slab(0.018, 0.54, 0.012), { ...M.brass, outline: 0, matrix: at(x + 0.35 * e, 0.66, side * 0.797) });
+      }
+      kit.add(star(8, 0.44), { ...M.brass, matrix: at(x, 0.66, side * 0.802, [0, side < 0 ? Math.PI : 0, 0], 0.214) });
+      kit.add(P.sphere(0.057, 8, 5), { ...M.teal, matrix: at(x, 0.66, side * 0.858) });
       // Brass hinges along outer door edges on the rear operator side.
       if (side < 0) {
         for (const hy of [0.42, 0.9]) {
@@ -40,7 +59,19 @@ function cinemaBody(): THREE.BufferGeometry {
   kit.add(P.slab(0.03, 1.46, 0.02), { ...M.brass, outline: 0, detail: 1, matrix: at(0, 2.02, -0.708) });
   for (const sx of [-0.07, 0.07]) kit.add(P.slab(0.025, 0.14, 0.04), { ...M.chrome, outline: 0, detail: 1, matrix: at(sx, 2.02, -0.72) });
   // Rich sculpted popcorn pyramid inside the cabinet.
-  puffs(kit, 0, 1.35, 0, 0.88, 0.54, 34, 0.13, 2);
+  puffs(kit, 0, 1.35, 0, 0.88, 0.54, 23, 0.132, 2);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const x = side * (0.78 + 0.083 * i);
+      kit.add(P.slab(0.062, 0.34 + 0.117 * i, 0.039), { ...M.navy, matrix: at(x, 1.45 + 0.0585 * i, 0.724) });
+      kit.add(P.sphere(0.035, 7, 4), { ...M.glow, matrix: at(x, 1.62 + 0.117 * i, 0.735) });
+    }
+  }
+  // Sliding cup carriage runs out on two brass rails.
+  for (const x of [-0.397, 0.397]) {
+    rod(kit, V(x, 1.182, 0.765), V(x, 1.182, 1.07), 0.031, M.brass);
+    rod(kit, V(x, 1.182, 1.069), V(x, 0.95, 0.766), 0.027, M.brass);
+  }
   for (const x of [-0.8, 0, 0.8]) kit.add(P.capsule(0.03, 0.34, 3, 8), { ...M.glow, emissive: 1, matrix: at(x, 2.68, 0, [Math.PI / 2, 0, 0]) });
   kit.add(P.box(2.3, 0.09, 1.6, 0.03, 1), { ...M.brass, matrix: at(0, 2.8, 0) });
   // Ornate Art Deco stepped marquee light-box crown with flanking stepped shoulders.
@@ -73,6 +104,21 @@ function cinemaBody(): THREE.BufferGeometry {
   return kit.build();
 }
 
+function cinemaDrawer(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.box(1.08, 0.08, 0.48, 0.032, 1), { ...M.navy });
+  kit.add(P.slab(1.04, 0.024, 0.014), { ...M.brass, outline: 0, matrix: at(0, 0, 0.24) });
+  for (const s of [-1, 1]) serving(kit, s * 0.25, 0.042, 0);
+  return kit.build();
+}
+
+function cinemaSpill(): THREE.BufferGeometry {
+  const kit = new Kit();
+  puffs(kit, 0, 0.07, 0, 0.249, 0.13, 5, 0.091, 15);
+  puffs(kit, 0, -0.134, 0, 0.186, 0.134, 4, 0.108, 17);
+  return kit.build();
+}
+
 /** The kettle on its arm, which tips the batch into the cabinet. */
 function cinemaKettle(): THREE.BufferGeometry {
   const kit = new Kit();
@@ -97,6 +143,8 @@ const bulbRow = (phase: number): (() => THREE.BufferGeometry) => () => {
 
 // Delivery truck -----------------------------------------------------------------
 
+const taxi = { ...M.butter, color: '#ffffff', fixedColor: false };
+
 function truckBody(): THREE.BufferGeometry {
   const kit = new Kit();
   kit.add(P.box(5.3, 0.2, 1.62, 0.05, 2), { ...M.darkIron, matrix: at(0.1, 0.62, 0) });
@@ -104,7 +152,7 @@ function truckBody(): THREE.BufferGeometry {
   // 1950s sculpted arched wheel-well fenders over front and rear wheels.
   for (const fx of [-1.5, 1.9]) {
     for (const side of [-1, 1]) {
-      kit.add(P.torus(0.56, 0.085, 6, 18, Math.PI), { ...(fx > 0 ? M.butter : M.red), outline: 0.35, matrix: at(fx, 0.52, side * 0.88) });
+      kit.add(P.torus(0.56, 0.085, 6, 18, Math.PI), { ...(fx > 0 ? taxi : M.red), outline: 0.35, matrix: at(fx, 0.52, side * 0.88) });
       kit.add(P.torus(0.57, 0.025, 4, 18, Math.PI), { ...M.chrome, outline: 0, detail: 1, matrix: at(fx, 0.52, side * 0.95) });
     }
   }
@@ -115,8 +163,13 @@ function truckBody(): THREE.BufferGeometry {
   kit.add(P.box(3.76, 0.1, 1.86, 0.03, 1), { ...M.brass, matrix: at(-0.5, 2.58, 0) });
   kit.add(P.box(3.76, 0.08, 1.8, 0.025, 1), { ...M.brass, matrix: at(-0.5, 0.82, 0) });
   kit.add(P.slab(1.9, 0.86, 0.04), { ...M.dark, matrix: at(-0.45, 1.78, 0.865) });
-  kit.add(P.slab(1.74, 0.72, 0.02), { color: '#ffd28d', emissive: 0.6, outline: 0, fixedColor: true, matrix: at(-0.45, 1.78, 0.889) });
-  puffs(kit, -0.45, 1.46, 0.92, 0.72, 0.06, 7, 0.12, 4);
+  kit.add(P.slab(1.74, 0.72, 0.02), { color: '#524663', emissive: 0.13, outline: 0, fixedColor: true, matrix: at(-0.45, 1.78, 0.889) });
+  for (const x of [-1.39, 0.49]) rod(kit, V(x, 1.44, 0.89), V(x, 2.375, 1.386), 0.022, M.brass, 6);
+  for (let i = 0; i < 7; i++) {
+    const x = -1.35 + 0.3 * i;
+    kit.add(P.sphere(0.151, 8, 4), { ...(i % 2 ? M.canvasCream : M.canvasRed), matrix: at(x, 2.351, 1.397, [0, 0, 0], [1, 0.63, 0.154]) });
+    kit.add(P.sphere(0.034, 6, 4), { ...M.glow, matrix: at(x, 2.259, 1.398) });
+  }
   kit.add(P.box(2.06, 0.06, 0.26, 0.02, 1), { ...M.steel, matrix: at(-0.45, 1.34, 1) });
   // A tiny soda counter in the serving hatch. Keep the lip of each cup open.
   for (let n = 0; n < 3; ++n) {
@@ -147,10 +200,20 @@ function truckBody(): THREE.BufferGeometry {
   kit.add(P.slab(0.04, 0.34, 0.05), { ...M.brass, outline: 0, matrix: at(-2.35, 1.62, 0.05) });
   kit.add(P.box(0.22, 0.14, 1.72, 0.04, 1), { ...M.chrome, matrix: at(-2.58, 0.66, 0) });
   // Striped drop-down awning over the hatch.
-  for (let i = 0; i < 7; i += 1) kit.add(P.slab(0.3, 0.03, 0.64), { ...(i % 2 ? M.canvasCream : M.canvasRed), outline: 0.3, matrix: at(-1.35 + i * 0.3, 2.34, 1.15, [0.46, 0, 0]) });
+  for (let i = 0; i < 7; i += 1) kit.add(P.slab(0.3, 0.03, 0.542), { ...(i % 2 ? M.canvasCream : M.canvasRed), outline: 0.3, matrix: at(-1.35 + i * 0.3, 2.409, 1.136, [0.22, 0, 0]) });
   // Rounded 1950s cab with real windows, dual wipers, recessed grille, turn signals and hood emblem.
-  kit.add(P.box(1.42, 0.86, 1.68, 0.14, 3), { ...M.butter, matrix: at(2.06, 1.14, 0) });
-  kit.add(P.box(1.1, 0.68, 1.56, 0.16, 3), { ...M.butter, matrix: at(1.92, 1.82, 0) });
+  kit.add(P.box(1.42, 0.86, 1.68, 0.14, 3), { ...taxi, matrix: at(2.06, 1.14, 0) });
+  kit.add(P.box(1.1, 0.68, 1.56, 0.16, 3), { ...taxi, matrix: at(1.92, 1.82, 0) });
+  kit.add(P.box(1.218, 0.122, 1.71, 0.059, 2), { ...M.cream, matrix: at(1.939, 2.177, 0) });
+  kit.add(P.slab(0.052, 0.459, 0.03), { ...M.chrome, matrix: at(2.48, 1.85, 0) });
+  for (const side of [-1, 1]) {
+    kit.add(P.slab(1.01, 0.056, 0.034), { ...M.deepRed, matrix: at(1.92, 1.523, side * 0.833) });
+    kit.add(P.slab(0.029, 0.438, 0.034), { ...M.chrome, matrix: at(2.13, 1.85, side * 0.804) });
+    for (const x of [1.781, 1.87]) kit.add(P.slab(0.036, 0.334, 0.018), { ...M.glow, color: '#98d0f2', emissive: 0.2, matrix: at(x, 1.85, side * 0.805, [0, 0, -0.46]) });
+    for (let i = 0; i < 9; i++) kit.add(P.slab(0.124, 0.12, 0.024), {
+      ...(i % 2 ? M.navy : M.cream), outline: 0, matrix: at(0.79 + 0.124 * (i % 3), 1.32 + 0.12 * Math.floor(i / 3), side * 0.865),
+    });
+  }
   kit.add(P.slab(0.03, 0.46, 1.3), { ...M.windowPane, matrix: at(2.475, 1.84, 0) });
   kit.add(P.slab(0.022, 0.52, 1.38), { ...M.rubber, outline: 0, matrix: at(2.468, 1.84, 0) });
   // Dual windshield wipers + chrome hood crest.
@@ -173,8 +236,41 @@ function truckBody(): THREE.BufferGeometry {
     kit.add(P.box(0.05, 0.2, 0.13, 0.02, 1), { ...M.chrome, matrix: at(2.5, 1.86, z * 1.65) });
   }
   // Giant striped roof popcorn bucket with rolled lip and sculpted overflowing popcorn.
+  kit.add(P.torus(0.716, 0.052, 6, 27), { ...M.brass, matrix: at(-0.8, 3.599, 0, [Math.PI / 2, 0, 0]) });
+  for (const x of [-2.01, 0.4]) {
+    for (const s of [-1, 1]) {
+      kit.add(P.slab(0.11, 0.207, 0.103), { ...M.brass, matrix: at(x, 2.7, s * 0.758) });
+      rod(kit, V(x, 2.78, s * 0.758), V(x + (x < 0 ? 0.6 : -0.6), 2.78, s * 0.758), 0.032, M.cream);
+    }
+  }
   kit.add(P.lathe([[0, 0], [0.5, 0], [0.72, 0.95], [0.75, 0.97], [0.67, 0.97], [0, 0.22]], 24, 0.02, 1), { color: '#ffffff', gloss: 0.65, coat: 0.3, fixedColor: true, matrix: at(-0.8, 2.64, 0), colorFn: (p, _n, out) => { if (Math.cos(Math.atan2(p.z, p.x + 0.8) * 8) > 0) out.set('#d62f38'); } });
   puffs(kit, -0.8, 3.48, 0, 0.56, 0.56, 13, 0.21, 6);
+  return kit.build();
+}
+
+/** The stall's tiny marmalade mouse. She ducks behind the counter, then sends out a cup. */
+function truckVendor(): THREE.BufferGeometry {
+  const kit = new Kit();
+  const fur = { color: '#ba6037', soft: 0.62, sheen: 0.27, gloss: 0.12, fixedColor: true };
+  kit.add(P.sphere(0.193, 12, 7), { ...M.teal, matrix: at(0, -0.184, 0, [0, 0, 0], [1.12, 1, 0.63]) });
+  kit.add(P.sphere(0.226, 14, 9), { ...fur, matrix: at(0, 0, 0, [0, 0, 0], [1.05, 0.87, 0.76]) });
+  for (const s of [-1, 1]) {
+    kit.add(P.sphere(0.103, 9, 6), { ...fur, matrix: at(s * 0.184, 0.115, 0) });
+    kit.add(P.sphere(0.071, 8, 5), { color: '#ff9d82', fixedColor: true, outline: 0, matrix: at(s * 0.192, 0.122, 0.064) });
+    kit.add(P.sphere(0.062, 8, 6), { ...M.cream, outline: 0, matrix: at(s * 0.04, -0.05, 0.143) });
+    kit.add(P.sphere(0.027, 7, 5), { ...M.dark, matrix: at(s * 0.093, 0.031, 0.157, [0, 0, 0], [1, 1.4, 1]) });
+    kit.add(P.sphere(0.009, 5, 4), { ...M.bulb, matrix: at(s * 0.094 + 0.006, 0.044, 0.183) });
+  }
+  kit.add(P.sphere(0.036, 8, 5), { ...M.dark, matrix: at(0, -0.012, 0.195) });
+  kit.add(P.lathe([[0, 0], [0.14, 0], [0.082, 0.111], [0, 0.113]], 12, 0.01, 1), { ...M.canvasRed, matrix: at(0, 0.136, 0.042, [0.03, 0, -0.184]) });
+  kit.add(P.sphere(0.084, 9, 5), { ...M.cream, matrix: at(0.022, 0.25, 0.045, [0, 0, 0], [1.34, 0.5, 0.96]) });
+  return kit.build();
+}
+
+function takeaway(): THREE.BufferGeometry {
+  const kit = new Kit();
+  serving(kit, 0, 0, 0);
+  for (const s of [-1, 1]) kit.add(P.sphere(0.074, 8, 6), { ...M.cream, matrix: at(s * 0.149, 0.115, -0.015, [0.26, 0, 0], [0.92, 1.13, 1.7]) });
   return kit.build();
 }
 
@@ -184,6 +280,8 @@ function truckAxle(): THREE.BufferGeometry {
   rod(kit, V(0, 0, -0.84), V(0, 0, 0.84), 0.04, M.iron, 6);
   for (const side of [-1, 1]) {
     kit.add(P.puck(0.46, 0.46, 0.3, 22, 0.07), { ...M.rubber, matrix: at(0, 0, side * 0.84 - 0.15, flat) });
+    kit.add(P.torus(0.351, 0.035, 5, 24), { ...M.cream, outline: 0, matrix: at(0, 0, side * 0.987) });
+    kit.add(star(5, 0.535), { ...M.deepRed, matrix: at(0, 0, side * 1.026, [0, side > 0 ? 0 : Math.PI, 0], 0.124) });
     kit.add(P.puck(0.27, 0.25, 0.05, 16, 0.012), { ...M.chrome, outline: 0, matrix: at(0, 0, side * 0.84 + side * 0.15 - 0.025, flat) });
     for (let i = 0; i < 5; i += 1) {
       const a = (i / 5) * Math.PI * 2;
@@ -249,10 +347,22 @@ function factoryBody(): THREE.BufferGeometry {
     win(-1.72 + i * 1.12, 1.38, -1.41, Math.PI);
   }
   for (const z of [-0.02]) win(2.31, 1.38, z, Math.PI / 2);
-  // Loading door with roller slats and red canopy.
-  kit.add(P.slab(0.98, 1.26, 0.06), { ...M.steel, gloss: 0.3, matrix: at(1.62, 0.76, 1.41) });
-  for (let i = 0; i < 8; i += 1) kit.add(P.slab(0.92, 0.016, 0.02), { ...M.iron, outline: 0, detail: 1, matrix: at(1.62, 0.26 + i * 0.145, 1.45) });
-  kit.add(P.box(1.26, 0.05, 0.56, 0.015, 1), { ...M.red, matrix: at(1.62, 1.52, 1.62, [0.2, 0, 0]) });
+  // Deep loading bay. The shutter winds up under the awning, exposing the box behind it.
+  kit.add(P.slab(0.98, 1.27, 0.04), { ...M.dark, matrix: at(1.62, 0.76, 1.418) });
+  for (const s of [-1, 1]) {
+    const x = 1.62 + s * 0.513;
+    kit.add(P.slab(0.061, 1.28, 0.109), { ...M.iron, matrix: at(x, 0.77, 1.45) });
+    for (let k = 0; k < 4; k++) kit.add(P.slab(0.08, 0.121, 0.022), {
+      ...M.butter, outline: 0, matrix: at(x, 0.34 + k * 0.257, 1.507, [0, 0, s * -0.39]),
+    });
+    rod(kit, V(x, 1.082, 1.46), V(x, 1.475, 1.838), 0.033, M.brass, 6);
+  }
+  kit.add(P.box(1.26, 0.07, 0.56, 0.022, 1), { ...M.red, matrix: at(1.62, 1.52, 1.62, [0.2, 0, 0]) });
+  kit.add(P.slab(0.74, 0.037, 0.062), { ...M.glow, matrix: at(1.62, 1.45, 1.692) });
+  const fan = at(-0.08, 0.537, 1.458, [Math.PI / 2, 0, 0]);
+  kit.add(P.lathe([[0, -0.07], [0.336, -0.07], [0.346, 0.02], [0.29, 0.02], [0, 0]], 18, 0.023, 1),
+    { ...M.iron, matrix: fan });
+  kit.add(P.torus(0.31, 0.023, 5, 20), { ...M.brass, matrix: at(-0.08, 0.537, 1.479) });
   // Copper caramel tank with sight-glass level gauge, pressure dial, and flanged feed pipes.
   kit.add(P.lathe([[0, 0], [0.42, 0], [0.46, 0.08], [0.46, 1.02], [0.34, 1.26], [0, 1.32]], 20, 0.05, 2), { ...M.copper, matrix: at(-2.72, 0.14, 0.72) });
   for (const y of [0.42, 0.82]) kit.add(P.torus(0.47, 0.018, 5, 20), { ...M.brass, outline: 0, matrix: at(-2.72, y, 0.72, [Math.PI / 2, 0, 0]) });
@@ -279,8 +389,15 @@ function factoryBody(): THREE.BufferGeometry {
   }
   for (const x of [-1.75, -1.45]) rod(kit, V(x, 2.53, 0.017), V(x, 4.55, 0.017), 0.026, M.steel, 5);
   for (let i = 0; i < 8; ++i) rod(kit, V(-1.75, 2.66 + 0.23 * i, 0.017), V(-1.45, 2.66 + 0.23 * i, 0.017), 0.02, M.copper, 5);
-  // Tread-plate ramp up to loading door and shift notice pinned beside it.
-  kit.add(P.slab(1.04, 0.05, 0.56), { ...M.steel, pattern: Pattern.Tread + 0.2, matrix: at(1.62, 0.15, 1.7, [0.12, 0, 0]) });
+  // Roller conveyor with a turned-down lip, guide rails and a return belt underneath.
+  kit.add(P.box(0.91, 0.14, 0.94, 0.043, 1), { ...M.iron, matrix: at(1.62, 0.127, 1.862) });
+  for (let i = 0; i < 7; i++) {
+    const z = 1.474 + i * 0.131;
+    rod(kit, V(1.24, 0.196, z), V(2, 0.196, z), 0.062, M.steel, 7);
+  }
+  for (const x of [1.198, 2.042]) kit.add(P.box(0.062, 0.19, 0.966, 0.022, 1), {
+    ...M.teal, matrix: at(x, 0.196, 1.86),
+  });
   kit.add(P.slab(0.34, 0.24, 0.015), { color: '#fff4dc', gloss: 0.12, pattern: Pattern.Paper, outline: 0.4, fixedColor: true, detail: 1, matrix: at(0.92, 1.05, 1.43) });
   for (let row = 0; row < 3; row += 1) kit.add(P.slab(0.24, 0.012, 0.004), { ...M.dark, outline: 0, detail: 2, matrix: at(0.92, 1.12 - row * 0.06, 1.44) });
   return kit.build();
@@ -294,13 +411,38 @@ function factoryValve(): THREE.BufferGeometry {
   return kit.build();
 }
 
-/** Boxes riding a little conveyor out of the door. */
-function factoryCrates(): THREE.BufferGeometry {
+function factoryShutter(): THREE.BufferGeometry {
   const kit = new Kit();
-  for (let i = 0; i < 3; i += 1) {
-    kit.add(P.box(0.24, 0.2, 0.24, 0.03, 1), { ...M.wood, matrix: at(i * 0.5, 0, 0) });
-    kit.add(P.slab(0.25, 0.04, 0.25), { ...M.red, outline: 0, matrix: at(i * 0.5, 0.02, 0) });
+  kit.add(P.slab(0.966, 1.23, 0.06), { ...M.steel, matrix: at(0, -0.615, 0) });
+  for (let i = 1; i <= 9; i++) kit.add(P.slab(0.946, 0.023, 0.025), {
+    ...M.iron, outline: 0, matrix: at(0, -i * 0.133, 0.03),
+  });
+  kit.add(P.slab(0.967, 0.078, 0.103), { ...M.butter, matrix: at(0, -1.192, 0) });
+  return kit.build();
+}
+
+function extractor(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3;
+    kit.add(P.sphere(0.068, 6, 4), { ...M.copper, outline: 0, matrix: at(0, 0, 0, [0, 0, a])
+      .multiply(at(0, 0.165, 0, [0, 0.3, -0.322], [1, 1.85, 0.26])) });
   }
+  kit.add(P.sphere(0.079, 9, 6), { ...M.brass });
+  return kit.build();
+}
+
+/** One real carton on the belt, with folded flaps and a caramel star seal. */
+function factoryPackage(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.box(0.58, 0.485, 0.442, 0.021, 1), { ...M.wood, color: '#d69754', matrix: at(0, 0.245, 0) });
+  kit.add(P.slab(0.591, 0.075, 0.451), { ...M.red, outline: 0, matrix: at(0, 0.307, 0) });
+  kit.add(P.slab(0.108, 0.489, 0.452), { ...M.cream, outline: 0, matrix: at(0, 0.246, 0) });
+  for (const side of [-1, 1]) kit.add(P.slab(0.551, 0.025, 0.117), {
+    ...M.wood, color: '#dfaf6f', matrix: at(0, 0.501, side * 0.248, [side * -0.33, 0, 0]),
+  });
+  kit.add(star(5, 0.57), { ...M.red, matrix: at(0, 0.284, 0.236, [0, 0, 0], 0.126) });
+  puffs(kit, 0, 0.473, 0, 0.208, 0.114, 6, 0.09, 31, { ...M.popcorn, color: '#f59844' });
   return kit.build();
 }
 
@@ -323,10 +465,11 @@ function factoryTrim(): THREE.BufferGeometry {
 
 export const TOWN_MACHINES: Record<'cinema' | 'truck' | 'factory', UnitDef> = {
   cinema: {
-    parts: [cinemaBody, cinemaKettle, bulbRow(0), bulbRow(1)],
+    parts: [cinemaBody, cinemaKettle, bulbRow(0), bulbRow(1), cinemaDrawer, cinemaSpill],
     shadowParts: 1,
     interval: [1.1, 2],
-    muzzle: [0, 2.3, 0.6],
+    muzzle: [0, 1.7, 1.3],
+    release: [{ after: 0.271, part: 4, at: [-0.25, 0.47, 0] }, { after: 0.325, part: 4, at: [0.25, 0.47, 0] }],
     badge: { at: [0, 0.82, 0.83], size: 0.28 },
     signs: [{ text: SIGN_TEXT.cinema, style: { background: '#fff3cf', color: '#a31d28', aspect: 4.6, glow: 0.85 }, width: 2.1, height: 0.42, matrix: at(0, 3.22, 0.245) }],
     pose(st, time, index, tier, base, put) {
@@ -334,61 +477,84 @@ export const TOWN_MACHINES: Record<'cinema' | 'truck' | 'factory', UnitDef> = {
       const arriving = st.enter < 1;
       // It takes a bow at the top of the lift.
       const bow = arriving && st.age > CINEMA_TOP ? Math.sin(Math.min(1, (st.age - CINEMA_TOP) / 0.42) * Math.PI) * 0.8 : 0;
-      const tip = windUp(st) * -0.25 + st.kick * st.kick * 1.5 + bow;
+      const age = st.sinceShot;
+      const tip = windUp(st) * -0.25 + smooth(0, 0.094, age) * (1 - smooth(0.15, 0.44, age)) * 1.92 + bow;
       putLocal(base, put, 1, 0.1, 2.3 - st.kick * 0.04, 0, 0, 0, tip);
       // The marquee chases faster on a machine with a following, and races on the way up.
       const chase = Math.floor(time * (arriving ? 16 : tier >= 1 ? 7 : 3.5) + index) % 2 === 0;
-      const allLit = tier >= 2 || (arriving && st.age > CINEMA_TOP);
+      const allLit = tier >= 2 || (arriving && st.age > CINEMA_TOP) || (age > 0.24 && age < 0.422);
       putIf(put, 2, chase || allLit, base);
       putIf(put, 3, !chase || allLit, base);
+      const serve = smooth(0.122, 0.285, age) * (1 - smooth(0.38, 0.625, age));
+      putLocal(base, put, 4, 0, 1.227, 0.962 + 0.293 * serve, -st.shake * 0.04);
+      if (age > 0.061 && age < 0.306) {
+        const fall = (age - 0.061) / 0.245;
+        putLocal(base, put, 5, -0.213 - 0.235 * fall, 2.335 - 0.99 * fall * fall, 0.147, 0, fall * 2.8, fall * 3.3, Math.sin(fall * Math.PI) ** 0.6);
+      } else put(5, HIDDEN);
     },
-    fire(st, host) {
+    fire(st, host, x, y, z) {
       st.kick = 1;
-      if (host.rng.next() < 0.3) host.sound('work-cinema');
+      if (host.rng.next() < 0.3) host.sound('work-cinema', x, y, z);
     },
   },
   truck: {
-    parts: [truckBody, truckAxle, truckAxle, truckTrim],
+    parts: [truckBody, truckAxle, truckAxle, truckVendor, takeaway, truckTrim],
+    tints: ['#ffc63f', '#65d8c9', '#f6756b', '#79acfa'],
     shadowParts: 1,
     interval: [1.5, 2.6],
-    muzzle: [-0.45, 1.6, 1.4],
+    muzzle: [-0.1, 1.66, 1.4],
+    release: [{ after: 0.258, part: 4, at: [0, 0.37, 0.08] }],
     badge: { at: [0.78, 1.06, 0.89], size: 0.32 },
     signs: [{ text: SIGN_TEXT.truck, style: { background: '#fff3d6', color: '#a31d28', border: '#d62f38', aspect: 5 }, width: 1.8, height: 0.36, matrix: at(-0.45, 1.06, 0.875) }],
     pose(st, time, index, tier, base, put) {
       // Backs up a little, then rolls forward to hand the batch over.
-      const roll = smooth(0.35, 1, 1 - st.kick) * 0.28 - windUp(st, 0.5) * 0.28 + st.kick * 0.1;
-      const idle = Math.sin(time * 9 + index) * 0.006;
-      putLocal(base, put, 0, roll, idle, 0, 0, 0, roll * 0.01);
+      const toss = smooth(0, 0.257, st.sinceShot) * (1 - smooth(0.345, 0.638, st.sinceShot));
+      const roll = (1 - windUp(st, 0.67)) * smooth(0, 0.33, st.sinceShot) * 0.238;
+      const idle = Math.sin(time * 9 + index) * 0.006 + toss * 0.033;
+      const body = truckFrame.copy(putLocal(base, put, 0, roll, idle, 0, 0, 0, -toss * 0.02));
       // Wheels turn by the distance covered, so nothing skids on the way in.
-      const turn = -roll * 2.2 - st.spin * 0.05 - st.enterX / TRUCK_WHEEL_RADIUS;
+      const turn = -(roll + st.enterX) / TRUCK_WHEEL_RADIUS;
       putLocal(base, put, 1, 1.9 + roll, 0.46, 0, 0, 0, turn);
       putLocal(base, put, 2, -1.5 + roll, 0.46, 0, 0, 0, turn);
-      if (tier >= 1) putLocal(base, put, 3, roll, idle, 0);
-      else putLocal(base, put, 3, 0, 0, 0, 0, 0, 0, 0);
+      const duck = windUp(st, 0.79) + (1 - smooth(0, 0.155, st.sinceShot));
+      putLocal(body, put, 3, -0.188 + Math.sin(time * 1.74 + index) * 0.075, 1.793 - 0.125 * duck + toss * 0.029,
+        0.967 + toss * 0.088, 0.29 * duck, Math.sin(time * 1.4 + index) * 0.237, -0.1 * toss);
+      putLocal(body, put, 4, 0.172 - 0.12 * toss, 1.376 + 0.103 * toss, 1.049 + 0.315 * toss, -0.078 * toss, 0, -0.135 * toss);
+      put(5, tier >= 1 ? body : HIDDEN);
     },
-    fire(st, host) {
+    fire(st, host, x, y, z) {
       st.kick = 1;
-      if (host.rng.next() < 0.3) host.sound('truck-horn');
+      if (host.rng.next() < 0.3) host.sound('truck-horn', x, y, z);
     },
   },
   factory: {
-    parts: [factoryBody, factoryValve, factoryCrates, factoryTrim],
+    parts: [factoryBody, factoryValve, factoryShutter, extractor, factoryPackage, factoryTrim],
     shadowParts: 1,
     interval: [1.6, 2.8],
     muzzle: [-1.6, 5.7, -0.7],
-    badge: { at: [0.43, 1.98, 1.43], size: 0.36 },
+    badge: { at: [0.44, 1.98, 1.492], size: 0.38 },
     signs: [{ text: SIGN_TEXT.caramel, style: { background: '#ffc63f', color: '#7a2a12', border: '#7a2a12', aspect: 4.2 }, width: 2.1, height: 0.5, matrix: at(0.1, 3.42, 1.32) }],
     pose(st, time, index, tier, base, put) {
       put(0, base);
       putLocal(base, put, 1, -2.32, 0.92, 1.42, 0, 0, st.spin * 1.5);
-      const travel = ((time * 0.35 + index * 0.3) % 1) * 0.5;
-      putLocal(base, put, 2, 0.98 + travel, 0.32, 1.76, 0, 0, 0);
-      putIf(put, 3, tier >= 1, base);
+      const t = cycleOf(st);
+      const open = smooth(0.05, 0.34, t) * (1 - smooth(0.59, 0.85, t));
+      putLocal(base, put, 2, 1.62, 1.394, 1.489, 0, 0, 0, 1, 1 - 0.799 * open, 1);
+      putLocal(base, put, 3, -0.08, 0.537, 1.507, 0, 0, -st.spin * 1.662);
+      const pack = smooth(0.28, 0.424, t) * (1 - smooth(0.892, 1, t));
+      if (pack > 0) {
+        const travel = smooth(0.265, 0.892, t);
+        const lift = smooth(0.879, 1, t);
+        const bump = Math.abs(Math.sin(time * 19 + index)) * 0.017;
+        putLocal(base, put, 4, 1.62, 0.256 + bump + lift * 0.49, 1.684 + travel * 0.476, -lift * 0.3, 0, lift * 0.42,
+          Math.min(1, pack * 1.2), Math.min(1, pack * 1.5), pack);
+      } else put(4, HIDDEN);
+      putIf(put, 5, tier >= 1, base);
     },
     fire(st, host, x, y, z, s) {
       st.kick = 1;
       host.caramel(x, y, z, s);
-      if (host.rng.next() < 0.35) host.sound('work-factory');
+      if (host.rng.next() < 0.35) host.sound('work-factory', x, y, z);
     },
   },
 };

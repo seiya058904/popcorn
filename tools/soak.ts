@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { STAGES } from '../src/content/stages.ts';
 import { PRODUCERS } from '../src/content/producers.ts';
 import { UPGRADES } from '../src/content/upgrades.ts';
+import { BOT_PROFILES } from '../src/sim/bots.ts';
+import type { BotStatus } from '../src/debug/index.ts';
 import { argValue, hasFlag, startHarness } from './lib/harness.ts';
 import { qa, totalAt } from './shot-presets.ts';
 
@@ -12,6 +14,7 @@ import { qa, totalAt } from './shot-presets.ts';
  * Scene changes legitimately load new assets, so growth is judged inside each scene.
  * --stage starts in a later scene; --hold keeps the run there, however long it lasts.
  * --max-load holds a nearly full heap with every unlocked machine, all upgrades, and sustained play.
+ * --to-credits --minutes=165 --profile=0 runs at wall-clock speed until the actual credits appear.
  * Set --cache-dir=path when running several independent Vite servers against the same checkout.
  */
 const minutes = Number(argValue('minutes') ?? 120);
@@ -19,6 +22,9 @@ const [width, height] = (argValue('size') ?? '1920x1080').split('x').map(Number)
 const startStage = Number(argValue('stage') ?? 0);
 const maxLoad = hasFlag('max-load');
 const hold = hasFlag('hold') || maxLoad;
+const toCredits = hasFlag('to-credits');
+const profile = Number(argValue('profile') ?? 0);
+if (!BOT_PROFILES[profile] || (toCredits && (startStage !== 0 || hold))) throw new Error('Choose a valid player and a fresh run for --to-credits');
 const outDir = argValue('out') ?? join('artifacts', 'soak');
 const reportName = `${argValue('stage') ? `stage-${startStage}` : 'report'}${maxLoad ? '-max-load' : ''}.json`;
 mkdirSync(outDir, { recursive: true });
@@ -41,6 +47,9 @@ const harness = await startHarness({
   extraArgs: ['--js-flags=--expose-gc', '--enable-precise-memory-info'],
 });
 const samples: Sample[] = [];
+let creditsShown = false;
+let final: BotStatus | undefined;
+let elapsedSeconds = 0;
 const errors: string[] = [];
 let exitCode = 0;
 
@@ -69,7 +78,10 @@ const analyse = (): { stage: number; minutes: number; heapStart: number; heapEnd
 };
 
 const write = (): void => {
-  writeFileSync(join(outDir, reportName), JSON.stringify({ minutes, startStage, hold, maxLoad, size: `${width}x${height}`, perStage: analyse(), errors, samples }, null, 1));
+  writeFileSync(join(outDir, reportName), JSON.stringify({
+    minutes, startStage, hold, maxLoad, profile, elapsedSeconds, toCredits, creditsShown, final,
+    size: `${width}x${height}`, perStage: analyse(), errors, samples,
+  }, null, 1));
 };
 
 try {
@@ -88,6 +100,7 @@ try {
       if (stage === 0) {
         api.game.world.current?.syncUnits(owned, false);
         api.game.world.current?.syncUpgrades(upgrades);
+        api.game.world.current?.flavor?.sync(12);
       }
       setInterval(() => api.click(x, y), 100);
       setInterval(() => {
@@ -104,7 +117,7 @@ try {
     await page.mouse.click(width! * 0.4, height! * 0.5);
   } else await qa(
     page,
-    (api, value: { stage: number; total: number; ceiling: number; hold: boolean }) => {
+    (api, value: { stage: number; total: number; ceiling: number; hold: boolean; profile: number }) => {
       if (value.stage > 0) api.set({ stage: value.stage, totalEarned: value.total, popcorn: value.total });
       if (value.hold) {
         api.game.onFrame(() => {
@@ -114,14 +127,30 @@ try {
           state.popcorn = Math.min(state.popcorn, value.ceiling * 0.1);
         });
       }
-      api.startBot(0);
+      api.startBot(value.profile);
       api.driveBot();
     },
-    { stage: startStage, total: totalAt(startStage, 0.1), ceiling: STAGES[startStage]!.threshold * 0.6, hold },
+    { stage: startStage, total: totalAt(startStage, 0.1), ceiling: STAGES[startStage]!.threshold * 0.6, hold, profile },
   );
+  if (toCredits) await page.mouse.click(width! * 0.4, height! * 0.5);
   const started = Date.now();
+  const credits = page.locator('.dialog.is-credits');
   for (let minute = 1; minute <= minutes; minute += 1) {
-    await page.waitForTimeout(Math.max(0, started + minute * 60_000 - Date.now() - 2000));
+    const wait = Math.max(1, started + minute * 60_000 - Date.now() - 2000);
+    if (toCredits) {
+      try {
+        await credits.waitFor({ state: 'visible', timeout: wait });
+        creditsShown = true;
+      } catch (error) {
+        if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;
+      }
+    } else await page.waitForTimeout(wait);
+    elapsedSeconds = Math.round((Date.now() - started) / 1000);
+    if (creditsShown) {
+      await page.waitForTimeout(1100);
+      await page.screenshot({ path: join(outDir, 'credits.jpg'), quality: 92 });
+      break;
+    }
     const sample = await page.evaluate(async () => {
       const api = (window as unknown as { __pop: import('../src/debug/index.ts').QaApi }).__pop;
       const intervals = await api.sampleFrames(1.5);
@@ -130,9 +159,16 @@ try {
       const mean = sorted.reduce((sum, value) => sum + value, 0) / sorted.length;
       return { ...api.memory(), fps: 1000 / mean, p99Ms: sorted[Math.floor((sorted.length - 1) * 0.99)]! };
     });
+    if (toCredits && (sample.stage !== samples.at(-1)?.stage || minute % 10 === 0)) {
+      await page.screenshot({ path: join(outDir, `stage-${sample.stage}-m${minute}.jpg`), quality: 90 });
+    }
     samples.push({ minute, ...sample });
     write();
     if (minute % 10 === 0) console.log(`${minute} min: stage ${sample.stage}, heap ${sample.heapMb.toFixed(1)} MB, ${sample.fps.toFixed(0)} FPS`);
+  }
+  if (toCredits) {
+    final = await qa(page, (api) => api.runBot(0), null);
+    if (!final.ended || !creditsShown) errors.push('Did not reach the credits within the real-time limit');
   }
   const perStage = analyse();
   console.log(JSON.stringify({ perStage, errors }, null, 1));

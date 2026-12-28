@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { Stage } from '../core/stage.ts';
 import { rigToyMaterials, type ToyMaterials } from '../materials/toy.ts';
-import { addGlassPiece, releaseGeometryArraysOnUpload } from './kit.ts';
+import { addGlassPiece, inkCount, inkShell, releaseGeometryArraysOnUpload } from './kit.ts';
+import { bakeChannel, KIT_CHANNELS } from './storage.ts';
 
 export interface RigPart {
   /** Built by a Kit; its glass, if any, travels in `userData.glass`. */
@@ -14,8 +15,6 @@ export interface RigPart {
 
 /** A part matrix that collapses the part to a point. */
 export const RIG_HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
-
-const ATTRIBUTES = ['position', 'normal', 'color', 'aMat', 'aMat2', 'aMat3', 'aTint'] as const;
 
 type TaggedPart = { geometry: THREE.BufferGeometry; part: number; ink: boolean; shadow: boolean };
 
@@ -43,19 +42,13 @@ function* mergeParts(parts: TaggedPart[]): Generator<void, THREE.BufferGeometry,
     bounds.union(geometry.boundingBox!);
   }
   const merged = new THREE.BufferGeometry();
-  for (const name of ATTRIBUTES) {
-    const size = parts[0]!.geometry.getAttribute(name).itemSize;
-    const array = new Float32Array(vertices * size);
-    let offset = 0;
-    for (const { geometry } of parts) {
-      const source = geometry.getAttribute(name) as THREE.BufferAttribute;
-      array.set(source.array as Float32Array, offset);
-      offset += source.count * size;
-    }
-    merged.setAttribute(name, new THREE.BufferAttribute(array, size));
+  for (const [name, size] of KIT_CHANNELS) {
+    merged.setAttribute(name, bakeChannel(name, size, vertices * size, parts));
     yield;
   }
-  const tags = new Float32Array(vertices * 3);
+  // Glass keeps the part number of its parent, even if it is the only glass part.
+  const Tags = parts[parts.length - 1]!.part < 256 ? Uint8Array : Uint16Array;
+  const tags = new Tags(vertices * 3);
   const index = vertices > 65535 ? new Uint32Array(indices) : new Uint16Array(indices);
   let vertex = 0;
   let cursor = 0;
@@ -79,35 +72,6 @@ function* mergeParts(parts: TaggedPart[]): Generator<void, THREE.BufferGeometry,
   merged.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
   releaseGeometryArraysOnUpload(merged);
   return merged;
-}
-
-/**
- * The part shader clips non-ink parts before rasterization. Skip their vertices too.
- * The shell lives and retires with its body, so only the short index list is new.
- */
-function inkShell(body: THREE.BufferGeometry, parts: TaggedPart[]): THREE.BufferGeometry {
-  const full = body.getIndex()!.array;
-  let count = 0;
-  for (const part of parts) if (part.ink) count += part.geometry.getIndex()!.count;
-  if (count === full.length) return body;
-  const indices = full instanceof Uint32Array ? new Uint32Array(count) : new Uint16Array(count);
-  let from = 0;
-  let to = 0;
-  for (const part of parts) {
-    const n = part.geometry.getIndex()!.count;
-    if (part.ink) {
-      indices.set(full.subarray(from, from + n), to);
-      to += n;
-    }
-    from += n;
-  }
-  const shell = new THREE.BufferGeometry();
-  shell.attributes = body.attributes;
-  shell.boundingBox = body.boundingBox;
-  shell.boundingSphere = body.boundingSphere;
-  shell.setIndex(new THREE.BufferAttribute(indices, 1));
-  releaseGeometryArraysOnUpload(shell);
-  return shell;
 }
 
 /** The joined geometries a rig is made of: its body, and its glass if any part has some. */
@@ -143,6 +107,7 @@ export class PartRig {
   readonly texture: THREE.DataTexture;
   private readonly data: Float32Array;
   private readonly meshes: THREE.InstancedMesh[];
+  private readonly ends: Uint32Array;
 
   /** The same rig, joined a step at a time, for scenes built in the background. */
   static *create(stage: Stage, parent: THREE.Object3D, parts: RigPart[], capacity: number): Generator<void, PartRig, void> {
@@ -163,6 +128,13 @@ export class PartRig {
 
     const tagged = tagParts(parts);
     const { geometry, glass } = merged;
+    this.ends = new Uint32Array((tagged.length + 1) * 2);
+    for (const [index, part] of tagged.entries()) {
+      const offset = index * 2;
+      const n = part.geometry.getIndex()!.count;
+      this.ends[offset + 2] = this.ends[offset]! + n;
+      this.ends[offset + 3] = this.ends[offset + 1]! + (part.ink ? inkCount(part.geometry) : 0);
+    }
     const anyInk = tagged.some((part) => part.ink && part.geometry.userData.noInk !== true);
     // Machine shadow casters are a prefix. Other rigs can have holes in the middle,
     // still rejected by the depth shader. Trim only the fully disabled tail.
@@ -172,6 +144,10 @@ export class PartRig {
     }
 
     this.body = this.instanced(geometry, this.materials.body);
+    this.body.addEventListener('dispose', () => {
+      this.texture.dispose();
+      this.materials.depth.dispose();
+    });
     parent.add(this.body);
     if (end > 0) stage.shadow.add(this.body, this.materials.depth, end);
     this.ink = anyInk ? this.instanced(inkShell(geometry, tagged), this.materials.outline) : null;
@@ -199,6 +175,17 @@ export class PartRig {
 
   setMatrix(copy: number, part: number, matrix: THREE.Matrix4): void {
     matrix.toArray(this.data, (copy * this.partCount + part) * 16);
+  }
+
+  getMatrix(copy: number, part: number, out: THREE.Matrix4): THREE.Matrix4 {
+    return out.fromArray(this.data, (copy * this.partCount + part) * 16);
+  }
+
+  /** Trailing equipment not fitted to any copy skips vertex work, even during shadow rendering. */
+  trimAfter(last: number): void {
+    const i = (last + 1) * 2;
+    this.body.geometry.drawRange.count = this.ends[i]!;
+    if (this.ink) this.ink.geometry.drawRange.count = this.ends[i + 1]!;
   }
 
   /** A warm rim round one copy, as when the pointer rests on it; `amount` 0 turns it off. */

@@ -54,6 +54,71 @@ test('a finished save reopens on the aftermath with the credits', async ({ page 
   await expect(page.locator('.dialog.is-credits')).toBeVisible();
 });
 
+test('a single payout crossing the town and Earth still plays a skippable finale', async ({ page }) => {
+  await page.goto('/?capture=1');
+  await ready(page);
+  const final = await qa(page, (api) => {
+    api.set({ stage: 3, totalEarned: 200e12, popcorn: 2e12 });
+    api.advance(0.34);
+    api.earn(150e15);
+    api.advance(5.45);
+    return {
+      ended: api.game.sim.state.ended,
+      scene: api.game.world.current?.spec.id,
+      film: api.game.world.inFinale,
+    };
+  });
+  expect(final).toEqual({ ended: true, scene: 4, film: true });
+  await expect(page.locator('.skip')).toBeVisible();
+  await page.locator('.skip').click();
+  await qa(page, (api) => api.advance(1 / 60));
+  await expect(page.locator('.dialog.is-credits')).toBeVisible();
+});
+
+test('the receipt stays readable, then the player can revisit, replay and pick a pot without another reward', async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.goto('/?capture=1');
+  await ready(page);
+  const advance = (seconds: number) => page.evaluate((t) => (window as unknown as QaWindow).__pop.advance(t), seconds);
+  const state = await qa(page, (api) => {
+    api.set({ stage: 4, totalEarned: 128e15, popcorn: 1e9, flavors: 6 });
+    api.advance(0.2);
+    api.game.hud.showOffline(600, 4e15);
+    api.earn(4e15);
+    api.advance(1);
+    return { film: api.game.world.inFinale, earned: api.game.sim.state.totalEarned };
+  });
+  expect(state.film).toBe(false);
+  await page.getByRole('button', { name: '收下' }).click();
+  await advance(1);
+  await expect(page.locator('.skip')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await advance(0.1);
+  const credits = page.locator('.dialog.is-credits');
+  await expect(credits).toBeVisible();
+  await expect(credits.locator('.pot-swatch:enabled')).toHaveCount(2);
+  await expect(credits.getByRole('button', { name: '薄荷绿' })).toHaveAttribute('aria-pressed', 'true');
+  await credits.getByRole('button', { name: '经典红' }).click();
+  await expect(credits.locator('.pot-caption')).toContainText('经典红');
+  expect(await credits.evaluate((d) => d.scrollHeight - d.clientHeight)).toBeLessThanOrEqual(1);
+  await credits.locator('[data-action="revisit"]').click();
+  await advance(1.2);
+  await page.locator('[data-action="credits"]').click();
+  await credits.locator('[data-action="replay"]').click();
+  await advance(7);
+  expect(await qa(page, (api) => api.game.world.inFinale)).toBe(true);
+  await expect(page.locator('.skip')).toBeVisible();
+  await page.locator('.skip').click();
+  await advance(0.1);
+  await expect(credits).toBeVisible();
+  const end = await qa(page, (api) => api.game.sim.state);
+  expect(end.legacy.runs).toBe(0);
+  expect(end.legacy.potSkin).toBe(0);
+  expect(end.ended).toBe(true);
+  expect(end.stage).toBe(5);
+  expect(end.totalEarned - state.earned).toBeLessThan(1e6);
+});
+
 for (const stage of [1, 2, 3, 4]) {
   test(`scene ${stage} loads directly from a save without errors`, async ({ page }) => {
     const problems: string[] = [];

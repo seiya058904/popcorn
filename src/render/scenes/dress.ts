@@ -9,6 +9,11 @@ function jar(kit: Kit, x: number, y: number, z: number, r: number, h: number, fi
   kit.add(P.lathe([[r, 0], [r, h * 0.82], [r * 0.72, h * 0.95], [r * 0.72, h]], 18, 0.03, 2), { ...M.glass, lens: 0.5, thickness: 0.04, matrix: at(x, y, z) });
   kit.add(P.puck(r * 0.92, r * 0.92, h * 0.62, 16, 0.02), { color: fill, gloss: 0.2, emissive: 0.08, outline: 0, fixedColor: true, matrix: at(x, y + 0.01, z) });
   kit.add(P.puck(r * 0.8, r * 0.8, h * 0.12, 16, 0.012), { ...lid, matrix: at(x, y + h, z) });
+  // A highlight down the side and a paper collar keep the shoulder legible on a dark tile.
+  kit.add(P.puck(r * 0.79, r * 0.76, h * 0.17, 16, 0.009), { ...M.cream, outline: 0, matrix: at(x, y + h * 0.84, z) });
+  kit.add(P.box(r * 1.16, h * 0.31, 0.023, 0.01, 1), { ...M.cream, pattern: Pattern.Paper, outline: 0, matrix: at(x, y + h * 0.43, z + r * 0.97) });
+  kit.add(P.sphere(r * 0.24, 9, 6), { ...M.red, outline: 0, matrix: at(x, y + h * 0.43, z + r * 1.061, [0, 0, 0], [1, 1, 0.321]) });
+  rod(kit, V(x - r * 0.676, y + h * 0.26, z + r * 0.748), V(x - r * 0.676, y + h * 0.81, z + r * 0.748), 0.009, { ...M.cream, emissive: 0.24, outline: 0 }, 5);
 }
 
 // Stove ---------------------------------------------------------------------------
@@ -34,9 +39,9 @@ export function dressStove(kit: Kit): void {
   }
   // A vent strip and two pilot lamps along the back guard.
   for (let i = 0; i < 16; i += 1) kit.add(P.box(0.2, 0.03, 0.012, 0.004, 1), { ...M.dark, detail: 1, matrix: at(1.6 + i * 0.28, 0.42, -2.945) });
-  for (const x of [-2.2, -1.7]) {
+  for (const x of [-4.28, -3.99]) {
     kit.add(P.puck(0.07, 0.06, 0.025, 12, 0.008), { ...M.chrome, outline: 0, matrix: at(x, 0.7, -2.95, [Math.PI / 2, 0, 0]) });
-    kit.add(P.sphere(0.04, 8, 6), { color: x < -2 ? '#ff5a4a' : '#ffd27a', emissive: 1, outline: 0, fixedColor: true, matrix: at(x, 0.7, -2.925) });
+    kit.add(P.sphere(0.04, 8, 6), { color: x < -4 ? '#ff5a4a' : '#ffd27a', emissive: 1, outline: 0, fixedColor: true, matrix: at(x, 0.7, -2.925) });
   }
 }
 
@@ -138,8 +143,8 @@ export function* dressPlaza(kit: Kit, rng: Rng, ringRoad: number, lampLight = 0)
     if (ring === 2) yield;
   }
   yield;
-  // Kerbs on both sides of the ring road.
-  for (const r of [ringRoad - 3.5, ringRoad + 3.5]) kit.add(P.torus(r, 0.32, 5, 96), { ...M.concrete, outline: 0.3, matrix: at(0, 0.14, 0, [Math.PI / 2, 0, 0]) });
+  // The outer kerb has gaps for the four streets, see crossings().
+  kit.add(P.torus(ringRoad - 3.5, 0.32, 5, 96), { ...M.concrete, outline: 0.3, matrix: at(0, 0.14, 0, [Math.PI / 2, 0, 0]) });
   // Lamp posts, benches and flower beds around the square.
   for (let i = 0; i < 10; i += 1) {
     const a = (i / 10) * Math.PI * 2 + 0.31;
@@ -214,7 +219,7 @@ export function dressHouse(kit: Kit, rng: Rng, house: HouseFrame, wall: string, 
   }
 }
 
-/** A wall of a house. Its front faces away from the square and its back faces the square. */
+/** A wall of a house. The shopfront faces the square. */
 export type Face = 'front' | 'back' | 'right' | 'left';
 
 /**
@@ -333,9 +338,6 @@ export function clockTowerDetails(kit: Kit, x: number, z: number): void {
     const a = (h / 12) * Math.PI * 2;
     kit.add(P.box(0.14, h % 3 === 0 ? 0.56 : 0.32, 0.05, 0.02, 1), { ...M.navy, outline: 0, matrix: at(x + Math.sin(a) * 2.02, 23 + Math.cos(a) * 2.02, z + 3.93, [0, 0, -a]) });
   }
-  kit.add(P.box(0.18, 1.5, 0.05, 0.03, 1), { ...M.brass, outline: 0, matrix: at(x + 0.38, 23.5, z + 3.98, [0, 0, -0.8]) });
-  kit.add(P.box(0.12, 2, 0.05, 0.02, 1), { ...M.brass, outline: 0, matrix: at(x - 0.3, 23.85, z + 4, [0, 0, 0.35]) });
-  kit.add(P.sphere(0.2, 10, 8), { ...M.brass, matrix: at(x, 23, z + 4.03) });
   kit.add(P.box(2.2, 3.4, 0.16, 0.5, 2), { ...M.windowPane, matrix: at(x, 11, z + 3.52) });
   rod(kit, V(x, 37, z), V(x, 40.5, z), 0.1, M.brass, 6);
   kit.add(P.sphere(0.34, 10, 8), { ...M.brass, matrix: at(x, 40.6, z) });
@@ -363,18 +365,3 @@ export function carDetails(kit: Kit): void {
   }
   for (const x of [-1.72, 1.72]) kit.add(P.box(0.08, 0.14, 1.5, 0.04, 1), { ...M.chrome, outline: 0, matrix: at(x, 0.52, 0) });
 }
-
-export function wheelGondolas(kit: Kit, radius: number, bulbLight = 0): void {
-  const colors = [M.red, M.butter, M.teal, M.navy];
-  for (let i = 0; i < 8; i += 1) {
-    const a = (i / 8) * Math.PI * 2;
-    const x = Math.cos(a) * radius;
-    const y = Math.sin(a) * radius;
-    rod(kit, V(x, y, -1.1), V(x, y, 1.1), 0.09, M.steel, 5);
-    // Round cabins, so they look right at any point of the turn.
-    kit.add(P.sphere(1.05, 14, 10), { ...colors[i % 4]!, matrix: at(x, y, 0) });
-    kit.add(P.torus(1.06, 0.07, 6, 22), { ...M.brass, outline: 0, matrix: at(x, y, 0, [Math.PI / 2, 0, 0]) });
-    kit.add(P.sphere(0.2, 8, 6), { ...M.bulb, light: bulbLight || undefined, matrix: at(x, y, 1.12) });
-  }
-}
-

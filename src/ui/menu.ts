@@ -148,14 +148,19 @@ export class Menus {
       pressable(el('button', 'btn is-glass', row, '存档'), { action: () => this.showSaves(false) });
       // The controls, each with the key or action it needs shown as a little key cap.
       const hints = el('div', 'title-hints', stack);
-      for (const [key, text] of [
+      const keys = [
         ['点击', '爆玉米，按住连爆'],
         ['空格', '按住蓄压，松手开炮'],
         ['Esc', '菜单'],
-      ] as const) {
-        const hint = el('span', 'title-hint', hints);
-        el('kbd', '', hint, key);
-        el('span', '', hint, text);
+      ] as const;
+      const taps = [['按住', '连续爆米花'], ['轻触', '展开底部商店']] as const;
+      // Keep both layouts available when a tablet rotates or a window changes size.
+      for (const [layout, items] of [['for-keys', keys], ['for-touch', taps]] as const) {
+        for (const [key, text] of items) {
+          const hint = el('span', `title-hint ${layout}`, hints);
+          el('kbd', '', hint, key);
+          el('span', '', hint, text);
+        }
       }
       // The entrance: the column rises in after the logo letters have landed.
       for (const [index, node] of [stack.querySelector('.title-line'), start, row, hints].entries()) {

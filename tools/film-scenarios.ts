@@ -343,6 +343,25 @@ export const filmScenarios: Record<string, FilmScenario> = {
     },
     step: (page) => advance(page, FRAME * 29),
   },
+  /** All three orbital beams, postmarks, the pause, the pop and the grip. */
+  'last-reel': {
+    clip: { x: 0, y: 0, width: 1280, height: 720 },
+    frames: 12,
+    columns: 3,
+    setup: async (page) => {
+      await qa(page, (api, total) => {
+        api.set({ stage: 4, totalEarned: total, popcorn: total, flavors: 12,
+          owned: [6, 5, 8, 8, 5, 5, 4, 3, 8, 3, 5, 4, 4, 3, 3],
+          upgrades: ['decor-ring', 'decor-aurora'] });
+        api.advance(0.5);
+        api.earn(total * 0.05);
+      }, nearBreak(4, 12).total);
+    },
+    step: (page, frame) => {
+      const times = [1.39, 3.352, 6.8, 7.98, 8.423, 9.025, 11.074, 14.236, 15.706, 16.734, 17.97, 19.87];
+      return advance(page, times[frame]! - (times[frame - 1] ?? 0));
+    },
+  },
   /** The shovel taking payment out of the heap. */
   shovel: {
     clip: { x: 180, y: 120, width: 640, height: 480 },

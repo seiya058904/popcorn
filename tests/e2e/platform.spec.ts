@@ -83,6 +83,19 @@ test('a space charge ignores unrelated releases and cancels when the camera take
   expect(await qa(page, (api) => [api.game.sim.cannonHeld, api.game.sim.state.stats.cannonShots])).toEqual([false, 0]);
 });
 
+test('Enter operates the focused gauge and only its own release fires', async ({ page }) => {
+  await open(page);
+  await qa(page, (api) => { api.set({ stage: 1, totalEarned: 5000 }); api.advance(0.21); });
+  const gauge = page.getByRole('button', { name: /爆米花炮，按住/ });
+  await gauge.focus();
+  await page.keyboard.down('Enter');
+  await qa(page, api => api.advance(0.38));
+  await page.keyboard.press('Space');
+  expect(await qa(page, api => api.game.sim.cannonHeld)).toBe(true);
+  await page.keyboard.up('Enter');
+  expect(await qa(page, api => api.game.sim.state.stats.cannonShots)).toBe(1);
+});
+
 test('the system reduced-motion preference starts the game calm', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page);
@@ -152,6 +165,91 @@ test('a hidden tab saves, and coming back pays for the time away exactly once', 
   expect(result.savedOnHide).toBe(true);
   expect(result.paid).toBeGreaterThan(0);
   expect(result.again).toBeLessThan(result.paid / 100);
+});
+
+test('two returns while paused pay straight away but leave the keyboard and one receipt for later', async ({ page }) => {
+  await open(page);
+  await earnAndBuy(page);
+  await page.keyboard.press('Escape');
+  const pause = page.getByRole('dialog', { name: '暂停一下' });
+  await expect(pause).toBeVisible();
+  const result = await qa(page, ({ game }) => {
+    let now = Date.now();
+    Date.now = () => now;
+    const change = (value: string) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    const before = game.sim.state.stats.offlineCollected;
+    for (const seconds of [90, 120]) {
+      change('hidden');
+      now += seconds * 1000;
+      change('visible');
+    }
+    return {
+      paid: game.sim.state.stats.offlineCollected - before,
+      due: 210 * game.sim.derived.baseRate * game.sim.derived.offlineRate,
+    };
+  });
+  expect(result.paid).toBeCloseTo(result.due);
+  const receipt = page.getByRole('dialog', { name: '欢迎回来' });
+  await expect(receipt).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  expect(await pause.evaluate(el => el.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(receipt).toBeVisible();
+  await expect(receipt).toContainText('3 分钟');
+  await page.keyboard.press('Escape');
+  await expect(receipt).toBeHidden();
+  await expect(pause).toBeHidden();
+  expect(await qa(page, ({ game }) => game.sim.state.stats.offlineCollected)).toBeCloseTo(result.due);
+});
+
+test('automatic quality can recover a whole tier and a manual selection clears a temporary downscale', async ({ page }) => {
+  await open(page);
+  const result = await qa(page, ({ game }) => {
+    game.stop();
+    const observed = game as unknown as GameInternals & { autoTier: string };
+    game.stage.setQuality('medium');
+    observed.autoTier = 'high';
+    game.settings.quality = 'auto';
+    for (let i = 0; i < 120 * 80; i++) observed.watchPerformance(1 / 60);
+    const tier = game.stage.quality.tier;
+    for (let i = 0; i < 245; i++) observed.watchPerformance(1 / 15);
+    const temporary = game.stage.dynamicScale;
+    game.settings.quality = 'high';
+    game.applySettings();
+    return { tier, temporary, manual: game.stage.dynamicScale };
+  });
+  expect(result).toEqual({ tier: 'high', temporary: 0.85, manual: 1 });
+});
+
+test('a cold cut waits for the driver without blocking play and honours a queued skip', async ({ page }) => {
+  await open(page, 'play=1&quality=low');
+  const during = await qa(page, (api) => {
+    const { stage, world, sim } = api.game;
+    api.set({ stage: 2, totalEarned: 100e9 });
+    world.update(0);
+    const ready = stage.programsReady;
+    const preload = stage.preload;
+    let synchronousUploads = 0;
+    stage.programsReady = () => false;
+    stage.preload = () => { synchronousUploads++; };
+    api.earn(250e9);
+    sim.step(1 / 60);
+    for (let i = 0; i < 80; i++) world.update(1 / 60);
+    api.skipTransition();
+    const waiting = world.inTransition;
+    stage.programsReady = ready;
+    stage.preload = preload;
+    return { synchronousUploads, waiting, stage: sim.state.stage };
+  });
+  expect(during).toEqual({ synchronousUploads: 0, waiting: true, stage: 3 });
+  await page.waitForFunction(() => {
+    const { world } = (window as unknown as QaWindow).__pop.game;
+    return world.current?.spec.id === 3 && !world.inTransition;
+  });
+  expect(await qa(page, ({ game }) => game.world.current!.probe.started)).toBe(false);
 });
 
 test('closing a background tab preserves the whole absence through the next load', async ({ page }) => {

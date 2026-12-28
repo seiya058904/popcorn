@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SIGN_TEXT } from '../../content/signs.ts';
+import { star } from '../geometry/insignia.ts';
 import type { UnitPath } from '../scenes/types.ts';
 import { at, HIDDEN, Kit, M, P, paint, Pattern, puffs, putIf, putLocal, rivets, rod, smooth, V, windUp, type Paint, type UnitDef } from './common.ts';
 
@@ -17,6 +18,7 @@ const PIPE_Z = -0.6;
 /** A tune for the pipes, as pipe numbers; it loops. */
 const MELODY = [4, 5, 6, 5, 4, 2, 3, 4, 6, 7, 8, 6, 4, 3, 2, 1, 0, 2, 4, 5];
 const NOTES_PER_SECOND = 2.6;
+const ivory = { color: '#fbf2e0', gloss: 0.7, coat: 0.4, outline: 0.26, fixedColor: true };
 
 function organBody(): THREE.BufferGeometry {
   const kit = new Kit();
@@ -44,13 +46,31 @@ function organBody(): THREE.BufferGeometry {
       matrix: at(x, CHEST_TOP - 0.08, PIPE_Z + 0.3, [Math.PI / 2 + 0.14, 0, 0]),
     });
   }
-  // Two stepped manuals with lightweight P.slab black accidentals.
-  ([[0.86, 0.66], [0.97, 0.46]] as const).forEach(([y, z]) => {
-    kit.add(P.box(1.62, 0.05, 0.26, 0.012, 1), { color: '#fbf2e0', gloss: 0.7, coat: 0.4, outline: 0.4, fixedColor: true, matrix: at(0, y, z) });
-    for (let i = 0; i < 23; i += 1) {
-      if ([2, 6, 9, 13, 16, 20].includes(i)) continue;
-      kit.add(P.slab(0.032, 0.034, 0.15), { ...M.dark, outline: 0, detail: 1, matrix: at(-0.76 + i * 0.069, y + 0.034, z - 0.05) });
+  // The two white ranks share a dark felt bed. The nine middle keys of the
+  // lower manual are hinged to play the melody. The upper rank sits above them.
+  for (const upper of [false, true]) {
+    const y = upper ? 1.001 : 0.886, z = upper ? 0.624 : 0.762;
+    kit.add(P.slab(1.629, 0.047, 0.284), { ...M.darkIron, matrix: at(0, y - 0.065, z) });
+    for (let i = -7; i <= 7; i++) {
+      const x = i * 0.108;
+      if (upper || Math.abs(i) > 4) kit.add(P.slab(0.102, 0.062, 0.245), { ...ivory, matrix: at(x, y, z) });
+      if (![2, 6].includes((i + 7) % 7) && i < 7) kit.add(P.slab(0.044, 0.045, 0.147), {
+        ...M.dark, matrix: at(x + 0.054, y + 0.047, z - 0.055),
+      });
     }
+  }
+  for (const side of [-1, 1]) {
+    const x = side * 0.886;
+    kit.add(star(8, 0.48), { ...GOLD, matrix: at(x, 0.417, 0.618, [0, 0, 0], 0.156) });
+    kit.add(P.sphere(0.056, 9, 6), { ...M.teal, matrix: at(x, 0.417, 0.652) });
+  }
+  // A wooden metronome, with the needle mounted on a separate pivot.
+  kit.add(P.lathe([[0, 0], [0.186, 0], [0.082, 0.457], [0, 0.457]], 4, 0.015, 1), {
+    ...M.wood, matrix: at(0.948, 1.111, 0.363, [0, Math.PI / 4, 0]),
+  });
+  kit.add(P.slab(0.087, 0.396, 0.016), { ...M.navy, matrix: at(0.948, 1.334, 0.466, [-0.153, 0, 0]) });
+  for (let i = 0; i < 5; ++i) kit.add(P.slab(0.046, 0.012, 0.011), {
+    ...M.cream, outline: 0, matrix: at(0.948, 1.253 + i * 0.062, 0.493 - i * 0.0095),
   });
   for (const x of [-0.85, 0.85]) kit.add(P.box(0.08, 0.21, 0.52, 0.02, 1), { ...wood, matrix: at(x, 0.98, 0.55) });
   // Curved horseshoe bolster rail carrying stop tabs in cream, red and ebony.
@@ -71,7 +91,7 @@ function organBody(): THREE.BufferGeometry {
       kit.add(P.slab(0.58, 0.004, 0.002), { ...M.dark, detail: 2, matrix: paper.clone().multiply(at(0, y + n * 0.022, 0.008)) });
     }
     for (let i = 0; i < 6; ++i) {
-      const x = i * 0.092 - 0.25, note = y + Math.sin(i * 1.42 + bar) * 0.032;
+      const x = i * 0.092 - 0.25, note = y + (MELODY[bar * 6 + i]! - 4) * 0.011;
       kit.add(P.sphere(0.019, 6, 4), { ...M.dark, detail: 1, matrix: paper.clone().multiply(at(x, note, 0.012, [0, 0, 0.29], [1, 0.76, 0.24])) });
       kit.add(P.slab(0.006, 0.06, 0.003), { ...M.dark, detail: 1, matrix: paper.clone().multiply(at(x + 0.015, note + 0.029, 0.012)) });
     }
@@ -129,9 +149,28 @@ function organPipe(index: number): () => THREE.BufferGeometry {
       kit.add(P.slab(0.014, height * 0.1, 0.042), { ...GOLD, outline: 0, detail: 1, matrix: at(side * radius * 0.58, mouthY + height * 0.052, radius * 0.97) });
     }
     // Tuning collar ring at the top of the pipe.
+    kit.add(P.lathe([[radius * 0.99, 0], [radius * 1.07, 0], [radius * 1.07, 0.161], [radius * 0.99, 0.161]], 13, 0.004, 1),
+      { ...(index % 2 ? M.deepRed : M.teal), matrix: at(0, height - 0.271, 0) });
+    kit.add(star(4, 0.42), { ...M.glow, matrix: at(0, height - 0.19, radius * 1.066, [0, 0, 0], 0.063) });
     kit.add(P.torus(radius * 1.02, 0.012, 5, 16), { ...GOLD, outline: 0, matrix: at(0, height - 0.05, 0, [Math.PI / 2, 0, 0]) });
     return kit.build();
   };
+}
+
+function metroArm(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.slab(0.016, 0.367, 0.016), { ...GOLD, matrix: at(0, 0.169, 0) });
+  kit.add(P.box(0.063, 0.05, 0.041, 0.009, 1), { ...M.red, matrix: at(0, 0.233, 0) });
+  kit.add(P.sphere(0.026, 7, 5), { ...M.glow, matrix: at(0, 0.354, 0) });
+  kit.add(P.sphere(0.029, 7, 5), GOLD);
+  return kit.build();
+}
+
+function organKey(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.slab(0.102, 0.062, 0.245), { ...ivory, matrix: at(0, 0, 0.1225) });
+  kit.add(P.slab(0.086, 0.019, 0.006), { ...M.red, outline: 0, matrix: at(0, -0.018, 0.246) });
+  return kit.build();
 }
 
 /** The puff of popcorn a sounding pipe blows out of its top. */
@@ -183,6 +222,8 @@ const DRIVERS = [-0.75, -0.1, 0.55];
 const BOGIE_R = 0.2;
 const BOGIES = [-0.75, 0.75];
 const CRANK = 0.11;
+const CONNECTING_ROD = 0.276;
+const SLIDE_Y = 0.34;
 
 function locoBody(): THREE.BufferGeometry {
   const kit = new Kit();
@@ -204,7 +245,6 @@ function locoBody(): THREE.BufferGeometry {
     for (const cx of [0.95, 1.41]) kit.add(P.torus(0.146, 0.016, 4, 12), { ...M.brass, outline: 0, matrix: at(cx, 0.34, z, [0, Math.PI / 2, 0]) });
     // Upper and lower steel slide bars for the piston crosshead.
     for (const dy of [-0.045, 0.045]) kit.add(P.slab(0.46, 0.018, 0.022), { ...M.steel, outline: 0, matrix: at(0.74, 0.34 + dy, z) });
-    kit.add(P.slab(0.12, 0.085, 0.045), { ...M.brass, outline: 0, matrix: at(0.76, 0.34, z) });
   }
   // Boiler, banded in brass, with boiler handrails on stanchions, smokebox and smokebox door.
   kit.add(P.puck(0.38, 0.38, 1.7, 18, 0.02), { ...boiler, matrix: at(-0.5, 0.92, 0, [0, 0, -Math.PI / 2]) });
@@ -249,9 +289,17 @@ function locoBody(): THREE.BufferGeometry {
   // Locomotive cab with mullioned side/front windows, clerestory roof ventilator, and brass trim.
   kit.add(P.box(0.95, 0.86, 0.9, 0.05, 1), { ...M.red, matrix: at(-0.95, 1.12, 0) });
   for (const z of [-0.452, 0.452]) {
-    kit.add(P.slab(0.36, 0.32, 0.02), { ...M.windowPane, matrix: at(-0.78, 1.28, z) });
-    kit.add(P.slab(0.022, 0.32, 0.028), { ...M.brass, outline: 0, matrix: at(-0.78, 1.28, z) });
-    kit.add(P.slab(0.36, 0.022, 0.028), { ...M.brass, outline: 0, matrix: at(-0.78, 1.28, z) });
+    kit.add(P.slab(0.536, 0.391, 0.02), { ...M.windowPane, matrix: at(-0.88, 1.28, z) });
+    kit.add(P.slab(0.605, 0.047, 0.052), { ...M.brass, outline: 0, matrix: at(-0.88, 1.079, z) });
+    kit.add(P.slab(0.605, 0.038, 0.057), { ...M.brass, outline: 0, matrix: at(-0.88, 1.49, z) });
+    for (const x of [-1.15, -0.61]) kit.add(P.slab(0.038, 0.401, 0.033), { ...M.brass, outline: 0, matrix: at(x, 1.281, z) });
+    if (z < 0) {
+      kit.add(P.slab(0.022, 0.372, 0.028), { ...M.brass, outline: 0, matrix: at(-0.88, 1.28, z) });
+      kit.add(P.slab(0.521, 0.022, 0.028), { ...M.brass, outline: 0, matrix: at(-0.88, 1.28, z) });
+    }
+    for (let i = 0; i < 3; i++) kit.add(P.slab(0.111, 0.023, 0.044), {
+      ...M.dark, outline: 0, matrix: at(-1.286, 1.167 + i * 0.078, z),
+    });
   }
   for (const z of [-0.22, 0.22]) kit.add(P.slab(0.02, 0.26, 0.24), { ...M.windowPane, matrix: at(-0.47, 1.3, z) });
   kit.add(P.box(1.14, 0.07, 1.06, 0.03, 1), { ...M.darkIron, matrix: at(-0.95, 1.58, 0) });
@@ -274,9 +322,35 @@ function wagonBody(): THREE.BufferGeometry {
   for (const y of [0.56, 1.0]) kit.add(P.slab(2.24, 0.058, 0.9), { ...M.cream, outline: 0.25, matrix: at(0, y, 0) });
   for (const x of [-1.06, 1.06]) for (const z of [-0.41, 0.41]) kit.add(P.slab(0.08, 0.6, 0.08), { ...M.darkIron, matrix: at(x, 0.78, z) });
   kit.add(P.slab(2.1, 0.02, 0.78), { ...M.steel, pattern: Pattern.Tread + 0.2, outline: 0, matrix: at(0, 1.03, 0) });
-  // Overflowing load of true sculpted miniature popcorn.
-  puffs(kit, 0, 1.02, 0, 0.9, 0.34, 10, 0.155, 51);
+  for (const s of [-1, 1]) {
+    kit.add(star(6, 0.646), { ...M.red, outline: 0, matrix: at(0.864, 0.763, s * 0.437, [0, s < 0 ? Math.PI : 0, 0], 0.151) });
+    kit.add(star(6, 0.646), { ...M.butter, outline: 0, matrix: at(0.864, 0.763, s * 0.453, [0, s < 0 ? Math.PI : 0, 0], 0.108) });
+  }
   for (const x of [-1.24, 1.24]) kit.add(P.slab(0.18, 0.07, 0.12), { ...M.darkIron, matrix: at(x, 0.38, 0) });
+  return kit.build();
+}
+
+function wagonLoad(): THREE.BufferGeometry {
+  const kit = new Kit();
+  puffs(kit, 0, 0, 0, 0.9, 0.34, 11, 0.155, 51);
+  return kit.build();
+}
+
+/** A spaniel engine driver in a navy conductor's cap, leaning out for the whistle. */
+function driver(): THREE.BufferGeometry {
+  const kit = new Kit();
+  const fur = { color: '#e7a457', soft: 0.65, gloss: 0.21, outline: 0, fixedColor: true };
+  kit.add(P.sphere(0.147, 10, 7), { ...fur, matrix: at(0, 0, 0, [0, 0, 0], [1.05, 1, 0.82]) });
+  for (const s of [-1, 1]) {
+    kit.add(P.sphere(0.064, 7, 5), { ...fur, color: '#763e28', matrix: at(s * 0.136, -0.023, 0, [0, 0, 0.2 * s], [1, 1.63, 0.727]) });
+    kit.add(P.sphere(0.018, 6, 4), { ...M.dark, matrix: at(0.057 * s, 0.019, 0.115, [0, 0, 0], [1, 1.3, 1]) });
+    kit.add(P.sphere(0.042, 6, 4), { ...M.cream, outline: 0, matrix: at(s * 0.106, -0.155, 0.064) });
+  }
+  kit.add(P.sphere(0.066, 8, 6), { ...M.cream, matrix: at(0, -0.046, 0.118, [0, 0, 0], [1.36, 0.82, 1]) });
+  kit.add(P.sphere(0.034, 7, 4), { ...M.dark, matrix: at(0, -0.022, 0.172) });
+  kit.add(P.lathe([[0, 0], [0.111, 0], [0.144, 0.08], [0.114, 0.106], [0, 0.112]], 11, 0.008, 1), { ...M.navy, matrix: at(0, 0.086, 0) });
+  kit.add(P.sphere(0.127, 9, 4), { ...M.dark, matrix: at(0, 0.09, 0.084, [0.09, 0, 0], [1, 0.086, 0.73]) });
+  kit.add(star(5, 0.5), { ...M.butter, matrix: at(0, 0.14, 0.136, [0, 0, 0], 0.04) });
   return kit.build();
 }
 
@@ -308,12 +382,29 @@ function locoRods(): THREE.BufferGeometry {
   for (const side of [-1, 1]) {
     const z = side * (GAUGE + 0.1);
     kit.add(P.slab(span + 0.14, 0.052, 0.03), { ...M.steel, matrix: at(0, 0, z) });
-    // Main connecting rod reaching forward toward the steam cylinder crosshead.
-    kit.add(P.slab(0.42, 0.036, 0.024), { ...M.steel, outline: 0, matrix: at(span * 0.5 + 0.22, 0.02, z + side * 0.028, [0, 0, 0.08]) });
     for (const x of DRIVERS) {
       const px = x - (DRIVERS[0]! + span / 2);
       rod(kit, V(px, 0, z), V(px, 0, z + side * 0.045), 0.038, { ...M.brass, outline: 0 }, 6);
     }
+  }
+  return kit.build();
+}
+
+function locoCrossheads(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (const side of [-1, 1]) {
+    kit.add(P.slab(0.11, 0.071, 0.052), { ...M.brass, matrix: at(0, 0, side * 0.46) });
+    kit.add(P.slab(0.29, 0.033, 0.023), { ...M.chrome, matrix: at(0.171, 0, side * 0.46) });
+  }
+  return kit.build();
+}
+
+function locoLinks(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (const side of [-1, 1]) {
+    const z = side * 0.487;
+    kit.add(P.slab(CONNECTING_ROD, 0.037, 0.024), { ...M.chrome, matrix: at(CONNECTING_ROD / 2, 0, z) });
+    for (const x of [0, CONNECTING_ROD]) rod(kit, V(x, 0, z - 0.027), V(x, 0, z + 0.027), 0.034, M.brass, 6);
   }
   return kit.build();
 }
@@ -323,12 +414,19 @@ function locoTrim25(): THREE.BufferGeometry {
   const kit = new Kit();
   rod(kit, V(0.2, 1.3, -0.1), V(0.2, 1.48, -0.1), 0.015, M.brass, 5);
   rod(kit, V(0.2, 1.3, 0.1), V(0.2, 1.48, 0.1), 0.015, M.brass, 5);
-  kit.add(P.lathe([[0, 0], [0.1, 0], [0.09, 0.04], [0.06, 0.14], [0, 0.16]], 14, 0.015, 2), { ...M.brass, matrix: at(0.2, 1.26, 0) });
+  rod(kit, V(0.2, 1.485, -0.112), V(0.2, 1.485, 0.112), 0.02, M.brass, 6);
   for (const z of [-0.3, 0.3]) {
     rod(kit, V(1.5, 1.2, z), V(1.5, 1.55, z), 0.01, M.steel, 4);
     kit.add(P.slab(0.16, 0.1, 0.008), { ...M.canvasRed, sway: 0.22, matrix: at(1.42, 1.5, z) });
   }
   for (const z of [-0.39, 0.39]) kit.add(P.slab(1.66, 0.03, 0.01), { ...GOLD, outline: 0, matrix: at(0.35, 0.82, z) });
+  return kit.build();
+}
+
+function bell(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.lathe([[0, -0.124], [0.078, -0.157], [0.1, -0.135], [0.062, -0.092], [0.058, -0.022], [0, 0]], 12, 0.012, 1), M.brass);
+  kit.add(P.sphere(0.032, 6, 4), { ...GOLD, matrix: at(0, -0.149, 0) });
   return kit.build();
 }
 
@@ -348,7 +446,7 @@ function locoTrim50(): THREE.BufferGeometry {
   // Earned at 50: a gilded nameboard over the cab and a second, gold-capped dome.
   const kit = new Kit();
   kit.add(P.slab(0.8, 0.14, 0.04), { ...GOLD, matrix: at(-0.95, 1.74, 0.3, [-0.2, 0, 0]) });
-  kit.add(P.lathe([[0, 0], [0.13, 0], [0.13, 0.08], [0.08, 0.17], [0, 0.19]], 14, 0.03, 2), { ...GOLD, matrix: at(0.2, 1.26, 0) });
+  kit.add(P.lathe([[0, 0], [0.13, 0], [0.13, 0.08], [0.08, 0.17], [0, 0.19]], 14, 0.03, 2), { ...GOLD, matrix: at(0.844, 1.26, 0) });
   return kit.build();
 }
 
@@ -597,6 +695,53 @@ function typhoonPopcorn(): THREE.BufferGeometry {
   return kit.build();
 }
 
+/** A stray seaside umbrella has been picked up by the first gust. Individual
+ * wedges keep the alternating colors sharp all the way to the ferrule. */
+function umbrella(): THREE.BufferGeometry {
+  const kit = new Kit();
+  const fabric = [new THREE.Vector2(0.44, 0), new THREE.Vector2(0.32, 0.132),
+    new THREE.Vector2(0.14, 0.195), new THREE.Vector2(0, 0.207)];
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4;
+    const panel = new THREE.LatheGeometry(fabric, 3, a, Math.PI / 4);
+    kit.add(panel, i % 2 ? M.canvasRed : M.canvasCream);
+    kit.add(new THREE.LatheGeometry([...fabric].reverse(), 3, a, Math.PI / 4), {
+      ...(i % 2 ? M.deepRed : M.canvasCream), outline: 0,
+    });
+    const tip = V(Math.sin(a) * 0.44, 0, Math.cos(a) * 0.44);
+    kit.add(P.sphere(0.026, 6, 4), { ...M.butter, matrix: at(...tip.toArray()) });
+    rod(kit, V(0, 0.17, 0), tip, 0.011, GOLD, 4);
+  }
+  rod(kit, V(0, -0.47, 0), V(0, 0.27, 0), 0.019, M.wood, 6);
+  kit.add(P.sphere(0.05, 7, 5), { ...M.butter, matrix: at(0, 0.246, 0) });
+  kit.add(P.torus(0.098, 0.033, 5, 12, Math.PI * 1.09), { ...M.red, matrix: at(0.098, -0.474, 0, [0, 0, Math.PI]) });
+  return kit.build();
+}
+
+function weatherVanes(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (let i = 0; i < 3; i++) {
+    const group = at(0, 0, 0, [0, i * Math.PI * 2 / 3, 0]).multiply(at(0, 0, 2.72, [0.283, 0, -0.314]));
+    for (const [j, ink] of [M.teal, M.cream, M.red].entries()) {
+      kit.add(P.slab(0.113, 0.17, 0.037), { ...ink, outline: 0, matrix: group.clone().multiply(at(j * 0.101, 0, 0)) });
+    }
+    kit.add(star(4, 0.54), { ...GOLD, matrix: group.clone().multiply(at(0.252, 0, 0.02, [0, 0, 0], [0.194, 0.177, 0.124])) });
+  }
+  return kit.build();
+}
+
+/** A spray rainbow spanning the eye of a level-75 storm. */
+function rainbow(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (const [i, color] of ['#ff375b', '#ff921f', '#ffd842', '#30d396', '#32a4df', '#8058d6'].entries()) {
+    kit.add(P.torus(1.447 - i * 0.065, 0.043, 5, 29, Math.PI), {
+      color, gloss: 0.55, fixedColor: true, emissive: 0.36, outline: 0, matrix: at(0, 0, -0.01 * i),
+    });
+  }
+  for (const s of [-1, 1]) puffs(kit, s * 1.342, 0, 0, 0.272, 0.186, 3, 0.134, 23);
+  return kit.build();
+}
+
 function typhoonTrim25(): THREE.BufferGeometry {
   // Earned at 25: 3D forked lightning arcs flashing from the upper anvil turrets down through the storm belly.
   const kit = new Kit();
@@ -652,11 +797,12 @@ function typhoonTrim100(): THREE.BufferGeometry {
 
 export const SHOWPIECES: Record<'organ' | 'train' | 'typhoon', UnitDef> = {
   organ: {
-    parts: [organBody, ...PIPES.map((_, i) => organPipe(i)), organPlume, organSpark, organTrim25, organTrim50],
+    parts: [organBody, ...PIPES.map((_, i) => organPipe(i)), organPlume, organSpark, metroArm, ...PIPES.map(() => organKey), organTrim25, organTrim50],
     shadowParts: 10,
     inkParts: 10,
     interval: [1.8, 3],
     muzzle: [0, CHEST_TOP + 2.2, PIPE_Z],
+    release: [{ after: 0, part: 10, at: [0, 0, 0] }],
     signs: [{ text: SIGN_TEXT.organ, style: { background: '#2a1018', color: '#ffd26e', border: '#e9bf5c', glow: 0.6, aspect: 4.2 }, width: 0.84, height: 0.2, matrix: at(0, 0.72, 0.605) }],
     badge: { at: [0, 0.36, 0.61], size: 0.32 },
     pose(st, time, index, tier, base, put) {
@@ -672,28 +818,33 @@ export const SHOWPIECES: Record<'organ' | 'train' | 'typhoon', UnitDef> = {
         const sounding = i === note ? (1 - phase) ** 2 : 0;
         const stretch = 1 + 0.06 * sounding + 0.1 * chord + windUp(st, 0.75) * 0.015 * Math.sin(time * 40 + i);
         putLocal(base, put, 1 + i, pipe.x, CHEST_TOP, PIPE_Z, 0, 0, 0, 1, Math.max(0.001, grow * stretch), 1);
+        const press = i === note ? smooth(0, 0.122, phase) * (1 - smooth(0.55, 0.89, phase)) : 0;
+        putLocal(base, put, 13 + i, (i - 4) * 0.108, 0.886, 0.64, 0.215 * press + 0.048 * chord);
       });
       const pipe = PIPES[note]!;
       const plume = Math.sin(Math.min(1, phase * 1.3) * Math.PI) * (st.enter < 1 ? 0 : 1);
       putLocal(base, put, 10, pipe.x, CHEST_TOP + pipe.height + 0.12 + phase * 0.45, PIPE_Z, 0, time, 0, Math.max(0.001, plume * (1 + chord)));
       putLocal(base, put, 11, pipe.x, CHEST_TOP - 0.2, PIPE_Z + 0.36, 0, 0, 0, 1 + (1 - phase) * 0.5);
-      putIf(put, 12, tier >= 1, base);
-      putIf(put, 13, tier >= 2, base);
+      putLocal(base, put, 12, 0.948, 1.174, 0.511, -0.134, 0, Math.cos(beat * Math.PI) * 0.374);
+      putIf(put, 22, tier >= 1, base);
+      putIf(put, 23, tier >= 2, base);
     },
     fire(st, host, x, y, z, s) {
       st.kick = 1;
       host.sparkle(x, y - 0.6 * s, z, 0.4 * s);
-      host.sound('work-organ');
+      host.sound('work-organ', x, y, z);
     },
   },
   train: {
     // The wagons ride on two of the loco's driver axles, scaled down, rather than axles of their own.
-    parts: [locoBody, wagonBody, axle(DRIVER_R, M.red, 8), axle(DRIVER_R, M.red, 8), axle(DRIVER_R, M.red, 8), locoRods, locoTrim25, wagonTrim25, locoTrim50, wagonTrim50],
+    parts: [locoBody, wagonBody, axle(DRIVER_R, M.red, 8), axle(DRIVER_R, M.red, 8), axle(DRIVER_R, M.red, 8),
+      locoRods, locoCrossheads, locoLinks, driver, wagonLoad, bell, locoTrim25, wagonTrim25, locoTrim50, wagonTrim50],
     shadowParts: 2,
     inkParts: 2,
     interval: [1.4, 2.6],
     tints: ['#ffffff', '#ffd36a', '#8fe0c8', '#8cc4ff', '#ffa9a0', '#e7d4ff'],
-    muzzle: [1.0, 1.7, 0],
+    muzzle: [1.2, 1.788, 0],
+    wagonMuzzle: [0.31, 1.26, 0.517],
     signs: [
       { text: SIGN_TEXT.train, style: { background: '#2a1018', color: '#ffd26e', aspect: 2.9 }, width: 0.56, height: 0.18, matrix: at(-1.05, 0.9, 0.454), part: 0 },
       { text: SIGN_TEXT.popcorn, style: { background: '#fff0d4', color: '#a9202d', aspect: 3.2 }, width: 0.72, height: 0.2, matrix: at(0.3, 0.78, 0.434), part: 1 },
@@ -713,26 +864,46 @@ export const SHOWPIECES: Record<'organ' | 'train' | 'typhoon', UnitDef> = {
         else if (i < BOGIES.length) putLocal(base, put, 2 + i, BOGIES[i]!, BOGIE_R, 0, 0, 0, -roll, small, small, 1);
         else put(2 + i, HIDDEN);
       });
-      // The rods ride the crank pins round, staying level.
-      if (loco) putLocal(base, put, 5, (DRIVERS[0]! + DRIVERS[2]!) / 2 + Math.sin(drive) * CRANK, DRIVER_R + Math.cos(drive) * CRANK, 0);
-      else put(5, HIDDEN);
-      putIf(put, 6, loco && tier >= 1, base);
-      putIf(put, 7, !loco && tier >= 1, base);
-      putIf(put, 8, loco && tier >= 2, base);
-      putIf(put, 9, !loco && tier >= 2, base);
+      if (loco) {
+        // Same-length rods for the full revolution. Connecting rod pivots at the
+        // leading crank pin and pushes a horizontal slider along the cylinder axis.
+        const x = DRIVERS[2]! + Math.sin(drive) * CRANK;
+        const y = DRIVER_R + Math.cos(drive) * CRANK;
+        const dy = SLIDE_Y - y;
+        const dx = Math.sqrt(CONNECTING_ROD ** 2 - dy ** 2);
+        putLocal(base, put, 5, x - (DRIVERS[2]! - DRIVERS[0]!) * 0.5, y, 0);
+        putLocal(base, put, 6, x + dx, SLIDE_Y, 0);
+        putLocal(base, put, 7, x, y, 0, 0, 0, Math.atan2(dy, dx));
+        putLocal(base, put, 8, -0.883, 1.235 + Math.sin(drive) * 0.014, 0.485 + st.kick * 0.085,
+          windUp(st) * 0.164, 0.088 + Math.sin(st.age * 0.96) * 0.258, -st.kick * 0.146);
+        put(9, HIDDEN);
+        if (tier >= 1) putLocal(base, put, 10, 0.2, 1.485, 0, 0, 0, Math.sin(st.age * 12) * (0.23 + 0.63 * st.kick));
+        else put(10, HIDDEN);
+      } else {
+        for (let i = 5; i <= 8; ++i) put(i, HIDDEN);
+        const jolt = Math.sin(st.kick * Math.PI);
+        putLocal(base, put, 9, 0, 1.02 + 0.08 * jolt, jolt * 0.11, -0.19 * jolt, 0, Math.sin(roll) * 0.023);
+        put(10, HIDDEN);
+      }
+      putIf(put, 11, loco && tier >= 1, base);
+      putIf(put, 12, !loco && tier >= 1, base);
+      putIf(put, 13, loco && tier >= 2, base);
+      putIf(put, 14, !loco && tier >= 2, base);
     },
-    fire(st, host, x, y, z, s) {
+    fire(st, host, x, y, z, s, index) {
       st.kick = 1;
+      if (index > 0) return;
       host.smoke(x, y, z, 0.45 * s);
-      if (host.rng.next() < 0.35) host.sound('work-train');
+      if (host.rng.next() < 0.35) host.sound('work-train', x, y, z);
     },
   },
   typhoon: {
-    parts: [typhoonArms, typhoonEyewall, typhoonEye, typhoonPopcorn, typhoonTrim25, typhoonTrim50, typhoonTrim100],
+    parts: [typhoonArms, typhoonEyewall, typhoonEye, typhoonPopcorn, umbrella, weatherVanes, typhoonTrim25, typhoonTrim50, rainbow, typhoonTrim100],
     shadowParts: 2,
     inkParts: 2,
     interval: [1.2, 2.2],
     muzzle: [2.6, HOVER + 0.5, 0],
+    release: [{ after: 0.05, part: 3, at: [2.512, 0.35, 0.46] }],
     pose(st, time, index, tier, base, put) {
       const bob = Math.sin(time * 0.9 + index) * 0.06;
       // Spins counter-clockwise, faster toward the eye; a throw flares the bands for a moment.
@@ -743,18 +914,27 @@ export const SHOWPIECES: Record<'organ' | 'train' | 'typhoon', UnitDef> = {
       putLocal(base, put, 2, 0, HOVER + bob + 0.05, 0, 0, 0, 0, pulse, 1, pulse);
       const fling = 1 + 0.55 * st.kick + windUp(st) * 0.08;
       putLocal(base, put, 3, 0, HOVER + bob + Math.sin(time * 2 + index) * 0.08, 0, 0, st.spin * 1.4, 0, fling, 1, fling);
+      const gale = -st.spin * 0.614 + index * 4.78;
+      const flutter = Math.cos(gale * 2.84);
+      const radius = 2.494 + 0.296 * flutter + st.kick * 0.203;
+      putLocal(base, put, 4, radius * Math.cos(gale), HOVER + bob + 0.779 + 0.484 * Math.sin(gale * 1.836),
+        radius * Math.sin(gale), -0.413 + 0.58 * flutter, st.spin, 0.46 * flutter + st.shake * 1.25);
+      if (st.rank >= 1) putLocal(base, put, 5, 0, HOVER + bob + 0.114, 0, 0, st.spin * 0.712, 0, flare, 1, flare);
+      else put(5, HIDDEN);
       // Lightning only in flashes.
       const strike = tier >= 1 && Math.sin(time * 7.3 + index * 2.1) * Math.sin(time * 3.1) > 0.7;
-      if (strike) putLocal(base, put, 4, 0, HOVER + bob, 0, 0, st.spin * 0.3, 0);
-      else put(4, HIDDEN);
-      if (tier >= 2) putLocal(base, put, 5, 0, HOVER + bob - 0.1, 0, 0, st.spin * 0.18, 0);
-      else put(5, HIDDEN);
-      if (tier >= 3) putLocal(base, put, 6, 0, HOVER + bob, 0, 0, -st.spin * 0.5, 0);
+      if (strike) putLocal(base, put, 6, 0, HOVER + bob, 0, 0, st.spin * 0.3, 0);
       else put(6, HIDDEN);
+      if (tier >= 2) putLocal(base, put, 7, 0, HOVER + bob - 0.1, 0, 0, st.spin * 0.18, 0);
+      else put(7, HIDDEN);
+      if (st.rank >= 4) putLocal(base, put, 8, 0, HOVER + 0.754 + bob, -0.54, 0.148, Math.sin(time * 0.326) * 0.58, 0);
+      else put(8, HIDDEN);
+      if (tier >= 3) putLocal(base, put, 9, 0, HOVER + bob, 0, 0, -st.spin * 0.5, 0);
+      else put(9, HIDDEN);
     },
     fire(st, host, x, y, z, s) {
       st.kick = 1;
-      if (host.rng.next() < 0.4) host.sound('work-typhoon');
+      if (host.rng.next() < 0.4) host.sound('work-typhoon', x, y, z);
       host.smoke(x, y, z, 0.6 * s);
     },
   },

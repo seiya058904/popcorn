@@ -64,10 +64,12 @@ export interface HeroCannonPose {
 export interface FinalePlan {
   duration: number;
   beats: Array<[number, FinaleBeat]>;
-  camera(t: number): { position: THREE.Vector3; target: THREE.Vector3 };
+  camera(t: number, calm: boolean): { position: THREE.Vector3; target: THREE.Vector3 };
   update(t: number, dt: number, ctx: SceneContext): void;
   /** Jumps to the aftermath, for a save that has already seen the ending. */
   showFinal(): void;
+  /** Restore the orbital props without touching any simulation or collection state. */
+  reset(): void;
 }
 
 export type FinaleBeat = 'moon-heat' | 'moon-silence' | 'moon-pop' | 'hand' | 'grab';
@@ -113,6 +115,8 @@ export interface SceneParts {
   /** Called when this scene becomes a small prop inside the next one. */
   settleAsMiniature?(): void;
   finale?: FinalePlan;
+  /** A moving subject used to compose a close-up when the shutter is open. */
+  portrait?: THREE.Object3D;
   /** Tells the set how many units of a kind are on show, e.g. to light burners. */
   unitsChanged?(kind: UnitKindName, count: number): void;
   /** The hidden things to find in this scene (src/content/props.ts). */

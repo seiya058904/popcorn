@@ -111,6 +111,10 @@ test('the page can be shared: a card image, a description and an icon', async ({
   const html = await response!.text();
   // The loading screen is in the page itself, so it is there on the very first paint.
   expect(html).toContain('id="boot"');
+  // A CDN may still be serving a fully functional previous revision.
+  if (process.env.E2E_BUILD_SHA) {
+    await expect(page.locator('meta[name="build"]')).toHaveAttribute('content', process.env.E2E_BUILD_SHA);
+  }
   const meta = (selector: string) => page.locator(selector).first().getAttribute('content');
   expect(await meta('meta[property="og:title"]')).toContain('砰！爆米花失控了');
   expect(await meta('meta[name="twitter:card"]')).toBe('summary_large_image');

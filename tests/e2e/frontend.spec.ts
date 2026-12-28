@@ -6,31 +6,150 @@ type QaWindow = Window & { __pop: QaApi };
 const ready = (page: Page): Promise<unknown> => page.waitForFunction(() => Boolean((window as unknown as Partial<QaWindow>).__pop));
 const qa = <T>(page: Page, body: (api: QaApi) => T): Promise<Awaited<T>> => page.evaluate(`(${body.toString()})(window.__pop)`) as Promise<Awaited<T>>;
 
-for (const size of [
-  { width: 390, height: 844 },
-  { width: 844, height: 390 },
-]) {
-  test(`at ${size.width}×${size.height} a word about the desktop comes first, fits, and lets the player go on`, async ({ page }) => {
-    await page.setViewportSize(size);
-    await page.goto('/');
-    const card = page.locator('.handheld-card');
-    await expect(card).toBeVisible();
-    const box = (await card.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(0);
-    expect(box.y).toBeGreaterThanOrEqual(0);
-    expect(box.x + box.width).toBeLessThanOrEqual(size.width);
-    expect(box.y + box.height).toBeLessThanOrEqual(size.height);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await card.getByRole('button', { name: '仍要进入' }).click();
-    await expect(page.locator('.handheld')).toHaveCount(0);
-    await expect(page.locator('.title-logo')).toBeVisible();
-  });
-}
+test.describe('thumb dock', () => {
+  test.use({ hasTouch: true });
 
-test('a desktop window goes straight to the title', async ({ page }) => {
+  test('a first tap clears the view for the machine, subsequent taps keep the list open', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?play=1');
+    await ready(page);
+    const drawer = page.locator('[data-action="drawer"]');
+    const ticket = page.locator('[data-unit="10"]');
+    await qa(page, api => { api.set({ popcorn: 480, totalEarned: 480 }); api.advance(0.5); });
+    await drawer.tap();
+    await ticket.tap();
+    await expect(drawer).toHaveAttribute('aria-expanded', 'false');
+    expect(await qa(page, api => api.game.sim.state.owned[10])).toBe(1);
+    await drawer.tap();
+    await ticket.tap();
+    await expect(drawer).toHaveAttribute('aria-expanded', 'true');
+    expect(await qa(page, api => api.game.sim.state.owned[10])).toBe(2);
+  });
+
+  test('the tasting card makes room for the heap, leaving the photo centered', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?play=1');
+    await ready(page);
+    const shift = () => qa(page, ({ game }) => [game.stage.viewShiftX, game.stage.viewShiftY]);
+    await page.locator('.shop-tab', { hasText: '口味' }).tap();
+    await expect.poll(async () => (await shift())[1]).toBeGreaterThan(0.13);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect.poll(async () => (await shift())[0]).toBeGreaterThan(0.14);
+    await expect.poll(async () => (await shift())[1]).toBe(0);
+    await page.locator('.drawer-toggle').tap();
+    await expect.poll(shift).toEqual([0, 0]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.shop-tab', { hasText: '口味' }).tap();
+    await expect.poll(async () => (await shift())[1]).toBeGreaterThan(0.13);
+    await page.keyboard.press('p');
+    await expect(page.locator('#ui')).toHaveClass(/is-photo/);
+    await expect.poll(shift).toEqual([0, 0]);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.drawer-toggle')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    test(`${size.width}×${size.height} starts directly, earns, buys, rotates and fires`, async ({ page, browserName }) => {
+      await page.setViewportSize(size);
+      await page.goto('/');
+      await ready(page);
+      const ui = page.locator('#ui');
+      const dock = page.locator('.shop');
+      const switcher = page.locator('[data-action="drawer"]');
+      const first = page.locator('[data-unit="0"]');
+      const tabs = dock.locator('.shop-tab');
+      const fits = async (selector: string) => {
+        const bounds = await page.locator(selector).boundingBox();
+        expect(bounds, selector).toBeTruthy();
+        const viewport = page.viewportSize()!;
+        expect(Math.min(bounds!.x, bounds!.y), selector).toBeGreaterThanOrEqual(-1);
+        expect(bounds!.x + bounds!.width, selector).toBeLessThanOrEqual(viewport.width + 1);
+        expect(bounds!.y + bounds!.height, selector).toBeLessThanOrEqual(viewport.height + 1);
+      };
+      await expect(ui).toHaveClass(/is-compact/);
+      await expect(page.locator('.title-hints')).toContainText('商店', { useInnerText: true });
+      await page.locator('.title-start').tap();
+      await expect(page.locator('.title')).toHaveCount(0);
+      await expect(switcher).toHaveAttribute('aria-expanded', 'false');
+      await expect(first).toBeHidden();
+      for (const sel of ['.shop', '.marquee', '.menu-button', '.corner', '.stagebar']) await fits(sel);
+      for (let i = 0; i < 11; ++i) await page.touchscreen.tap(size.width / 2, size.height / 2);
+      expect(await qa(page, api => api.game.sim.state.stats.clicks)).toBeGreaterThanOrEqual(10);
+      await tabs.first().tap();
+      await expect(switcher).toHaveAttribute('aria-expanded', 'true');
+      await first.tap();
+      await expect.poll(() => qa(page, api => api.game.sim.state.owned[0])).toBe(1);
+      await tabs.nth(1).tap();
+      await expect(page.locator('[data-flavor="next"]')).toBeVisible();
+      await tabs.nth(2).tap();
+      await expect(dock.locator('[data-track]').first()).toBeVisible();
+      await tabs.nth(2).tap();
+      await expect(first).toBeHidden();
+      await expect(switcher).toHaveAttribute('aria-expanded', 'false');
+
+      await qa(page, api => { api.set({ stage: 4, totalEarned: 4e14, popcorn: 1e11 }); api.advance(1); });
+      await tabs.first().tap();
+      await fits('.shop');
+      await fits('.marquee');
+      await expect(page.locator('[data-group="4"] [data-unit]').first()).toBeInViewport({ ratio: 0.79 });
+      await page.setViewportSize({ width: size.height, height: size.width });
+      await fits('.shop');
+      await fits('.marquee');
+      await page.keyboard.press('Escape');
+      await expect(ui).not.toHaveClass(/is-shopping/);
+      await expect(page.locator('.menu-veil')).not.toHaveClass(/is-open/);
+      await switcher.tap();
+      const clicks = await qa(page, api => api.game.sim.state.stats.clicks);
+      await page.touchscreen.tap(6, 70);
+      await expect(switcher).toHaveAttribute('aria-expanded', 'false');
+      expect(await qa(page, api => api.game.sim.state.stats.clicks)).toBe(clicks);
+      for (const sel of ['.gauge', '.stagebar', '.menu-button']) await fits(sel);
+      const cannon = page.locator('.gauge');
+      await cannon.tap();
+      await expect(page.locator('.gauge-result')).toHaveText('到绿区再松手');
+      expect(await qa(page, api => api.game.sim.state.stats.cannonShots)).toBe(0);
+      const box = (await cannon.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      // Playwright's touchscreen API only has a tap. Use a native long touch in Chromium.
+      if (browserName === 'chromium') {
+        const session = await page.context().newCDPSession(page);
+        await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await qa(page, api => api.advance(0.42));
+        await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await session.detach();
+      } else {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await qa(page, api => api.advance(0.42));
+        await page.mouse.up();
+      }
+      expect(await qa(page, api => api.game.sim.state.stats.cannonShots)).toBe(1);
+      await page.locator('.menu-button').tap();
+      await expect(page.locator('.menu-resume')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.height);
+    });
+  }
+});
+
+test('a desktop window goes straight to the title and the live hints follow rotation', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.title-logo')).toBeVisible();
   await expect(page.locator('.handheld')).toHaveCount(0);
+  const hints = page.locator('.title-hints');
+  for (const [width, height] of [[390, 844], [568, 320], [920, 1080], [1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(hints).toContainText(width < 890 ? '商店' : 'Esc', { useInnerText: true });
+    await expect(hints).not.toContainText(width < 890 ? 'Esc' : '商店', { useInnerText: true });
+    if (width < height) {
+      const opening = await page.evaluate(() => {
+        const start = document.querySelector('.title-start')!.getBoundingClientRect();
+        const line = document.querySelector('.title-line')!.getBoundingClientRect();
+        return (start.top - line.bottom) / innerHeight;
+      });
+      expect(opening).toBeGreaterThan(0.34);
+    }
+  }
 });
 
 test('the first hint names what holds the kernels, and goes once the player has bought something', async ({ page }) => {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SIGN_TEXT } from '../../content/signs.ts';
+import { star } from '../geometry/insignia.ts';
 import { at, cycleOf, HIDDEN, Kit, M, P, paint, Pattern, puffs, putIf, putLocal, rivets, rod, smooth, V, windUp, type PutPart, type UnitDef, type UnitState } from './common.ts';
 
 /** Polished, not brushed: a 1950s appliance shines like a spoon. */
@@ -32,7 +33,7 @@ function toasterBody(): THREE.BufferGeometry {
       pos.setZ(i, 0.148 + Math.sqrt(0.09 - dx * dx - dy * dy));
     }
     face.computeVertexNormals();
-    kit.add(face, { ...M.teal, color: '#147575', outline: 0, matrix: at(0, 0.625, 0, [0, side < 0 ? Math.PI : 0, 0]) });
+    kit.add(face, { ...M.teal, color: '#ffffff', fixedColor: false, outline: 0, matrix: at(0, 0.625, 0, [0, side < 0 ? Math.PI : 0, 0]) });
   }
   // Three-tier 1950s Art Deco stepped speed-ribs wrapping front and back faces, with bakelite end accents.
   for (const z of [-0.452, 0.452]) {
@@ -48,16 +49,16 @@ function toasterBody(): THREE.BufferGeometry {
     kit.add(P.box(1.2, 0.036, 0.26, 0.1, 2), { ...POLISHED, outline: 0.4, matrix: at(0, 1.092, z) });
     kit.add(P.box(1.12, 0.024, 0.2, 0.08, 2), { ...M.chrome, outline: 0.25, matrix: at(0, 1.106, z) });
     kit.add(P.box(1.06, 0.032, 0.16, 0.07, 2), { ...M.dark, matrix: at(0, 1.108, z) });
-    // Heating wires with evenly spaced coil beads along both inner walls.
-    for (const side of [-1, 1]) {
-      for (const y of [0.8, 0.92, 1.03]) {
-        kit.add(P.slab(0.96, 0.012, 0.012), { color: '#5a3a30', outline: 0, detail: 1, fixedColor: true, matrix: at(0, y, z + side * 0.07) });
-      }
-      for (let c = -3; c <= 3; c += 1) {
-        kit.add(P.slab(0.014, 0.24, 0.014), { color: '#472c25', outline: 0, detail: 2, fixedColor: true, matrix: at(c * 0.14, 0.91, z + side * 0.072) });
-      }
-    }
+    // The casing is solid. The visible mouths of the wells carry the heating wires.
+    for (const side of [-1, 1]) kit.add(P.slab(1, 0.016, 0.014), { ...M.iron, outline: 0, matrix: at(0, 1.126, z + side * 0.067) });
+    for (let c = -5; c <= 5; c++) kit.add(P.slab(0.013, 0.018, 0.146), { ...M.iron, outline: 0, matrix: at(c * 0.089, 1.124, z) });
   }
+  // Long browning window under the nameplate, with a warm-up strip and moving pointer.
+  kit.add(P.box(0.648, 0.071, 0.027, 0.013, 1), { ...M.brass, outline: 0, matrix: at(-0.19, 0.578, 0.453) });
+  kit.add(P.slab(0.596, 0.049, 0.015), { ...M.dark, matrix: at(-0.19, 0.578, 0.466) });
+  for (let i = 0; i <= 10; i++) kit.add(P.slab(0.013, i % 2 ? 0.016 : 0.034, 0.004), {
+    ...(i < 4 ? M.cream : i < 8 ? M.butter : M.red), outline: 0, matrix: at(-0.456 + i * 0.0532, 0.58, 0.475),
+  });
   // Recessed chrome lever guide bezel + dark slot track on the right end, plus knurled browning dial.
   kit.add(P.box(0.032, 0.62, 0.16, 0.025, 1), { ...POLISHED, outline: 0.35, matrix: at(0.748, 0.62, SLOT_Z) });
   kit.add(P.slab(0.04, 0.52, 0.068), { ...M.dark, matrix: at(0.758, 0.62, SLOT_Z) });
@@ -95,9 +96,16 @@ function toasterLever(): THREE.BufferGeometry {
 function toasterGlow(): THREE.BufferGeometry {
   const kit = new Kit();
   for (const z of [-SLOT_Z, SLOT_Z]) {
-    for (const side of [-1, 1]) for (const y of [0.8, 0.92, 1.03]) kit.add(P.slab(0.98, 0.016, 0.016), { ...M.coal, matrix: at(0, y, z + side * 0.068) });
-    kit.add(P.slab(1, 0.02, 0.12), { color: '#ff6a24', emissive: 0.85, outline: 0, fixedColor: true, matrix: at(0, 0.66, z) });
+    for (const side of [-1, 1]) kit.add(P.slab(1, 0.009, 0.016), { ...M.coal, matrix: at(0, 1.135, z + side * 0.068) });
+    for (let c = -5; c <= 5; c++) kit.add(P.slab(0.012, 0.008, 0.136), { ...M.coal, matrix: at(c * 0.089, 1.134, z) });
   }
+  return kit.build();
+}
+
+function toastMarker(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.slab(0.029, 0.057, 0.012), { ...M.bulb });
+  kit.add(P.sphere(0.023, 7, 4), { ...M.red, outline: 0, matrix: at(0, -0.028, 0.009) });
   return kit.build();
 }
 
@@ -105,6 +113,12 @@ function toasterGlow(): THREE.BufferGeometry {
 function popcornBrick(): THREE.BufferGeometry {
   const kit = new Kit();
   kit.add(P.box(0.88, 0.42, 0.115, 0.048, 2), { ...M.popcorn, emissive: 0.36, outline: 0.25, matrix: at(0, 0.22, 0) });
+  for (const x of [-0.39, 0.39]) kit.add(P.box(0.051, 0.39, 0.121, 0.016, 1), {
+    ...M.popcorn, color: '#cf7435', emissive: 0.08, matrix: at(x, 0.22, 0),
+  });
+  for (let i = 0; i < 5; i++) kit.add(P.slab(0.034, 0.31, 0.118), {
+    ...M.popcorn, color: '#eca14e', emissive: 0.11, matrix: at((i - 2) * 0.128, 0.22, 0, [0, 0, -0.23]),
+  });
   puffs(kit, 0, 0.4, 0, 0.35, 0.028, 7, 0.065, 21);
   puffs(kit, 0, 0.2, 0.048, 0.34, 0.012, 4, 0.052, 22);
   puffs(kit, 0, 0.2, -0.048, 0.34, 0.012, 3, 0.052, 23);
@@ -162,7 +176,6 @@ function mixerBody(): THREE.BufferGeometry {
   kit.add(P.box(0.11, 0.4, 0.02, 0.018, 1), { ...POLISHED, outline: 0.3, matrix: at(-0.39, 0.85, 0.292) });
   kit.add(P.slab(0.026, 0.32, 0.014), { ...M.dark, outline: 0, matrix: at(-0.4, 0.85, 0.302) });
   for (let i = 0; i < 6; i += 1) kit.add(P.slab(0.028, 0.008, 0.008), { ...M.darkIron, outline: 0, detail: 2, matrix: at(-0.365, 0.72 + i * 0.052, 0.305) });
-  kit.add(P.box(0.062, 0.042, 0.09, 0.016, 1), { ...POLISHED, matrix: at(-0.4, 0.92, 0.33) });
   kit.add(P.box(0.32, 0.12, 0.02, 0.03, 2), { ...POLISHED, outline: 0.3, matrix: at(-0.52, 0.5, 0.303) });
   // A glazed ceramic bowl with a rolled rim and a loop handle.
   kit.add(
@@ -173,6 +186,23 @@ function mixerBody(): THREE.BufferGeometry {
   kit.add(P.torus(0.11, 0.024, 6, 16, Math.PI * 1.2), { ...GLAZE, matrix: at(BOWL_X + 0.5, 0.62, 0, [0, 0, -Math.PI * 0.6]) });
   // A blue stripe fired into the glaze.
   kit.add(P.torus(0.455, 0.012, 4, 36), { color: '#3d6fd6', gloss: 0.9, coat: 0.6, outline: 0, fixedColor: true, matrix: at(BOWL_X, 0.74, 0, [Math.PI / 2, 0, 0]) });
+  const cobalt = { ...GLAZE, color: '#234fa1', outline: 0 };
+  kit.add(P.torus(0.469, 0.007, 4, 36), { ...cobalt, matrix: at(BOWL_X, 0.798, 0, [Math.PI / 2, 0, 0]) });
+  kit.add(P.torus(0.354, 0.011, 5, 36), { ...M.brass, outline: 0, matrix: at(BOWL_X, 0.398, 0, [Math.PI / 2, 0, 0]) });
+  const petals = star(7, 0.54);
+  for (let i = 0; i < 16; i++) {
+    const a = i * Math.PI / 8;
+    const frame = at(BOWL_X, 0.57, 0, [0, a, 0]).multiply(at(0, 0, 0.423, [-0.288, 0, 0]));
+    kit.add(petals, { ...cobalt, matrix: frame.clone().multiply(at(0, 0, 0.001, [0, 0, a], i % 2 ? 0.042 : 0.093)) });
+    if (!(i % 2)) kit.add(P.sphere(0.029, 6, 4), { ...M.butter, outline: 0, matrix: frame.clone().multiply(at(0, 0, 0.022)) });
+  }
+  return kit.build();
+}
+
+function speedSelector(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.box(0.062, 0.042, 0.09, 0.016, 1), POLISHED);
+  kit.add(P.sphere(0.034, 9, 5), { ...M.navy, matrix: at(0, 0, 0.046) });
   return kit.build();
 }
 
@@ -292,11 +322,16 @@ function onHead(base: THREE.Matrix4, put: PutPart, index: number, tilt: number, 
 
 export const KITCHENWARE: Record<'toaster' | 'mixer', UnitDef> = {
   toaster: {
-    parts: [toasterBody, toasterLever, toasterGlow, popcornBrick, popcornBrick, toasterTrim25, toasterTrim50],
+    parts: [toasterBody, toasterLever, toasterGlow, popcornBrick, popcornBrick, toastMarker, toasterTrim25, toasterTrim50],
+    tints: ['#188887', '#cc4142', '#477ac4', '#ec9336', '#94415c'],
     shadowParts: 2,
     inkParts: 2,
     interval: [2, 3.4],
     muzzle: [0, 1.3, 0],
+    release: [
+      { after: 0.268, part: 3, at: [0, 0.27, 0] },
+      { after: 0.313, part: 4, at: [0, 0.27, 0] },
+    ],
     signs: [{ text: SIGN_TEXT.toaster, style: { background: '#e4b252', color: '#5a2a12', border: '#8a5a1a', aspect: 3.1 }, width: 0.5, height: 0.15, matrix: at(-0.2, 0.75, 0.46) }],
     badge: { at: [0.42, 0.66, 0.45], size: 0.3 },
     pose(st, time, index, tier, base, put) {
@@ -304,11 +339,11 @@ export const KITCHENWARE: Record<'toaster' | 'mixer', UnitDef> = {
       const c = cycleOf(st);
       const flying = st.kick > 0.02;
       // Pressed for the bake, snapping back up at the ding.
-      const down = flying ? 0 : smooth(0.16, 0.28, c);
+      const down = flying ? smooth(0.84, 1, st.kick) : smooth(0.26, 0.43, c) * smooth(0.69, 0.83, st.sinceShot);
       const spring = Math.max(0, st.hop.value) * 0.06;
       putLocal(base, put, 1, 0.76, 0.86 - 0.42 * down + spring, SLOT_Z);
       // The wires glow through the bake and flicker as it finishes.
-      const heat = flying ? 0 : smooth(0.3, 0.42, c);
+      const heat = flying ? 0 : down * smooth(0.3, 0.42, c);
       const flicker = windUp(st, 0.8) > 0 && Math.sin(time * 47 + index * 3) > 0.6;
       putIf(put, 2, heat > 0.5 && !flicker, base);
       // Bricks ride down with the lever, fly at the ding, and burst at the top of their arc.
@@ -327,44 +362,53 @@ export const KITCHENWARE: Record<'toaster' | 'mixer', UnitDef> = {
           return;
         }
         const side = z > 0 ? 1 : -1;
-        putLocal(base, put, partIndex, side * 0.12 * rise, BRICK_REST + 1.5 * rise, z + side * 0.25 * rise, side * t * 2.6, t * 1.2, side * t * 1.4, burst * (1 + 0.25 * (1 - burst)));
+        putLocal(base, put, partIndex, side * 0.12 * rise, BRICK_REST - 0.4 + 1.9 * rise, z + side * 0.25 * rise, side * t * 2.6, t * 1.2, side * t * 1.4, burst * (1 + 0.25 * (1 - burst)));
       });
-      putIf(put, 5, tier >= 1, base);
-      putIf(put, 6, tier >= 2, base);
+      putLocal(base, put, 5, -0.456 + 0.532 * (smooth(0.29, 1, c) + smooth(0.51, 1, st.kick)), 0.58, 0.485);
+      putIf(put, 6, tier >= 1, base);
+      putIf(put, 7, tier >= 2, base);
     },
     fire(st, host, x, y, z, s) {
       st.kick = 1;
       host.flash(x, y - 0.1 * s, z, 0.35 * s);
-      host.sound('work-toaster');
+      host.sound('work-toaster', x, y, z);
     },
   },
   mixer: {
-    parts: [mixerBody, mixerHead, mixerBeater, mixerBatch, mixerTrim25, mixerTrim50],
+    parts: [mixerBody, mixerHead, mixerBeater, mixerBatch, speedSelector, mixerTrim25, mixerTrim50],
     shadowParts: 2,
     inkParts: 2,
     interval: [2.4, 3.8],
     tints: ['#f2564a', '#8fe0c8', '#ffd36a', '#8cc4ff', '#f6eee0', '#ffa9c0'],
     muzzle: [BOWL_X, 1.25, 0],
+    release: [{ after: 0.118, at: [BOWL_X + 0.13, 1.14, 0.16] }],
     signs: [{ text: SIGN_TEXT.mixer, style: { background: '#e9eef3', color: '#a9202d', aspect: 2.7 }, width: 0.28, height: 0.1, matrix: at(-0.52, 0.5, 0.315) }],
-    badge: { at: [-0.52, 0.78, 0.31], size: 0.26 },
+    badge: { at: [-0.605, 0.78, 0.285], size: 0.227, ry: -0.23 },
     pose(st, time, index, tier, base, put) {
       put(0, base);
       const tilt = headTilt(st, time, index);
       onHead(base, put, 1, tilt, 0, 0);
       // The beater spins hardest while the head is down in the batch.
-      onHead(base, put, 2, tilt, SOCKET[0], SOCKET[1], st.spin * 5);
+      const setting = smooth(0.17, 0.91, cycleOf(st));
+      onHead(base, put, 2, tilt, SOCKET[0], SOCKET[1], st.spin * 4.1 + setting * Math.PI * 2);
       // The batch rolls over and over; thrown out, it is gone until the head comes back down.
-      const thrown = st.kick > 0.2 ? smooth(0.2, 0.75, st.kick) : 0;
+      const lift = smooth(0, 0.133, st.sinceShot);
+      const refill = smooth(0.29, 0.59, st.sinceShot);
+      const thrown = smooth(0.085, 0.18, st.sinceShot) - refill;
       const roll = st.spin * 2.4;
-      putLocal(base, put, 3, BOWL_X + Math.sin(roll) * 0.04, 0.62 + Math.abs(Math.sin(roll * 1.7)) * 0.05, Math.cos(roll) * 0.04, Math.sin(roll * 0.8) * 0.5, roll, Math.cos(roll) * 0.4, Math.max(0.001, 1 - thrown));
-      putIf(put, 4, tier >= 1, base);
-      if (tier >= 2) onHead(base, put, 5, tilt, 0, 0);
-      else put(5, HIDDEN);
+      const rise = lift * (1 - smooth(0.18, 0.28, st.sinceShot));
+      if (thrown >= 1) put(3, HIDDEN);
+      else putLocal(base, put, 3, BOWL_X + Math.sin(roll) * 0.04 + 0.13 * rise, 0.62 + Math.abs(Math.sin(roll * 1.7)) * 0.05 + rise * 0.46,
+        Math.cos(roll) * 0.04 + rise * 0.16, Math.sin(roll * 0.8) * 0.5, roll, Math.cos(roll) * 0.4, 1 - thrown);
+      putLocal(base, put, 4, -0.4, 0.72 + setting * 0.26, 0.33);
+      putIf(put, 5, tier >= 1, base);
+      if (tier >= 2) onHead(base, put, 6, tilt, 0, 0);
+      else put(6, HIDDEN);
     },
     fire(st, host, x, y, z, s) {
       st.kick = 1;
       host.smoke(x, y, z, 0.3 * s);
-      if (host.rng.next() < 0.5) host.sound('work-mixer');
+      if (host.rng.next() < 0.5) host.sound('work-mixer', x, y, z);
     },
   },
 };

@@ -112,6 +112,7 @@ export class SceneProbe {
   readonly ambient: [Float32Array, Float32Array, Float32Array] = [new Float32Array(18), new Float32Array(18), new Float32Array(18)];
 
   private disposed = false;
+  started = false;
 
   /** True once every look is captured. */
   get ready(): boolean {
@@ -127,6 +128,7 @@ export class SceneProbe {
    */
   *capture(renderer: THREE.WebGLRenderer, root: THREE.Object3D, keep: (child: THREE.Object3D) => boolean, position: THREE.Vector3, near: number, look: ProbeLook, immediate: boolean): Generator<void, void, void> {
     this.disposed = false;
+    this.started = true;
     const parts = sharedParts(renderer);
     const { generator, target, camera } = parts;
     for (let index = 0; index < PROBE_LOOKS.length; index += 1) {

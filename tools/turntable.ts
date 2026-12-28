@@ -8,6 +8,7 @@ import { qa, totalAt } from './shot-presets.ts';
  * Close-up review of every machine: one copy, four views across its front or back, on a sheet per machine.
  * Usage: node tools/turntable.ts [--only=pan,cart] [--owned=26] [--size=800x600] [--rear] [--out=dir]
  * --owned sets how many are bought, which decides the milestone trim on show.
+ * --cycle holds the lens still for a poke, release, delivery and recovery.
  */
 const MACHINES = [
   ['pan', 0, 0],
@@ -28,6 +29,7 @@ const MACHINES = [
 ] as const;
 
 const heading = hasFlag('rear') ? Math.PI : 0;
+const cycle = hasFlag('cycle');
 const only = argValue('only')?.split(',');
 const owned = Number(argValue('owned') ?? 26);
 const [width, height] = (argValue('size') ?? '800x600').split('x').map(Number);
@@ -60,11 +62,17 @@ try {
     for (let side = 0; side < 4; side += 1) {
       await qa(
         page,
-        (api, value: { kind: string; angle: number }) => {
+        (api, value: { kind: string; angle: number; poke: number; advance: number }) => {
           api.viewMachine(value.kind, value.angle);
-          api.advance(1 / 60);
+          if (value.poke >= 0) api.game.world.current!.pokeMachine(value.poke, 0);
+          api.advance(value.advance);
         },
-        { kind, angle: heading + [-1.05, -0.35, 0.35, 1.05][side]! },
+        {
+          kind,
+          angle: heading + (cycle ? 0.36 : [-1.05, -0.35, 0.35, 1.05][side]!),
+          poke: cycle && side === 0 ? unit : -1,
+          advance: cycle ? [0.05, 0.183, 0.168, 0.254][side]! : 1 / 60,
+        },
       );
       const file = join(outDir, `${kind}-${side}.png`);
       await page.screenshot({ path: file, animations: 'disabled' });

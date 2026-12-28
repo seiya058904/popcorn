@@ -5,8 +5,8 @@ import { ACHIEVEMENTS } from '../../src/content/achievements.ts';
 import { FLAVORS } from '../../src/content/flavors.ts';
 import { CREDITS, NEWS_LINES } from '../../src/content/news.ts';
 import { PRODUCERS } from '../../src/content/producers.ts';
-import { EGGS } from '../../src/content/props.ts';
-import { STAGES } from '../../src/content/stages.ts';
+import { EGGS, LETTERS } from '../../src/content/props.ts';
+import { CANNON_UNLOCK_STAGE, STAGES } from '../../src/content/stages.ts';
 import { UPGRADES } from '../../src/content/upgrades.ts';
 
 const walk = (dir: string): string[] =>
@@ -21,12 +21,28 @@ const allCopy = (): string[] => [
   ...STAGES.flatMap((item) => [item.name, item.rewardText, item.breakLine]),
   ...UPGRADES.flatMap((item) => [item.name, item.blurb]),
   ...ACHIEVEMENTS.flatMap((item) => [item.name, item.blurb]),
-  ...EGGS.flatMap((item) => [item.name, item.blurb]),
+  ...EGGS.flatMap((item) => [item.name, item.blurb, item.hint]),
+  ...ACHIEVEMENTS.flatMap((item) => item.goal ? [item.goal.hint] : []),
   ...Object.values(NEWS_LINES).flat(),
   ...CREDITS.flat(),
 ];
 
 describe('game copy', () => {
+  it('has one stamp per stop and a distinct clue for each prop', () => {
+    expect(LETTERS.map((letter) => letter.stage)).toEqual(STAGES.map((stage) => stage.id));
+    for (const egg of EGGS) expect(egg.hint, egg.id).toBeTruthy();
+    expect(new Set(EGGS.map((egg) => egg.hint)).size).toBe(EGGS.length);
+  });
+  it('announces every next-room machine and the cannon when they actually unlock', () => {
+    for (const room of STAGES.slice(0, -1)) {
+      const upcoming = PRODUCERS.filter((p) => p.unlockStage === room.id + 1);
+      expect(upcoming).toHaveLength(3);
+      for (const def of upcoming) expect(room.rewardText).toContain(def.name);
+      expect(room.rewardText.includes('大炮')).toBe(room.id + 1 === CANNON_UNLOCK_STAGE);
+      expect(room.rewardText).toContain(`×${room.reward}`);
+    }
+  });
+
   it('has no empty or placeholder text', () => {
     for (const line of allCopy()) {
       expect(line.trim().length, line).toBeGreaterThan(0);

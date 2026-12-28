@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { POT_SKINS } from '../../content/skills.ts';
+import { Postbird } from './postbird.ts';
 import { lerp, Spring } from '../../motion/ease.ts';
 import type { Stage } from '../core/stage.ts';
 import { addLightBeam } from '../fx/beam.ts';
@@ -11,6 +13,7 @@ import { puffs } from '../machines/common.ts';
 import { blendSky, skyMaterial, skyUniforms, type SkyLook } from '../materials/sky.ts';
 import type { SceneContext, SceneBuild, SceneSpec, UnitSlot } from './types.ts';
 import { dressStove } from './dress.ts';
+import { burnerInlay, ingredients, lidInlay, pantry, potInlay } from './range.ts';
 import { Cues, gag, Pulse, Wobble, type EggSpot } from './eggs.ts';
 import { NEON_PINK, neonPop, SetPieces, toyFigure } from './pieces.ts';
 import { alongStory, LightBank } from './story.ts';
@@ -37,11 +40,10 @@ const C = {
 };
 
 /** Finished runs unlock new enamel colors for the pot. */
-const POT_SKINS = ['#cf2f38', '#3fae94', '#f0b02c', '#4c8be0', '#2d2c3a', '#c3cdd8'];
-let potColor = POT_SKINS[0]!;
+let potColor: string = POT_SKINS[0].color;
 
 export function setPotSkin(index: number): void {
-  potColor = POT_SKINS[Math.min(index, POT_SKINS.length - 1)]!;
+  potColor = POT_SKINS[Math.min(index, POT_SKINS.length - 1)]!.color;
 }
 
 const smooth = (a: number, b: number, x: number): number => {
@@ -72,10 +74,10 @@ const MICROWAVE_SLOTS: UnitSlot[] = [
   { x: 1.9, y: PAN_Y_TOP, z: -2.65, rotation: -0.08, scale: 0.92 },
 ];
 
-/** On the enamel at the back, clear of the leaning pot lid (rest/rattle/blast), back guard and burners. */
+/** The two on the bread shelf have a clear upward flight path in front of the jars. */
 const TOASTER_SLOTS: UnitSlot[] = [
-  { x: 5.55, y: PAN_Y_TOP, z: -2.48, rotation: -0.06, scale: 0.85 },
-  { x: 6.72, y: PAN_Y_TOP, z: -1.12, rotation: -1.32, scale: 0.85 },
+  { x: 1.654, y: 2.407, z: -2.765, rotation: -0.06, scale: 0.77 },
+  { x: 3.392, y: 2.407, z: -2.783, rotation: -0.1, scale: 0.77 },
   { x: -6.85, y: PAN_Y_TOP, z: 1.25, rotation: 0.55, scale: 0.88 },
 ];
 
@@ -126,7 +128,7 @@ function addStoveBody(kit: Kit): void {
     for (let i = 0; i < 3; ++i) {
       const width = 1.48 - i * 0.26;
       kit.add(P.box(width, 0.059, 0.065, 0.029, 2), {
-        color: C.chrome, metal: 0.85, gloss: 0.84, outline: 0, matrix: at(-0.2 + sign * (0.52 + width * 0.5), 0.74 - i * 0.149, -2.955),
+        color: C.chrome, metal: 0.85, gloss: 0.84, outline: 0, matrix: at(CLOCK_AT.x + sign * (0.52 + width * 0.5), 0.74 - i * 0.149, -2.955),
       });
     }
   }
@@ -139,7 +141,7 @@ function addStoveBody(kit: Kit): void {
     else kit.add(P.puck(0.045, 0.009, 0.154, 8, 0.007), { color: '#39aaff', emissive: 1.35, outline: 0, matrix: point(1.076, 0.093) });
   }
 
-  const clock = at(-0.2, 0.58, -2.95, [Math.PI / 2, 0, 0]);
+  const clock = at(CLOCK_AT.x, CLOCK_AT.y, -2.95, [Math.PI / 2, 0, 0]);
   kit.add(P.puck(0.42, 0.38, 0.07, 40, 0.02), { color: C.chrome, gloss: 0.9, metal: 1, pattern: Pattern.Brushed, matrix: clock });
   kit.add(P.puck(0.34, 0.33, 0.085, 40, 0.01), { color: C.cream, gloss: 0.5, outline: 0, matrix: clock });
   for (let hour = 0; hour < 12; hour += 1) {
@@ -147,7 +149,7 @@ function addStoveBody(kit: Kit): void {
     kit.add(P.box(0.022, 0.05, 0.01, 0.004, 1), {
       color: C.navy,
       outline: 0,
-      matrix: at(-0.2 + Math.sin(a) * 0.27, 0.58 + Math.cos(a) * 0.27, -2.86, [0, 0, -a]),
+      matrix: at(CLOCK_AT.x + Math.sin(a) * 0.27, CLOCK_AT.y + Math.cos(a) * 0.27, -2.86, [0, 0, -a]),
     });
   }
 
@@ -160,6 +162,7 @@ function addStoveBody(kit: Kit): void {
 }
 
 function addBurner(kit: Kit, x: number, z: number): void {
+  burnerInlay(kit, x, z);
   kit.add(P.puck(0.86, 0.82, 0.03, 40, 0.012), { color: C.drip, gloss: 0.7, outline: 0, matrix: at(x, 0, z) });
   kit.add(P.torus(0.84, 0.018, 8, 48), { color: C.chrome, gloss: 0.9, metal: 1, pattern: Pattern.Brushed, outline: 0, matrix: at(x, 0.03, z, [Math.PI / 2, 0, 0]) });
   kit.add(P.puck(0.4, 0.33, 0.09, 28, 0.03), { color: C.iron, gloss: 0.42, metal: 0.65, wear: 0.6, outline: 0.6, matrix: at(x, 0.02, z) });
@@ -215,19 +218,18 @@ function addForeground(kit: Kit): void {
     { color: C.cream, gloss: 0.7, matrix: at(-5.9, 0, 2.05) },
   );
   kit.add(P.sphere(0.23, 20, 12), { color: C.chrome, gloss: 0.9, metal: 1, pattern: Pattern.Brushed, matrix: at(-5.9, 0.82, 2.05, [0, 0, 0], [1, 0.62, 1]) });
-  kit.add(P.box(1.3, 0.1, 0.76, 0.05, 3), { color: C.butter, gloss: 0.55, matrix: at(5.7, 0.05, 2.2, [0, 0.3, 0]) });
-  kit.add(P.box(0.86, 0.32, 0.44, 0.05, 2), { color: '#ffe48a', gloss: 0.4, matrix: at(5.7, 0.26, 2.2, [0, 0.3, 0]) });
+  ingredients(kit);
 }
 
 /** Stove light groups: the shelf light that comes on at dusk, and the neon sign once bought. */
 const LIT = { shelf: 0, neon: 1 } as const;
 /** Under the wooden shelf, which sits at y 3.72. */
 const SHELF_LIGHT = { x: 3.45, y: 3.6 };
-const NEON_AT = new THREE.Vector3(-0.45, 3.5, -3.42);
+const NEON_AT = new THREE.Vector3(-1.064, 3.102, -3.39);
 const KETTLE_AT = new THREE.Vector3(-2.75, 1.18, -3.18);
 /** On the back guard, right of the clock: the shaker that sneezes. */
 const PEPPER_AT = new THREE.Vector3(1.55, 1.18, -3.12);
-const CLOCK_AT = new THREE.Vector3(-0.2, 0.58, -2.84);
+const CLOCK_AT = new THREE.Vector3(-1.91, 0.61, -2.84);
 const pepperColor = new THREE.Color('#5a4d48');
 const CHEF_AT = new THREE.Vector3(-1.6, 0.01, 1.72);
 
@@ -272,7 +274,9 @@ function spoonGeometry(): THREE.BufferGeometry {
   // Held at the origin, the bowl hanging below.
   const kit = new Kit();
   kit.add(P.capsule(0.018, 0.34, 3, 6), { color: '#c98a52', gloss: 0.35, pattern: Pattern.Wood + 0.4, matrix: at(0, -0.12, 0.02) });
-  kit.add(P.sphere(0.06, 10, 8), { color: '#c98a52', gloss: 0.35, matrix: at(0, -0.32, 0.02, [0, 0, 0], [0.8, 1.2, 0.45]) });
+  kit.add(P.sphere(0.081, 14, 8), { color: '#c98a52', gloss: 0.35, matrix: at(0, -0.32, 0.02, [0, 0, 0], [0.92, 1.25, 0.39]) });
+  kit.add(P.torus(0.063, 0.01, 6, 16), { color: '#ebb776', gloss: 0.45, matrix: at(0, -0.32, 0.042, [0, 0, 0], [0.92, 1.25, 1]) });
+  for (const y of [-0.059, -0.086]) kit.add(P.torus(0.018, 0.004, 5, 10), { color: C.red, matrix: at(0, y, 0.02, [Math.PI / 2, 0, 0]) });
   return kit.build();
 }
 
@@ -388,6 +392,7 @@ function potGeometry(): THREE.BufferGeometry {
     kit.add(P.torus(radius, gauge, 8, 84), { ...brass, matrix: at(0, y, 0, [Math.PI / 2, 0, 0]) });
   }
   crest(kit, at(0, 0.938, 1.274, [0, 0, 0], 0.316));
+  potInlay(kit);
   // Three tapering speed lines, curved to sit flush on the pot instead of floating off the sides.
   for (const side of [-1, 1]) {
     for (let row = 0; row < 3; ++row) {
@@ -421,6 +426,7 @@ function potGeometry(): THREE.BufferGeometry {
 
 function lidGeometry(): THREE.BufferGeometry {
   const kit = new Kit();
+  lidInlay(kit);
   kit.add(
     P.lathe(
       [
@@ -505,6 +511,8 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
   yield;
   dressStove(set);
   yield;
+  pantry(set);
+  yield;
   addToy(stage, root, set.build({ frozen: true }));
   yield;
   // Light slanting in through the window, warm at dusk and cold by night.
@@ -545,8 +553,16 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
   chef.root.scale.setScalar(0.82);
   chef.root.rotation.y = 0.55;
   pieces.part(spoonGeometry(), pieces.group(chef.armR, 0, -0.27, 0));
+  const bite = new Kit();
+  puffs(bite, 0, 0, 0, 0, 0, 1, 0.097, 127, { color: '#ffedc4', gloss: 0.24, emissive: 0.033, soft: 0.34, outline: 0.18 });
+  const morsel = pieces.part(bite.build().center(), chef.root);
+  morsel.visible = false;
+  const destination = new THREE.Vector3();
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const releaseX = -Math.PI / 2 - 0.73 * smooth(1.12, 1.39, 1.28);
+  const releasePoint = new THREE.Vector3(0, -0.59, 0.138).applyEuler(new THREE.Euler(releaseX, 0, 0.18)).add(chef.armR.position);
   const neon = pieces.group(root, NEON_AT.x, NEON_AT.y, NEON_AT.z);
-  neon.scale.setScalar(0.76);
+  neon.scale.setScalar(0.664);
   pieces.part(neonGeometry(), neon);
   pieces.decoration('decor-neon', neon, 0.9);
   const plant = pieces.group(root, -2.3, 2.24, -3.12);
@@ -558,6 +574,9 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
   const minuteHand = pieces.part(clockHandGeometry(0.25, 0.026), clockHands);
   const pepper = pieces.group(root, PEPPER_AT.x, PEPPER_AT.y, PEPPER_AT.z);
   pieces.part(pepperGeometry(), pepper);
+  yield;
+  const courier = new Postbird(pieces, 0);
+  yield;
   yield* pieces.build(stage);
   yield;
 
@@ -662,7 +681,8 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
 
   return {
     lamps,
-    eggs,
+    portrait: chef.root,
+    eggs: [...eggs, courier.spot],
     kick(strength) {
       potKick.kick(-0.16 - 0.14 * strength);
       if (strength > 0) {
@@ -685,6 +705,7 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
       lidFlying = true;
       lidVelocity.set(-3.5, 15, 3.2);
       lidSpin.set(5, 2.4, 7);
+      morsel.visible = false;
       chefFlying = true;
       chefVelocity.set(-2.2, 9, 3.4);
       strainAmount = 0;
@@ -762,6 +783,7 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
       if (!chefFlying && chef.root.visible) updateChef(dt, ctx);
       updateKettle(dt, ctx);
       pieces.update(dt, ctx);
+      courier.update(dt, ctx);
 
       steamTimer -= dt * (1 + shake * 6);
       if (steamTimer <= 0) {
@@ -802,6 +824,41 @@ function* buildStove(stage: Stage, root: THREE.Group): SceneBuild {
     const cheer = Math.min(1, hop * 1.4 + scared);
     chef.armR.rotation.set(lerp(-0.85 + Math.sin(time * 4.2) * 0.22, 0, cheer), 0, lerp(0.15, 2.5, cheer));
     chef.armL.rotation.set(0, 0, lerp(lerp(-0.12, -2.7 + Math.sin(time * 13) * 0.25, wave), -2.5, cheer));
+    // A stolen taste. Catch a pop on a level spoon, absorb the landing in
+    // the elbow, then flick it up. Both parabolas meet the moving joints.
+    const t = ((time + 3.05) % 11.5) - 5.75;
+    morsel.visible = !ctx.director.calm && scared < 0.3 && t >= 0 && t < 1.93;
+    if (ctx.director.calm || t < -0.34 || t > 2.65) return;
+    const reach = smooth(-0.34, 0.27, t) * (1 - smooth(1.83, 2.56, t)) * (1 - smooth(0, 0.3, scared));
+    const contact = Math.max(0, t - 0.82);
+    const cushion = Math.sin(contact * 21) * Math.exp(-contact * 8);
+    const toss = smooth(1.12, 1.39, t) * (1 - smooth(1.42, 1.74, t));
+    const nod = Math.max(0, t - 1.84);
+    const lookUp = 1 - smooth(0.29, 0.82, t) + smooth(1.22, 1.48, t) * (1 - smooth(1.8, 2.19, t));
+    chef.armR.rotation.set(lerp(chef.armR.rotation.x, -Math.PI / 2 + 0.28 * cushion - 0.73 * toss, reach), 0, lerp(chef.armR.rotation.z, 0.18, reach));
+    chef.head.rotation.x = lerp(chef.head.rotation.x, 0.12 - 0.69 * lookUp, reach) + Math.sin(nod * 24) * Math.exp(-nod * 5) * 0.38;
+    chef.head.rotation.y = lerp(chef.head.rotation.y, 0.38 - 0.42 * smooth(1.36, 1.74, t), reach);
+    if (!morsel.visible) return;
+    const point = morsel.position;
+    chef.armR.updateMatrix();
+    point.set(0, -0.59, 0.138).applyMatrix4(chef.armR.matrix);
+    if (t < 0.82) {
+      const u = t / 0.82;
+      // Start just above the open rim, in the chef's own coordinates.
+      destination.set(-0.56, POT.rimY, 0.51).sub(chef.root.position).divideScalar(chef.root.scale.x);
+      destination.applyAxisAngle(upAxis, -chef.root.rotation.y);
+      point.lerp(destination, 1 - u);
+      point.y += 4.75 * u * (1 - u);
+    } else if (t > 1.28) {
+      const u = Math.min(1, (t - 1.28) / 0.52);
+      chef.head.updateMatrix();
+      destination.set(0, 0.104, 0.192).applyMatrix4(chef.head.matrix);
+      point.copy(releasePoint).lerp(destination, u);
+      point.y += 1.77 * u * (1 - u);
+      point.z += 0.35 * u * (1 - u);
+    }
+    morsel.scale.setScalar((1 - smooth(1.81, 1.93, t)) * (1 - 0.21 * smooth(1.7, 1.83, t)));
+    morsel.rotation.set(-4.7 * Math.min(t, 0.82), 0, 9 * Math.max(0, t - 1.28));
   }
 
   function updateKettle(dt: number, ctx: SceneContext): void {

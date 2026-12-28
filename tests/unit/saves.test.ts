@@ -126,6 +126,20 @@ describe('saving as the page goes away', () => {
     expect(reopened.sim.state.legacy.runs).toBe(1);
   });
 
+  it('commits the chosen enamel and the next run in one save', async () => {
+    const store = memoryStore();
+    const { sim, saves } = session({ ...dyingStore(store), write: (slot, value) => store.write(slot, value) });
+    sim.state.ended = true;
+    sim.state.legacy.runs = 2;
+    sim.state.legacy.potSkin = 2;
+    expect(await saves.restartRun(5)).toBe(false);
+    expect(sim.state.legacy).toMatchObject({ runs: 2, potSkin: 2 });
+    expect(await saves.restartRun(1)).toBe(true);
+    const reopened = session(store);
+    await reopened.saves.load();
+    expect(reopened.sim.state.legacy).toMatchObject({ runs: 3, potSkin: 1 });
+  });
+
   it('never reloads on a volatile store or carries a held cannon across saves', async () => {
     const { sim, saves } = session(memoryStore());
     sim.cannonHeld = true;

@@ -32,6 +32,7 @@ export class SetPieces {
   private readonly rig = new ToyRig();
   private readonly root: THREE.Object3D;
   private readonly decorations = new Map<string, Decoration>();
+  private readonly eyes: THREE.Group[] = [];
 
   constructor(root: THREE.Object3D) {
     this.root = root;
@@ -48,6 +49,13 @@ export class SetPieces {
     group.position.set(x, y, z);
     parent.add(group);
     return group;
+  }
+
+  /** Both eyes, centred on their hinge so the catchlights follow the blink. */
+  eyelids(geometry: THREE.BufferGeometry, head: THREE.Object3D): void {
+    const pair = this.part(geometry, head);
+    pair.position.set(0, 0.2, 0.152);
+    this.eyes.push(pair);
   }
 
   /** `holder` is what upgrade `id` buys: hidden until owned, then it pops in. `size` scales the sparkle. */
@@ -82,6 +90,11 @@ export class SetPieces {
 
   /** Runs the pop of anything just bought. */
   update(dt: number, ctx: SceneContext): void {
+    for (let i = 0; i < this.eyes.length; i++) {
+      const phase = (ctx.time + i * 2.73) % (7.57 + i * 0.37);
+      const distance = Math.min(Math.abs(phase - 1.6), Math.abs(phase - 4.85), Math.abs(phase - 5.08));
+      this.eyes[i]!.scale.y = 0.14 + 0.86 * clamp01(distance / 0.075);
+    }
     for (const item of this.decorations.values()) {
       if (!item.shown || item.t >= POP_SECONDS) continue;
       if (item.burst) {
@@ -147,6 +160,16 @@ function figureBody(look: FigureLook, kit = new Kit(), m = new THREE.Matrix4(), 
   }
   kit.add(P.lathe([[0, 0.23], [0.15, 0.24], [0.172, 0.36], [0.158, 0.51], [0.11, 0.6], [0, 0.625]], seg(20, q), 0.04, q < 1 ? 2 : 3), { ...shirt, matrix: m });
   kit.add(P.torus(0.165, 0.017, 6, 22), { color: '#3a2a24', gloss: 0.6, outline: 0, fixedColor: true, matrix: put(at(0, 0.33, 0, [Math.PI / 2, 0, 0])) });
+  if (look.hat === 'helmet') {
+    const trim = { ...M.navy, outline: 0, fixedColor: true };
+    kit.add(P.box(0.3, 0.313, 0.167, 0.04, 2), { ...trim, matrix: put(at(0, 0.44, -0.18)) });
+    kit.add(P.box(0.24, 0.18, 0.071, 0.024, 1), { ...trim, matrix: put(at(0, 0.453, 0.161)) });
+    kit.add(P.slab(0.179, 0.043, 0.014), { color: '#a0eada', emissive: 0.46, outline: 0, matrix: put(at(0, 0.488, 0.198)) });
+    for (const side of [-1, 1]) {
+      kit.add(P.sphere(0.023, 8, 5), { color: side > 0 ? '#ffc739' : '#f44835', outline: 0, matrix: put(at(side * 0.064, 0.419, 0.194)) });
+      kit.add(P.puck(0.065, 0.065, 0.052, 10, 0.01), { ...M.red, outline: 0, matrix: put(at(side * 0.07, 0.134, 0)) });
+    }
+  }
   if (look.hat === 'chef') {
     const scarf = { ...M.red, outline: 0, gloss: 0.25, pattern: Pattern.Fabric };
     kit.add(P.torus(0.122, 0.027, 7, 16), { ...scarf, matrix: put(at(0, 0.584, 0, [1.67, 0, 0])) });
@@ -165,14 +188,18 @@ function figureHead(look: FigureLook, kit = new Kit(), m = new THREE.Matrix4(), 
   kit.add(P.capsule(0.05, 0.03, 3, 8), { ...skin, outline: 0, matrix: put(at(0, 0.02, 0)) });
   kit.add(P.sphere(0.17, seg(20, q), seg(14, q)), { ...skin, matrix: put(at(0, 0.17, 0)) });
   for (const side of [-1, 1]) {
-    kit.add(P.sphere(0.022, 8, 6), { color: '#241a1e', gloss: 0.9, outline: 0, fixedColor: true, matrix: put(at(side * 0.062, 0.2, 0.152)) });
+    if (q < 1) kit.add(P.sphere(0.022, 8, 6), { color: '#241a1e', gloss: 0.9, outline: 0, fixedColor: true, matrix: put(at(side * 0.062, 0.2, 0.152)) });
     kit.add(P.sphere(0.03, 8, 6), { color: '#ff9c9c', gloss: 0.2, outline: 0, fixedColor: true, matrix: put(at(side * 0.1, 0.135, 0.132, [0, 0, 0], [1, 0.7, 0.4])) });
   }
   kit.add(P.torus(0.045, 0.01, 4, 10, Math.PI), { color: '#5a2a2a', outline: 0, fixedColor: true, matrix: put(at(0, 0.125, 0.158, [0.25, 0, Math.PI])) });
   if (q === 1 && look.hat !== 'helmet') {
     for (const sign of [-1, 1]) {
       kit.add(P.sphere(0.035, 10, 7), { ...skin, outline: 0.4, matrix: put(at(sign * 0.163, 0.164, 0)) });
-      kit.add(P.sphere(0.007, 7, 5), { ...M.bulb, matrix: put(at(sign * 0.062 - 0.006, 0.208, 0.172)) });
+      if (look.hair) {
+        const hair = { color: look.hair, gloss: 0.29, outline: 0, fixedColor: true };
+        kit.add(P.sphere(0.034, 8, 6), { ...hair, matrix: put(at(sign * 0.136, 0.22, 0.068, [-0.12, 0, sign * 0.23], [0.68, 1.5, 0.85])) });
+        kit.add(P.sphere(0.009, 8, 5), { ...hair, matrix: put(at(sign * 0.063, 0.243, 0.142, [0, sign * 0.43, -sign * 0.19], [2.2, 0.82, 0.76])) });
+      }
     }
   }
   const hat = { color: look.hatColor ?? '#ffffff', gloss: 0.5, fixedColor: true };
@@ -181,6 +208,10 @@ function figureHead(look: FigureLook, kit = new Kit(), m = new THREE.Matrix4(), 
     case 'chef':
       kit.add(P.puck(0.14, 0.15, 0.14, 18, 0.02), { ...hat, pattern: 5.3, matrix: put(at(0, 0.3, -0.01)) });
       kit.add(P.torus(0.143, 0.012, 6, 20), { ...M.red, matrix: put(at(0, 0.32, -0.01, [Math.PI / 2, 0, 0])) });
+      kit.add(P.puck(0.035, 0.036, 0.022, 12, 0.005), { ...M.brass, matrix: put(at(0, 0.322, 0.14, [Math.PI / 2, 0, 0])) });
+      for (let i = -1; i <= 1; i++) {
+        kit.add(P.sphere(0.012, 7, 5), { ...M.cream, matrix: put(at(0.016 * i, 0.326 - Math.abs(i) * 0.008, 0.154)) });
+      }
       for (let i = 0; i < 6; i += 1) {
         const a = (i / 6) * Math.PI * 2;
         kit.add(P.sphere(0.1, 12, 8), { ...hat, pattern: 5.3, matrix: put(at(Math.cos(a) * 0.093, 0.46, Math.sin(a) * 0.093 - 0.01)) });
@@ -196,7 +227,13 @@ function figureHead(look: FigureLook, kit = new Kit(), m = new THREE.Matrix4(), 
       break;
     case 'helmet':
       kit.add(P.sphere(0.235, 22, 16), { color: '#f4f6fa', gloss: 0.8, coat: 0.5, fixedColor: true, matrix: put(at(0, 0.18, 0)) });
-      kit.add(P.sphere(0.19, 20, 14), { color: '#e3a23a', gloss: 0.98, metal: 0.9, outline: 0, fixedColor: true, matrix: put(at(0, 0.18, 0.07, [0, 0, 0], [1, 0.82, 0.9])) });
+      kit.add(P.sphere(0.219, 24, 16), { ...M.navy, outline: 0, fixedColor: true, matrix: put(at(0, 0.18, 0.103, [0, 0, 0], [1, 0.82, 0.78])) });
+      kit.add(P.sphere(0.199, 24, 16), { color: '#ffac41', gloss: 0.92, metal: 0.74, outline: 0, fixedColor: true, matrix: put(at(0, 0.18, 0.13, [0, 0, 0], [1, 0.79, 0.81])) });
+      kit.add(P.sphere(0.032, 9, 7), { ...M.bulb, outline: 0, matrix: put(at(-0.103, 0.248, 0.25, [-0.44, -0.41, 0.65], [1.36, 0.52, 0.18])) });
+      for (const side of [-1, 1]) {
+        kit.add(P.puck(0.088, 0.082, 0.056, 14, 0.012), { ...M.red, matrix: put(at(0.204 * side, 0.173, -0.023, [0, 0, -side * Math.PI / 2])) });
+        kit.add(P.puck(0.052, 0.048, 0.015, 12, 0.006), { ...M.brass, outline: 0, matrix: put(at(0.259 * side, 0.173, -0.023, [0, 0, -side * Math.PI / 2])) });
+      }
       break;
     default:
       break;
@@ -218,6 +255,14 @@ export function toyFigure(pieces: SetPieces, parent: THREE.Object3D, look: Figur
   pieces.part(figureBody(look).build(), root);
   const head = pieces.group(root, 0, NECK, 0);
   pieces.part(figureHead(look).build(), head);
+  if (look.hat !== 'helmet') {
+    const pair = new Kit();
+    for (const side of [-1, 1]) {
+      pair.add(P.sphere(0.022, 10, 7), { color: '#241a1e', gloss: 0.9, outline: 0, fixedColor: true, matrix: at(side * 0.062, 0, 0, [0, 0, 0], [1, 1.19, 1]) });
+      pair.add(P.sphere(0.007, 7, 5), { ...M.bulb, matrix: at(side * 0.062 - 0.006, 0.008, 0.02) });
+    }
+    pieces.eyelids(pair.build(), head);
+  }
   const armL = pieces.group(root, -SHOULDER[0], SHOULDER[1], 0);
   const armR = pieces.group(root, SHOULDER[0], SHOULDER[1], 0);
   pieces.part(figureArm(look).build(), armL);

@@ -1,8 +1,9 @@
 import { ACHIEVEMENTS } from '../content/achievements.ts';
 import { formatAmount } from '../content/format.ts';
 import { CREDITS, NEWS_LINES } from '../content/news.ts';
-import { EGGS } from '../content/props.ts';
+import { EGGS, isLetter, LETTERS } from '../content/props.ts';
 import { PRODUCERS } from '../content/producers.ts';
+import { POT_SKINS } from '../content/skills.ts';
 import { STAGES } from '../content/stages.ts';
 import type { EventBus } from '../events/bus.ts';
 import type { GameEvents } from '../events/game-events.ts';
@@ -10,8 +11,11 @@ import { easeOutCubic } from '../motion/ease.ts';
 import { tuning } from '../motion/tuning.ts';
 import { milestoneMultiplier, nextMilestone } from '../sim/economy.ts';
 import type { Simulation } from '../sim/simulation.ts';
-import { el, setClass, Text } from './dom.ts';
+import { collection } from './collection.ts';
+import { potTray } from './credits.ts';
+import { el, setClass, setPresentation, Text } from './dom.ts';
 import './game.css';
+import './compact.css';
 import { CannonGauge, type GaugeHooks } from './gauge.ts';
 import { ICONS, UNIT_ICONS } from './icons.ts';
 import { flip, MOTION, motionPrefs, play } from './motion.ts';
@@ -78,7 +82,9 @@ export class Hud {
   private readonly hintText: Text;
   /** Seconds of play this session, for retiring the first hint. */
   private playTime = 0;
-  private readonly floats: HTMLElement[] = [];
+  private readonly floats: Array<{ label: Text; animation?: Animation; golden?: boolean; reduced?: boolean }> = [];
+  private lastGainAt = -Infinity;
+  private gainLane = 0;
   private readonly toasts: HTMLElement;
   private readonly news: HTMLElement;
   private readonly newsText: Text;
@@ -96,6 +102,11 @@ export class Hud {
   private readonly skip: HTMLElement;
   /** Set by the game: jumps past the current breakout show. */
   onSkip: (() => void) | null = null;
+  onRestart?: (skin: number) => void;
+  onLeaveCredits?: (replay: boolean) => void;
+  private readonly endButton: HTMLButtonElement;
+  private readonly trophy: HTMLButtonElement;
+  private refreshCollection: (() => void) | undefined;
   private readonly veil: HTMLElement;
   private readonly dialog: HTMLElement;
   private cinematic = false;
@@ -130,6 +141,9 @@ export class Hud {
     const label = el('div', 'stagebar-label', stagebar);
     this.stageLabel = new Text(el('span', '', label));
     this.stageGoal = new Text(el('span', 'num', label));
+    this.endButton = this.button(label, 'end-button', '片尾与新锅', () => this.showCredits());
+    this.endButton.dataset.action = 'credits';
+    this.endButton.hidden = true;
     this.stageFill = el('div', 'stagebar-fill', el('div', 'stagebar-track', stagebar));
     const dots = el('div', 'stagebar-dots', stagebar);
     for (const stage of STAGES) this.stageDots.push(el('span', '', dots, stage.name));
@@ -139,11 +153,11 @@ export class Hud {
     this.hint = el('div', 'hint', root);
     this.hintText = new Text(this.hint);
 
-    for (let i = 0; i < FLOAT_POOL; i += 1) this.floats.push(el('div', 'float num', root));
+    for (let i = 0; i < FLOAT_POOL; i += 1) this.floats.push({ label: new Text(el('div', 'float num', root)) });
     this.toasts = el('div', 'toasts', root);
 
     const corner = el('div', 'corner', root);
-    const trophy = el('button', '', corner);
+    const trophy = this.trophy = el('button', '', corner);
     trophy.innerHTML = ICONS.trophy;
     trophy.setAttribute('aria-label', '成就');
     pressable(trophy, { scale: 0.9, action: () => this.showAchievements() });
@@ -168,7 +182,7 @@ export class Hud {
       if (event.target === this.veil) this.closeDialog();
     });
     this.veil.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && this.sheetOpen) {
         event.stopPropagation();
         this.closeDialog();
       }
@@ -177,6 +191,7 @@ export class Hud {
     bus.on('achievement_unlocked', ({ id }) => {
       const def = ACHIEVEMENTS.find((achievement) => achievement.id === id);
       if (def) this.toast(ICONS.trophy, def.name, def.blurb);
+      this.refreshCollection?.();
     });
     bus.on('producer_purchased', ({ producer, owned, quantity, milestone }) => {
       const def = PRODUCERS[producer]!;
@@ -205,7 +220,7 @@ export class Hud {
 
   /** Fraction of the window width covered by the shop, used to center the action. */
   get shopInset(): number {
-    if (this.cinematic) return 0;
+    if (this.cinematic || this.shop.drawer.compact) return 0;
     if (this.cachedShopInset === null) {
       const width = this.shop.root.offsetWidth;
       const value = (width + 16) / Math.max(1, window.innerWidth);
@@ -220,14 +235,15 @@ export class Hud {
    * Where floating numbers may start: low enough that their climb stays clear of the counter, and
    * left of the shop. Measured again only when the window changes size.
    */
-  private floatBounds: { top: number; right: number } | null = null;
+  private floatBounds: { top: number; right: number; rem: number } | null = null;
 
-  private boundsForFloats(): { top: number; right: number } {
+  private boundsForFloats(): { top: number; right: number; rem: number } {
     if (!this.floatBounds) {
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
       const marquee = this.countNode.parentElement!.getBoundingClientRect();
       // The climb is 8rem; the number itself is about 3rem tall.
-      this.floatBounds = { top: marquee.bottom + rem * 10, right: this.shop.root.getBoundingClientRect().left - rem * 3 };
+      const width = this.shop.drawer.compact ? window.innerWidth : this.shop.root.getBoundingClientRect().left;
+      this.floatBounds = { top: marquee.bottom + rem * 10, right: width - rem * 4.5, rem };
       window.addEventListener('resize', () => (this.floatBounds = null), { once: true });
     }
     return this.floatBounds;
@@ -236,27 +252,43 @@ export class Hud {
   /** A golden kernel's number comes up larger, in gold, and stays a little longer. */
   floatGain(screenX: number, screenY: number, gain: number, golden = false): void {
     const bounds = this.boundsForFloats();
-    const x = Math.min(screenX, bounds.right);
+    const now = performance.now();
+    this.gainLane = now - this.lastGainAt < 215 ? (this.gainLane + 1) % 3 : 0;
+    this.lastGainAt = now;
+    // A stream at one spot fans out into three readable columns. A single tap
+    // always pays at the pointer, even after a long run of rapid clicks.
+    const lane = this.gainLane === 1 ? -1 : this.gainLane === 2 ? 1 : 0;
+    const x = Math.max(bounds.rem * 4.5, Math.min(screenX + lane * bounds.rem * 6.5, bounds.right));
     const y = Math.max(screenY, bounds.top);
-    const float = this.floats[this.floatCursor]!;
+    const slot = this.floats[this.floatCursor]!;
     this.floatCursor = (this.floatCursor + 1) % FLOAT_POOL;
-    float.textContent = `+${formatAmount(gain)}`;
+    slot.label.set(`+${formatAmount(gain)}`);
+    const float = slot.label.element;
     setClass(float, 'is-golden', golden);
     if (golden) {
       this.counterGleam.classList.remove('is-on');
       void this.counterGleam.offsetWidth;
       this.counterGleam.classList.add('is-on');
     }
-    float.getAnimations().forEach((animation) => animation.cancel());
-    const at = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+    // Keep the anchor independent of the flight. Asking for getAnimations()
+    // after writing text synchronously flushed style on every click.
+    float.style.translate = `${x}px ${y}px`;
+    const reduced = motionPrefs.reduced;
+    if (slot.animation && slot.golden === golden && slot.reduced === reduced) {
+      slot.animation.currentTime = 0;
+      slot.animation.play();
+      return;
+    }
+    slot.animation?.cancel();
+    slot.golden = golden;
+    slot.reduced = reduced;
     const size = golden ? 1.5 : 1;
-    float.animate(
-      [
-        { transform: `${at} scale(${0.5 * size})`, opacity: 0 },
-        { transform: `${at} translateY(-2.4rem) scale(${1.18 * size})`, opacity: 1, offset: 0.14 },
-        { transform: `${at} translateY(-4rem) scale(${size})`, opacity: 1, offset: 0.45 },
-        { transform: `${at} translateY(-8rem) scale(${0.92 * size})`, opacity: 0 },
-      ],
+    const frame = (rise: number, scale: number, opacity: number, offset: number) => ({
+      transform: `translate(-50%, -50%) translateY(-${reduced ? 4 : rise}rem) scale(${(reduced ? 1 : scale) * size})`,
+      opacity, offset,
+    });
+    slot.animation = float.animate(
+      [frame(0, 0.5, 0, 0), frame(2.4, 1.18, 1, 0.14), frame(4, 1, 1, 0.45), frame(8, 0.92, 0, 1)],
       { duration: golden ? 1000 : 680, easing: 'cubic-bezier(.2,.7,.3,1)' },
     );
   }
@@ -407,7 +439,12 @@ export class Hud {
     ];
     const reduced = document.documentElement.dataset.motion === 'reduced';
     this.bubble.animate(reduced ? calm : full, { duration: EGG_BUBBLE_MS, easing: 'cubic-bezier(.2,.7,.3,1)' });
-    if (first) this.toast(ICONS.find, `发现彩蛋：${def.name}`, `彩蛋图鉴 ${this.sim.state.legacy.found.length} / ${EGGS.length}`);
+    if (first && isLetter(id)) {
+      this.trophy.classList.add('has-mail');
+      this.trophy.setAttribute('aria-label', '彩蛋图鉴 · 有新信');
+      const stamps = this.sim.state.legacy.found.filter(isLetter).length;
+      this.toast(ICONS.mail, def.name, stamps === LETTERS.length ? '五封信都收到了！' : `已收信 ${stamps} / ${LETTERS.length}`);
+    } else if (first) this.toast(ICONS.find, `发现彩蛋：${def.name}`, `彩蛋图鉴 ${this.sim.state.legacy.found.length} / ${EGGS.length}`);
   }
 
   /** Keeps the interface off the title screen. */
@@ -418,21 +455,26 @@ export class Hud {
   /** Clears the screen for the ending; only the skip button stays. */
   setCinematic(on: boolean): void {
     this.cinematic = on;
-    setClass(this.root, 'is-cinematic', on);
+    setPresentation(this.root, 'cinematic', on);
   }
 
   setSkipVisible(visible: boolean): void {
+    if (visible) this.shop.drawer.close();
     setClass(this.skip, 'is-on', visible);
   }
 
   private openDialog(narrow: boolean): HTMLElement {
+    this.shop.drawer.close();
+    this.refreshCollection = undefined;
     this.dialog.className = `dialog${narrow ? ' is-narrow' : ''}`;
     this.dialog.replaceChildren();
     openSheet(this.veil, this.dialog);
     return this.dialog;
   }
 
-  closeDialog(): void {
+  closeDialog(replay = false): void {
+    if (this.sheetOpen && this.dialog.classList.contains('is-credits')) this.onLeaveCredits?.(replay);
+    this.refreshCollection = undefined;
     closeSheet(this.veil, this.dialog);
   }
 
@@ -452,24 +494,30 @@ export class Hud {
     this.button(actions, 'btn', '收下', () => this.closeDialog());
   }
 
-  showCredits(onRestart: () => void): void {
+  showCredits(): void {
     const s = this.sim.state;
+    if (s.ended) this.endButton.hidden = false;
     const minutes = Math.round(s.stats.playSeconds / 60);
     const dialog = this.openDialog(true);
     dialog.classList.add('is-credits');
-    el('h2', '', dialog, '月亮是一粒玉米');
-    el('p', '', dialog, '然后，有人把地球当零食拿走了。');
-    const list = el('dl', 'credits', dialog);
+    const bill = el('div', 'credits-bill', dialog);
+    el('h2', '', bill, '月亮是一粒玉米');
+    el('p', '', bill, '然后，有人把地球当零食拿走了。');
+    const list = el('dl', 'credits', bill);
     for (const [role, name] of CREDITS) {
       el('dt', '', list, role);
       el('dd', '', list, name);
     }
-    const stats = el('div', 'credits-stats', dialog);
+    const stats = el('div', 'credits-stats', bill);
     for (const text of [`用时 ${minutes} 分钟`, `点击 ${formatAmount(s.stats.clicks)} 次`, `累计爆出 ${formatAmount(s.totalEarned)}`]) el('span', '', stats, text);
-    el('p', 'credits-note', dialog, '再来一锅：从头开始，永久产量 +25%，图鉴和成就保留，并解锁一口新的锅。');
-    const actions = el('div', 'dialog-actions', dialog);
-    this.button(actions, 'btn', '再来一锅', () => onRestart()).dataset.action = 'restart';
-    this.button(actions, 'btn is-glass', '再看一会儿', () => this.closeDialog());
+    const encore = el('div', 'credits-encore', dialog);
+    const skin = potTray(encore, s.legacy.runs);
+    const reward = POT_SKINS[s.legacy.runs + 1]?.name;
+    el('p', 'credits-note', encore, `${reward ? `解锁${reward}` : '锅色已集齐'}。再来一锅会从头开始，保留图鉴和成就。`);
+    const actions = el('div', 'dialog-actions', encore);
+    this.button(actions, 'btn', '再来一锅', () => this.onRestart?.(skin())).dataset.action = 'restart';
+    this.button(actions, 'btn is-glass', '重看结局', () => this.closeDialog(true)).dataset.action = 'replay';
+    this.button(actions, 'btn is-glass', '回到地球', () => this.closeDialog()).dataset.action = 'revisit';
   }
 
   restartFailed(): void {
@@ -485,38 +533,12 @@ export class Hud {
     this.button(actions, 'btn', '知道了', () => this.closeDialog());
   }
 
-  showAchievements(): void {
-    const dialog = this.openDialog(false);
-    const earned = new Set(this.sim.state.legacy.achievements);
-    const head = el('div', 'dialog-head', dialog);
-    el('h2', '', head, '成就');
-    el('span', 'count-chip num', head, `${earned.size} / ${ACHIEVEMENTS.length}`);
-    el('i', '', el('div', 'meter', dialog)).style.width = `${(earned.size / ACHIEVEMENTS.length) * 100}%`;
-    const grid = el('div', 'achievement-grid', dialog);
-    for (const def of ACHIEVEMENTS) {
-      const got = earned.has(def.id);
-      const card = el('div', `achievement${got ? '' : ' is-locked'}`, grid);
-      el('span', 'achievement-icon', card).innerHTML = got ? ICONS.trophy : ICONS.lock;
-      const text = el('div', '', card);
-      el('b', '', text, got ? def.name : '？？？');
-      el('small', '', text, got ? def.blurb : '还没发生。');
+  showAchievements(mail = this.trophy.classList.contains('has-mail')): void {
+    if (mail) {
+      this.trophy.classList.remove('has-mail');
+      this.trophy.setAttribute('aria-label', '成就');
     }
-    // The album of hidden things: what was found, and for the rest only where to look.
-    const found = new Set(this.sim.state.legacy.found);
-    const albumHead = el('div', 'dialog-head album-head', dialog);
-    el('h2', '', albumHead, '彩蛋图鉴');
-    el('span', 'count-chip num', albumHead, `${found.size} / ${EGGS.length}`);
-    const album = el('div', 'achievement-grid', dialog);
-    for (const egg of EGGS) {
-      const got = found.has(egg.id);
-      const card = el('div', `achievement${got ? '' : ' is-locked'}`, album);
-      el('span', 'achievement-icon', card).innerHTML = got ? ICONS.find : ICONS.lock;
-      const text = el('div', '', card);
-      el('b', '', text, got ? egg.name : '？？？');
-      el('small', '', text, got ? egg.blurb : `藏在${STAGES[egg.stage]!.name}，点点看。`);
-    }
-    const actions = el('div', 'dialog-actions', dialog);
-    this.button(actions, 'btn is-quiet', '关闭', () => this.closeDialog());
+    this.refreshCollection = collection(this.openDialog(false), this.sim, mail, () => this.closeDialog());
   }
 
   update(deltaSeconds: number, pendingGain: number): void {

@@ -106,6 +106,8 @@ export function signMaterial(text: string, style: SignStyle, rig?: THREE.Texture
       uniforms: { ...globals, tSign: { value: signTexture(text, style) }, uGlow: { value: glow }, ...(rig ? { tParts: { value: rig } } : {}) },
       defines: rig ? { USE_PART_RIG: '' } : {},
     });
+    if (rig) material.addEventListener('dispose', () => materials.delete(key));
+    else material.userData.shared = true;
     materials.set(key, material);
   }
   return material;

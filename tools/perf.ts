@@ -35,6 +35,8 @@ import { totalAt } from './shot-presets.ts';
  * --from-title starts the way a player does, from the title screen and its start button, so
  * whatever the browser prepares on the way in is prepared here too.
  * --cpu-throttle slows the page's main thread down N times, standing in for a weak laptop CPU.
+ * --pulse reports stalls of an independent, lightweight timer in the Node process during
+ * the same interval. A coincidence does not establish cause. No samples are ever removed.
  * --capped instead runs at the display rate without waiting for the GPU, as a player sees it:
  * then frames over 16.7 ms are frames the player actually missed.
  */
@@ -66,6 +68,7 @@ if (!['frame', 'shadow', 'scene', 'post'].includes(gpuPass)) throw new Error(`Un
 const gpuTimer = hasFlag('gpu') || gpuPass !== 'frame';
 const profilePath = argValue('profile');
 const software = hasFlag('software');
+const pulse = hasFlag('pulse');
 
 interface TraceEvent {
   name: string;
@@ -171,6 +174,15 @@ try {
     await cdp.send('Profiler.enable');
     await cdp.send('Profiler.start');
   }
+  // Separate clocks and schedulers. Convert to the shared epoch only for matching
+  // overlapping spans, and report offsets so runs never leak the local clock.
+  const gaps: Array<{ from: number; to: number }> = [];
+  let last = performance.timeOrigin + performance.now();
+  const clock = pulse ? setInterval(() => {
+    const now = performance.timeOrigin + performance.now();
+    if (now - last >= 40) gaps.push({ from: last, to: now });
+    last = now;
+  }, 8).unref() : undefined;
   const result = await page.evaluate(
     async ({ duration, clicksPerSecond, earned, startStage, threshold, nextThreshold, w, h, breakNow, full, timeGpu, pass }) => {
       const qa = (window as unknown as { __pop: QaApi }).__pop;
@@ -264,7 +276,7 @@ try {
       const showMs = Object.fromEntries(performance.getEntriesByType('mark')
         .filter((mark) => mark.name.startsWith('show:') && mark.startTime >= trigger.startTime)
         .map((mark) => [mark.name.slice(5), Math.round(mark.startTime - trigger.startTime)]));
-      return { intervals, cpu, starts, marks, info: qa.info(), gpu, memoryStart, memoryEnd: qa.memory(), wasPreparing, builds, showMs, peak: full ? peak : undefined };
+      return { origin: performance.timeOrigin, intervals, cpu, starts, marks, info: qa.info(), gpu, memoryStart, memoryEnd: qa.memory(), wasPreparing, builds, showMs, peak: full ? peak : undefined };
     },
     {
       duration: seconds, clicksPerSecond: clicks, earned: total, startStage: stage,
@@ -272,6 +284,20 @@ try {
       w: width!, h: height!, breakNow: breakout, full: stress, timeGpu: gpuTimer, pass: gpuPass,
     },
   );
+  clearInterval(clock);
+  function pulseSummary() {
+    const frames = result.starts.map((time) => time + result.origin);
+    const start = frames[0]!;
+    const end = frames.at(-1)!;
+    const during = gaps.filter((gap) => gap.to > start && gap.from < end);
+    const delays = frames.slice(1).flatMap((to, index) => {
+      const from = frames[index]!;
+      if (to - from < 50) return [];
+      const overlap = during.reduce((sum, gap) => sum + Math.max(0, Math.min(to, gap.to) - Math.max(from, gap.from)), 0);
+      return [{ atMs: Math.round(from - start), frameEndGapMs: Math.round(to - from), concurrentTimerGapMs: Math.round(overlap) }];
+    });
+    return { gapsOver40: during.length, longestGapMs: Math.round(Math.max(0, ...during.map((gap) => gap.to - gap.from))), delays };
+  }
   if (profilePath) {
     const { profile } = await cdp.send('Profiler.stop');
     const { writeFileSync } = await import('node:fs');
@@ -336,6 +362,7 @@ try {
         ? { missed: result.intervals.filter((value) => value > 25).length, missedAtSeconds: missedAt(result.intervals) }
         : { over16ms: result.intervals.filter((value) => value > 16.7).length, over33ms: result.intervals.filter((value) => value > 33.4).length }),
       cpuMs: stats(result.cpu),
+      ...(pulse ? { pulse: pulseSummary() } : {}),
       ...(gpuTimer ? { gpuPass, gpuMs: result.gpu.length ? stats(result.gpu) : null, gpuSamples: result.gpu.length } : {}),
       memoryStart: result.memoryStart,
       memoryEnd: result.memoryEnd,

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { star } from '../geometry/insignia.ts';
 import { SIGN_TEXT } from '../../content/signs.ts';
-import { at, cycleOf, glassCase, HIDDEN, Kit, M, P, paint, Pattern, puffs, putIf, putLocal, rivets, rod, smooth, spokedWheel, V, windUp, type UnitDef, type UnitState } from './common.ts';
+import { at, cycleOf, dial, glassCase, HIDDEN, Kit, M, needle, P, paint, Pattern, pressure, puffs, putIf, putLocal, rivets, rod, smooth, spokedWheel, V, windUp, type UnitDef, type UnitState } from './common.ts';
 import { CART_STOPS, MICROWAVE_DOOR_OPENS, PAN_LID_LANDS } from './entrances.ts';
 
 const LABEL = { color: '#fff4dc', gloss: 0.12, pattern: Pattern.Paper, outline: 0.4, fixedColor: true };
@@ -23,16 +23,35 @@ function panShell(): THREE.BufferGeometry {
   kit.add(P.lathe([[0.71, 0.62], [0.65, 0.57], [0.62, 0.14], [0, 0.11]], 36, 0.03, 2), { ...M.darkIron, gloss: 0.35, metal: 0.3, outline: 0, ao: (p) => 0.45 + 0.55 * smooth(0.1, 0.55, p.y) });
   kit.add(P.torus(0.725, 0.022, 7, 38), { ...M.steel, outline: 0, matrix: at(0, 0.6, 0, [Math.PI / 2, 0, 0]) });
   kit.add(P.torus(0.67, 0.018, 6, 36), { ...M.brass, outline: 0, matrix: at(0, 0.11, 0, [Math.PI / 2, 0, 0]) });
-  puffs(kit, 0, 0.2, 0, 0.42, 0.42, 6, 0.105, 3);
+  // A transfer print of red flowers and mint leaves fired into the enamel.
+  // Leave a bare central panel for the cook's prize rosette.
+  const floret = star(6, 0.58);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      const a = (0.48 + i * 0.59) * side;
+      const size = i % 2 ? 0.057 : 0.086;
+      const place = at(0.691 * Math.sin(a), 0.323, 0.691 * Math.cos(a), [0, a, 0]);
+      kit.add(floret, { ...(i % 2 ? M.teal : M.red), outline: 0, matrix: place.clone().multiply(at(0, 0, 0, [0, 0, i], size)) });
+      kit.add(P.sphere(0.024, 6, 4), { ...M.butter, outline: 0, matrix: place.clone().multiply(at(0, 0, size * 0.28)) });
+      for (const s of [-1, 1]) {
+        kit.add(P.sphere(0.024, 6, 4), { ...M.teal, outline: 0,
+          matrix: place.clone().multiply(at(s * 0.096, -0.043, -0.009, [0, 0, -s * 0.68], [1, 2.1, 0.4])) });
+      }
+    }
+  }
+  kit.add(P.torus(0.68, 0.009, 5, 36), { ...M.deepRed, outline: 0, matrix: at(0, 0.166, 0, [Math.PI / 2, 0, 0]) });
   // A rolled band, a spout-side loop and a warm contrast stripe seen above the burner.
   kit.add(P.torus(0.7, 0.017, 6, 36), { ...M.deepRed, outline: 0, matrix: at(0, 0.488, 0, [Math.PI / 2, 0, 0]) });
   kit.add(P.tube([V(-0.64, 0.36, 0.16), V(-0.86, 0.38, 0.17), V(-0.89, 0.38, 0), V(-0.86, 0.38, -0.17), V(-0.64, 0.36, -0.16)], 0.033, 16, 7), M.copper);
   // Riveted bracket, brass ferrule, bakelite heat-guard ring, and wooden grip with hanging hole.
   kit.add(P.box(0.2, 0.2, 0.17, 0.04, 2), { ...M.steel, matrix: at(0.75, 0.44, 0, [0, 0, -0.14]) });
   rivets(kit, V(0.72, 0.5, 0.09), V(0.72, 0.38, 0.09), 2, 0.024);
-  kit.add(P.puck(0.075, 0.062, 0.18, 12, 0.01), { ...M.brass, matrix: at(0.86, 0.45, 0, [0, 0, -Math.PI / 2 - 0.14]) });
-  kit.add(P.puck(0.076, 0.072, 0.045, 12, 0.01), { color: '#3b2118', gloss: 0.72, coat: 0.35, fixedColor: true, matrix: at(1.01, 0.47, 0, [0, 0, -Math.PI / 2 - 0.14]) });
-  kit.add(P.capsule(0.066, 0.68, 4, 10), { ...M.wood, matrix: at(1.36, 0.525, 0, [0, 0, -Math.PI / 2 - 0.14]) });
+  const tilt: [number, number, number] = [0, 0, -Math.PI / 2 + 0.14];
+  kit.add(P.puck(0.075, 0.062, 0.185, 12, 0.01), { ...M.brass, matrix: at(0.83, 0.45, 0, tilt) });
+  kit.add(P.puck(0.084, 0.088, 0.064, 12, 0.01), { color: '#3b2118', gloss: 0.72, coat: 0.35, fixedColor: true, matrix: at(0.984, 0.472, 0, tilt) });
+  kit.add(P.lathe([[0, 0], [0.08, 0], [0.071, 0.15], [0.075, 0.5], [0.09, 0.62], [0.081, 0.675], [0, 0.702]], 12, 0.013, 2),
+    { ...M.wood, gloss: 0.52, matrix: at(1.04, 0.48, 0, tilt) });
+  for (const x of [1.08, 1.635]) kit.add(P.puck(0.088, 0.088, 0.022, 12, 0.007), { ...M.brass, outline: 0, matrix: at(x, 0.48 + (x - 1.04) * 0.141, 0, tilt) });
   kit.add(P.torus(0.04, 0.012, 6, 14), { ...M.brass, outline: 0, detail: 1, matrix: at(1.74, 0.58, 0) });
   // Sculpted flared pouring spout on the far (-X) rim.
   kit.add(P.lathe([[0, 0], [0.11, 0], [0.08, 0.14], [0, 0.14]], 10, 0.015, 1), { ...M.steel, outline: 0.3, matrix: at(-0.71, 0.57, 0, [0, 0, Math.PI / 2 + 0.32], [1, 1, 1.35]) });
@@ -43,12 +62,20 @@ function panShell(): THREE.BufferGeometry {
   return kit.build();
 }
 
+function panBatch(): THREE.BufferGeometry {
+  const kit = new Kit();
+  puffs(kit, 0, 0, 0, 0.44, 0.44, 11, 0.115, 3);
+  return kit.build();
+}
+
 function panLid(): THREE.BufferGeometry {
   const kit = new Kit();
   kit.add(P.lathe([[0.69, 0.005], [0.56, 0.06], [0.3, 0.14], [0, 0.17]], 32, 0.02, 2), { ...M.glassWarm, lens: 0.25, thickness: 0.05 });
   kit.add(P.torus(0.7, 0.026, 7, 36), { ...M.steel, matrix: at(0, 0, 0, [Math.PI / 2, 0, 0]) });
   kit.add(P.puck(0.1, 0.07, 0.05, 14, 0.01), { ...M.brass, matrix: at(0, 0.165, 0) });
-  kit.add(P.sphere(0.09, 12, 9), { ...M.darkWood, gloss: 0.5, matrix: at(0, 0.28, 0, [0, 0, 0], [1, 0.85, 1]) });
+  kit.add(P.puck(0.1, 0.146, 0.072, 16, 0.02), { ...M.deepRed, matrix: at(0, 0.201, 0) });
+  kit.add(P.sphere(0.14, 14, 8), { ...M.red, matrix: at(0, 0.28, 0, [0, 0, 0], [1, 0.41, 1]) });
+  kit.add(star(5, 0.51), { ...M.cream, outline: 0, matrix: at(0, 0.33, 0, [-Math.PI / 2, 0, 0], 0.084) });
   kit.add(P.torus(0.03, 0.009, 5, 10), { ...M.steel, outline: 0, detail: 2, matrix: at(0.38, 0.115, 0, [Math.PI / 2 - 0.3, 0, 0]) });
   return kit.build();
 }
@@ -67,7 +94,7 @@ const HINGE: [number, number, number] = [-1.0, 0.68, 0.565];
 
 function microwaveBody(): THREE.BufferGeometry {
   const kit = new Kit();
-  const shell = paint(M.teal, { color: '#5cc6ad' });
+  const shell = paint(M.teal, { color: '#ffffff', fixedColor: false });
   // An insulated rim and a rack for the roller ring inside the cavity.
   for (const y of [0.19, 1.16]) {
     kit.add(P.box(1.468, 0.048, 0.052, 0.019, 1), { ...M.chrome, matrix: at(-0.25, y, 0.532) });
@@ -98,13 +125,17 @@ function microwaveBody(): THREE.BufferGeometry {
   kit.add(P.box(0.46, 1.05, 0.022, 0.016, 1), { ...M.chrome, outline: 0.25, matrix: at(0.77, 0.68, 0.562) });
   kit.add(P.slab(0.43, 1.0, 0.03), { color: '#2f2c38', gloss: 0.5, outline: 0, fixedColor: true, matrix: at(0.77, 0.68, 0.568) });
   kit.add(P.slab(0.34, 0.15, 0.012), { color: '#6fe6b6', emissive: 0.95, outline: 0, fixedColor: true, matrix: at(0.77, 1.05, 0.586) });
-  kit.add(P.puck(0.11, 0.1, 0.05, 18, 0.012), { ...M.chrome, pattern: Pattern.Knurl, matrix: at(0.77, 0.8, 0.585, [Math.PI / 2, 0, 0]) });
+  dial(kit, at(0.77, 0.797, 0.627, [0, 0, 0], 0.15), paint(M.chrome, { pattern: Pattern.Knurl }));
   // Perforated side vent grille + recipe note taped on top.
   kit.add(P.slab(0.012, 0.5, 0.62), { color: '#9aa0a8', gloss: 0.3, metal: 0.5, pattern: Pattern.Perforated + 0.55, outline: 0, fixedColor: true, detail: 1, matrix: at(1.061, 0.82, -0.12) });
   kit.add(P.slab(0.02, 0.56, 0.68), { ...M.chrome, outline: 0, detail: 1, matrix: at(1.049, 0.82, -0.12) });
   kit.add(P.slab(0.32, 0.006, 0.22), { ...LABEL, detail: 1, matrix: at(-0.62, 1.292, 0.28, [0, 0.22, 0]) });
   kit.add(P.slab(0.12, 0.008, 0.05), { color: '#f3e7b0', gloss: 0.5, outline: 0, fixedColor: true, detail: 2, matrix: at(-0.62, 1.295, 0.18, [0, 0.22, 0]) });
-  kit.add(P.slab(0.018, 0.09, 0.012), { ...M.red, outline: 0, matrix: at(0.77, 0.84, 0.64) });
+  for (let i = 0; i < 3; i++) {
+    kit.add(P.slab(0.14 - 0.025 * i, 0.002, 0.012), { ...M.navy, outline: 0,
+      matrix: at(-0.665 + i * 0.01, 1.296, 0.258 + i * 0.04, [0, 0.22, 0]) });
+  }
+  kit.add(star(5, 0.53), { ...M.red, outline: 0, matrix: at(-0.526, 1.297, 0.268, [-Math.PI / 2, 0, 0.19], 0.045) });
   // Raised micro-beveled 3x3 tactile keypad array with door-release bar beneath.
   for (let row = 0; row < 3; row += 1) {
     for (let column = 0; column < 3; column += 1) {
@@ -126,7 +157,18 @@ function microwaveDoor(): THREE.BufferGeometry {
   }
   for (const x of [0.04, 1.46]) kit.add(P.box(0.09, 1.08, 0.07, 0.03, 2), { ...frame, matrix: at(x, 0, 0) });
   kit.add(P.slab(1.32, 0.92, 0.012), { ...M.glassWarm, matrix: at(0.75, 0, 0.005) });
+  for (const s of [-1, 1]) {
+    kit.add(P.slab(1.27, 0.032, 0.015), { ...M.navy, outline: 0, matrix: at(0.75, s * 0.429, 0.013) });
+    kit.add(P.slab(0.032, 0.89, 0.015), { ...M.navy, outline: 0, matrix: at(0.75 + s * 0.652, 0, 0.013) });
+    kit.add(P.slab(1.37, 0.026, 0.018), { ...M.butter, outline: 0, matrix: at(0.75, s * 0.47, 0.038) });
+  }
+  for (let i = 0; i < 9; ++i) {
+    const x = 0.2 + 0.13 * i;
+    kit.add(P.slab(0.058, 0.064, 0.01), { ...M.cream, outline: 0, matrix: at(x, -0.364, 0.024) });
+    kit.add(P.slab(0.058, 0.064, 0.01), { ...M.cream, outline: 0, matrix: at(x + 0.056, -0.301, 0.024) });
+  }
   kit.add(P.capsule(0.032, 0.62, 3, 8), { ...M.chrome, matrix: at(1.36, 0, 0.105) });
+  kit.add(P.capsule(0.039, 0.39, 2, 8), { ...M.red, matrix: at(1.36, 0, 0.105) });
   for (const y of [-0.27, 0.27]) kit.add(P.box(0.08, 0.055, 0.1, 0.014, 1), { ...M.chrome, outline: 0.2, matrix: at(1.36, y, 0.06) });
   return kit.build();
 }
@@ -141,7 +183,16 @@ function microwaveTray(): THREE.BufferGeometry {
     kit.add(P.puck(0.022, 0.022, 0.016, 8, 0.004), { ...M.cream, outline: 0, detail: 1, matrix: at(Math.cos(a) * 0.26, -0.375, Math.sin(a) * 0.26, [Math.PI / 2, a, 0]) });
   }
   kit.add(P.puck(0.46, 0.46, 0.022, 26, 0.008), { color: '#d9ecf2', gloss: 1, coat: 0.6, outline: 0, fixedColor: true, matrix: at(0, -0.35, 0) });
-  // Swollen crinkled microwave popcorn bag with crimped gusset end folds.
+  return kit.build();
+}
+
+function microwaveBag(): THREE.BufferGeometry {
+  const kit = new Kit();
+  // Separate paper seams and two printed stars. Only the bag swells on the glass.
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 6; i++) kit.add(P.slab(0.018, 0.038, 0.024), { ...M.deepRed, outline: 0, matrix: at(0.345 * side, -0.168, -0.17 + i * 0.066) });
+    kit.add(star(5, 0.54), { ...M.red, outline: 0, matrix: at(0, -0.165, side * 0.231, [0, side > 0 ? 0 : Math.PI, 0], 0.105) });
+  }
   const print = new THREE.Color('#d62f38');
   kit.add(P.box(0.62, 0.3, 0.46, 0.14, 3), { color: '#fff2d8', gloss: 0.2, emissive: 0.18, pattern: Pattern.Paper, outline: 0.35, fixedColor: true, matrix: at(0, -0.17, 0), colorFn: (p, _n, out) => { if (Math.abs(p.x) > 0.19) out.copy(print); } });
   // Pinched paper end-seal crimps on both sides of the pillowy bag.
@@ -204,7 +255,21 @@ function cartBody(): THREE.BufferGeometry {
   for (const x of [-1.1, 1.1]) kit.add(P.sphere(0.075, 10, 8), { ...M.brass, matrix: at(x, 2.59, 0) });
   // Big spoked wheels on an axle, caster, and push bar with brass mounting flanges.
   rod(kit, V(-0.32, 0.42, -0.62), V(-0.32, 0.42, 0.62), 0.025, M.iron);
-  for (const side of [-1, 1]) spokedWheel(kit, -0.32, 0.42, side * 0.6, 0.38, M.butter, 10);
+  // Service counter and a row of nested striped paper cups.
+  kit.add(P.box(1.59, 0.055, 0.31, 0.016, 1), { ...M.darkWood, matrix: at(0, 1.205, 0.65) });
+  kit.add(P.slab(1.59, 0.021, 0.017), { ...M.brass, outline: 0, matrix: at(0, 1.21, 0.81) });
+  for (const x of [-0.62, 0.62]) rod(kit, V(x, 1, 0.47), V(x, 1.19, 0.77), 0.022, M.brass, 6);
+  for (let i = 0; i < 2; i++) {
+    const x = -0.64 + i * 0.245;
+    const color = i ? M.red : M.teal;
+    kit.add(P.lathe([[0, 0], [0.073, 0], [0.104, 0.2], [0.089, 0.2], [0.06, 0.02]], 12, 0.009, 1),
+      { ...color, matrix: at(x, 1.236, 0.655) });
+    for (let j = 0; j < 2 + i * 2; j++) kit.add(P.torus(0.098, 0.013, 4, 12), {
+      ...M.canvasCream, outline: 0, matrix: at(x, 1.43 + j * 0.023, 0.655, [Math.PI / 2, 0, 0]),
+    });
+    kit.add(star(5, 0.42), { ...M.cream, outline: 0, matrix: at(x, 1.34, 0.745, [-0.15, 0, 0], 0.062) });
+  }
+  rod(kit, V(-0.72, 1.22, 0.74), V(-0.81, 1.902, 0.75), 0.012, M.wood, 6);
   kit.add(P.box(0.06, 0.3, 0.06, 0.02, 1), { ...M.iron, matrix: at(0.62, 0.26, 0) });
   kit.add(P.sphere(0.1, 10, 8), { ...M.rubber, matrix: at(0.62, 0.1, 0) });
   for (const z of [-0.38, 0.38]) kit.add(P.puck(0.055, 0.048, 0.04, 10, 0.008), { ...M.brass, outline: 0, matrix: at(0.81, 1.06, z, [0, 0, -Math.PI / 2]) });
@@ -216,6 +281,31 @@ function cartBody(): THREE.BufferGeometry {
   kit.add(P.slab(0.3, 0.19, 0.006), { ...LABEL, detail: 1, matrix: at(0.48, 1.42, 0.42, [-0.25, 0, 0]) });
   for (let row = 0; row < 2; row += 1) kit.add(P.slab(0.2, 0.012, 0.004), { ...M.red, outline: 0, detail: 2, matrix: at(0.48, 1.46 - row * 0.06, 0.427, [-0.25, 0, 0]) });
   kit.add(P.slab(0.34, 0.03, 0.56), { ...M.steel, pattern: Pattern.Tread + 0.3, matrix: at(0.96, 0.36, 0) });
+  return kit.build();
+}
+
+function cartAxle(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (const side of [-1, 1]) {
+    spokedWheel(kit, 0, 0, side * 0.6, 0.38, M.butter, 9);
+    kit.add(P.torus(0.299, 0.015, 5, 28), { ...M.deepRed, matrix: at(0, 0, side * 0.61) });
+    kit.add(star(6, 0.7), { ...M.red, matrix: at(0, 0, side * 0.644, [0, 0, 0], 0.093) });
+    kit.add(P.sphere(0.033, 7, 4), { ...M.chrome, matrix: at(0, 0, side * 0.665) });
+  }
+  return kit.build();
+}
+
+/** Folded paper vanes at the serving hatch, spun by the hot-air puff. */
+function pinwheel(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (const [i, paint] of [M.canvasRed, M.teal, M.butter, M.canvasCream].entries()) {
+    const turn = at(0, 0, 0, [0, 0, i * Math.PI / 2]);
+    kit.add(P.prism(0.008, 0.211, 0.151), { ...paint, outline: 0.26,
+      matrix: turn.clone().multiply(at(-0.083, 0.199, -0.013, [0.08, Math.PI / 2 - 0.24, Math.PI + 0.29])) });
+    kit.add(P.slab(0.083, 0.206, 0.012), { ...paint, outline: 0,
+      matrix: turn.clone().multiply(at(0.009, 0.098, 0.012, [-0.31, 0.35, 0.29])) });
+  }
+  kit.add(P.sphere(0.049, 9, 6), { ...M.brass, matrix: at(0, 0, 0.04) });
   return kit.build();
 }
 
@@ -247,6 +337,9 @@ function cartTrim(): THREE.BufferGeometry {
 
 // Old drum cannon ----------------------------------------------------------------
 
+export const CANNON_DIAL = [-0.369, 0.79, 0.648] as const;
+export const CANNON_DIAL_SIZE = 0.202;
+
 export function cannonFrame(): THREE.BufferGeometry {
   const kit = new Kit();
   // A skid of heavy planks with iron straps.
@@ -277,6 +370,29 @@ export function cannonFrame(): THREE.BufferGeometry {
   kit.add(P.slab(0.5, 0.02, 0.28), { ...M.steel, pattern: Pattern.Tread + 0.3, matrix: at(-0.62, 0.145, 0.36) });
   kit.add(P.slab(0.28, 0.006, 0.2), { ...LABEL, detail: 1, matrix: at(0.66, 0.138, 0.2, [0, 0.15, 0]) });
   for (const [x, z] of [[0.54, 0.12], [0.78, 0.3]] as const) kit.add(P.sphere(0.012, 5, 4), { ...M.steel, outline: 0, detail: 2, matrix: at(x, 0.142, z) });
+  // A stationary boiler gauge, readable even when the barrel spins at full pressure.
+  kit.add(P.tube([V(-0.38, 0.23, 0.29), V(-0.58, 0.29, 0.51), V(-0.59, 0.5, 0.596), V(-0.37, 0.61, 0.605)], 0.021, 12, 6), M.copper);
+  dial(kit, at(...CANNON_DIAL, [0, 0, 0], CANNON_DIAL_SIZE));
+  for (const side of [-1, 1]) {
+    for (const s of [-1, 1]) {
+      kit.add(P.box(0.256, 0.105, 0.136, 0.022, 1), { ...M.red, matrix: at(side * 0.682, 0.195, s * 0.541) });
+      for (const x of [-0.09, 0.09]) kit.add(P.sphere(0.022, 6, 4), { ...M.brass, outline: 0, matrix: at(side * 0.682 + x, 0.2, s * 0.61) });
+    }
+  }
+  return kit.build();
+}
+
+/** Three scallops of orange flame around the glowing yellow heart of the brazier. */
+export function brazier(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (const i of [-1, 0, 1]) {
+    for (const side of [-1, 1]) {
+      kit.add(P.lathe([[0, 0], [0.109, 0.012], [0.098, 0.12], [0.048, 0.21], [0, 0.32]], 7, 0.035, 2), {
+        ...M.coal, matrix: at(i * 0.208, 0, side * 0.121, [side * -0.18, 0, i * 0.27], [1, i ? 0.72 : 1, 1]),
+      });
+      kit.add(P.sphere(0.063, 6, 5), { ...M.glow, matrix: at(i * 0.208, 0.065, side * 0.193, [0, 0, -i * 0.33], [1, 1.43, 1]) });
+    }
+  }
   return kit.build();
 }
 
@@ -284,7 +400,12 @@ export function cannonFrame(): THREE.BufferGeometry {
 export function cannonDrum(): THREE.BufferGeometry {
   const kit = new Kit();
   const toX: [number, number, number] = [0, 0, -Math.PI / 2];
-  kit.add(P.lathe([[0, -1.08], [0.2, -1.08], [0.42, -0.86], [0.5, -0.45], [0.5, 0.45], [0.42, 0.86], [0.28, 1.04], [0.24, 1.08], [0, 1.08]], 28, 0.08, 3), { ...M.darkIron, gloss: 0.72, metal: 0.82, matrix: at(0, 0, 0, toX) });
+  kit.add(P.lathe([[0, -1.08], [0.2, -1.08], [0.42, -0.86], [0.5, -0.45], [0.5, 0.45], [0.42, 0.86], [0.28, 1.04], [0.24, 1.08], [0, 1.08]], 28, 0.08, 3), { ...M.darkIron, color: '#423f58', pattern: Pattern.Brushed, gloss: 0.63, metal: 0.68, matrix: at(0, 0, 0, toX) });
+  for (let i = 0; i < 10; i++) {
+    const angle = i * 0.2 * Math.PI;
+    kit.add(star(5, 0.5), { ...M.brass, outline: 0, matrix: at(0, 0, 0, [angle, 0, 0])
+      .multiply(at(0.415, 0, 0.498, [0, 0.04, -Math.PI / 2], 0.091)) });
+  }
   for (const x of [-0.72, -0.25, 0.25, 0.72]) kit.add(P.torus(x * x > 0.4 ? 0.462 : 0.507, 0.03, 6, 28), { ...M.steel, outline: 0.4, matrix: at(x, 0, 0, [0, Math.PI / 2, 0]) });
   for (let ring = 0; ring < 2; ring += 1) {
     for (let i = 0; i < 10; i += 1) {
@@ -372,11 +493,13 @@ function arrivingLid(st: UnitState): { y: number; rx: number; rz: number } {
 
 export const HOME_MACHINES: Record<'pan' | 'microwave' | 'cart' | 'cannon', UnitDef> = {
   pan: {
-    parts: [panShell, panLid, panRegulator],
+    parts: [panShell, panLid, panBatch, panRegulator],
+    shadowParts: 2,
     inkParts: 2,
     interval: [2.2, 4.2],
     tints: ['#fff0d2', '#ffc94f', '#8fe0c8', '#8cc4ff', '#ffa9a0', '#f2e7ff', '#ffd9a3', '#b8ecd9', '#c3dcff', '#ffc6bd'],
     muzzle: [0, 0.72, 0],
+    release: [{ after: 0.066, at: [-0.38, 0.78, 0.18] }],
     badge: { at: [0, 0.34, 0.715], size: 0.24 },
     pose(st, time, index, tier, base, put) {
       put(0, base);
@@ -386,47 +509,59 @@ export const HOME_MACHINES: Record<'pan' | 'microwave' | 'cart' | 'cannon', Unit
       const lift = arc * (st.lidSpin !== 0 ? 1.15 : 0.16);
       const landing = arrivingLid(st);
       const lid = putLocal(base, put, 1, 0, 0.64 + Math.abs(chatter) + lift + landing.y, 0, arc * 0.32 + chatter * 2 + landing.rx, time * 0.1 + index, st.lidSpin * arc * 0.3 - chatter + landing.rz);
-      if (tier >= 1) putLocal(lid, put, 2, 0.38, 0.11, 0, 0, st.spin * 2, chatter * 6);
-      else put(2, HIDDEN);
+      if (tier >= 1) putLocal(lid, put, 3, 0.38, 0.11, 0, 0, st.spin * 2, chatter * 6);
+      else put(3, HIDDEN);
+      const swell = smooth(0.2, 1, cycleOf(st));
+      putLocal(base, put, 2, 0, 0.245 + swell * 0.134 + Math.min(0.46, lift) * 0.7, 0, chatter, st.spin * 0.31, 0, 0.94, 0.84 + swell * 0.19, 0.94);
     },
     fire(st, host, x, y, z, s) {
       const gag = host.rng.next() < 0.3;
       st.kick = gag ? 1 : 0.36;
       st.lidSpin = gag ? host.rng.range(4, 7) * host.rng.sign() : 0;
       host.smoke(x, y + 0.1 * s, z, 0.3 * s);
-      if (gag) host.sound('work-pan');
+      if (gag) host.sound('work-pan', x, y, z);
     },
   },
   microwave: {
-    parts: [microwaveBody, microwaveDoor, microwaveTray, microwaveTrim],
+    parts: [microwaveBody, microwaveDoor, microwaveTray, microwaveBag, needle, microwaveTrim],
+    tints: ['#5cc6ad', '#fb6958', '#99bddc', '#f6bc40', '#eed9ba'],
     shadowParts: 2,
     interval: [1.8, 3],
     muzzle: [-0.2, 0.75, 1.15],
+    release: [{ after: 0.154, at: [-0.25, 0.62, 0.85] }],
     badge: { at: [0.77, 0.22, 0.6], size: 0.2 },
     signs: [{ text: SIGN_TEXT.microwave, style: { background: '#1c3d35', color: '#7ff0c2', glow: 1, aspect: 2.1 }, width: 0.3, height: 0.13, matrix: at(0.77, 1.05, 0.595) }],
     pose(st, _time, _index, tier, base, put) {
       put(0, base);
       // Snaps open at the bell, then eases shut before the next batch.
-      let open = st.kick < 0 ? 0 : Math.min(1, st.kick * 1.8);
+      let open = smooth(0, 0.45, st.kick) * smooth(0, 0.17, 1 - st.kick);
       // Fresh out of the box, the door gets one proud swing.
       if (st.enter < 1 && st.age > MICROWAVE_DOOR_OPENS) open = Math.max(open, Math.sin(Math.min(1, (st.age - MICROWAVE_DOOR_OPENS) / 0.46) * Math.PI) ** 0.7 * 0.95);
       putLocal(base, put, 1, HINGE[0], HINGE[1], HINGE[2], 0, -open * open * 1.55, 0);
-      const swell = 0.72 + cycleOf(st) * 0.5 + Math.sin(st.spin * 7) * windUp(st) * 0.03;
-      putLocal(base, put, 2, -0.25, 0.53, 0, 0, st.spin * 1.2, 0, swell, swell, swell);
-      putIf(put, 3, tier >= 1, base);
+      const ready = smooth(0.22, 1, cycleOf(st));
+      const swell = 0.64 + ready * 0.88 + Math.sin(st.spin * 7) * windUp(st) * 0.06;
+      const slide = smooth(0.76, 1, open) * smooth(0.09, 0.33, 1 - st.kick) * 0.41;
+      putLocal(base, put, 2, -0.25, 0.56, slide, 0, st.spin * 1.2);
+      // The lower seam stays on the platter. After the bell, the tray slides forward.
+      putLocal(base, put, 3, -0.25, 0.232 + 0.32 * swell + 0.12 * st.shake * open, slide, 0, st.spin * 1.2,
+        0.095 * st.shake, 0.91 + 0.22 * ready, swell, 1 + 0.22 * ready);
+      putLocal(base, put, 4, 0.77, 0.797, 0.627, 0, 0, pressure(st), 0.15);
+      putIf(put, 5, tier >= 1, base);
     },
     fire(st, host, x, y, z, s) {
       st.kick = 1;
       host.flash(x, y, z, 0.5 * s);
-      host.sound('ding');
+      host.sound('ding', x, y, z);
     },
   },
   cart: {
-    parts: [cartBody, cartKettle, cartTrim],
-    shadowParts: 1,
+    parts: [cartBody, cartAxle, cartKettle, pinwheel, cartTrim],
+    shadowParts: 2,
+    inkParts: 2,
     interval: [1.4, 2.5],
-    muzzle: [0, 2.05, 0.5],
-    badge: { at: [0.63, 0.84, 0.505], size: 0.26 },
+    muzzle: [0, 1.7, 0.72],
+    release: [{ after: 0.083, at: [0.18, 1.52, 0.73] }],
+    badge: { at: [0.63, 0.84, 0.505], size: 0.235 },
     signs: [{ text: SIGN_TEXT.popcorn, style: { background: '#ffc63f', color: '#8f1f26', border: '#8f1f26', aspect: 2.8 }, width: 0.84, height: 0.3, matrix: at(0, 0.84, 0.494) }],
     pose(st, _time, _index, tier, base, put) {
       put(0, base);
@@ -434,34 +569,39 @@ export const HOME_MACHINES: Record<'pan' | 'microwave' | 'cart' | 'cannon', Unit
       let tip = windUp(st) * -0.32 + st.kick * st.kick * 2.1;
       // On the move the kettle trails behind, then swings when the cart stops.
       if (st.enter < 1) tip += st.age < CART_STOPS ? -0.35 : 0.9 * Math.exp(-(st.age - CART_STOPS) * 3) * Math.sin((st.age - CART_STOPS) * 11);
-      putLocal(base, put, 1, 0, 1.86, 0, tip, 0, Math.sin(st.spin) * 0.03);
-      putIf(put, 2, tier >= 1, base);
+      putLocal(base, put, 1, -0.32, 0.42, 0, 0, 0, -st.enterX / 0.407);
+      putLocal(base, put, 2, 0, 1.86, 0, tip, 0, Math.sin(st.spin) * 0.03);
+      putLocal(base, put, 3, -0.81, 1.902, 0.778, 0, 0, st.spin * 0.66 + st.enterX * 2.5 - Math.PI * 2 * st.kick ** 3);
+      putIf(put, 4, tier >= 1, base);
     },
-    fire(st, host) {
+    fire(st, host, x, y, z) {
       st.kick = 1;
-      if (host.rng.next() < 0.3) host.sound('work-cart');
+      if (host.rng.next() < 0.3) host.sound('work-cart', x, y, z);
     },
   },
   cannon: {
-    parts: [cannonFrame, cannonDrum, cannonCrank, cannonTrim],
+    parts: [cannonFrame, cannonDrum, cannonCrank, needle, brazier, cannonTrim],
     shadowParts: 2,
     inkParts: 2,
     interval: [3.4, 5.6],
     muzzle: [1.36, 1.72, 0],
-    badge: { at: [0, 0.3, 0.345], size: 0.2 },
+    badge: { at: [0, 0.3, 0.38], size: 0.21 },
     pose(st, _time, _index, tier, base, put) {
       put(0, base);
       const recoil = Math.max(0, st.shake) * 0.22 - windUp(st, 0.8) * 0.03;
       // The landing sets the drum spinning.
       putLocal(base, put, 1, -recoil, 1.42, 0, st.spin * 3 + (1 - st.enter) * 14, 0, 0.26);
       putLocal(base, put, 2, 0, 1.38, 0.68, 0, 0, -st.spin * 2.4);
-      put(3, tier >= 1 ? base : HIDDEN);
+      putLocal(base, put, 3, ...CANNON_DIAL, 0, 0, pressure(st), CANNON_DIAL_SIZE);
+      const heat = 0.51 + cycleOf(st) * 0.68 + Math.sin(st.spin * 7) * 0.127;
+      putLocal(base, put, 4, 0, 0.43, 0, 0, 0, Math.cos(st.spin * 5) * 0.108, 1, heat, 1);
+      put(5, tier >= 1 ? base : HIDDEN);
     },
     fire(st, host, x, y, z, s) {
       st.shake = 1;
       host.flash(x, y, z, 1.1 * s);
       host.smoke(x, y, z, 0.9 * s);
-      host.onCannonFired();
+      host.onCannonFired(x, y, z);
     },
   },
 };

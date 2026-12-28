@@ -1,7 +1,6 @@
 import { Game } from './game.ts';
 import { claimSave } from './platform/storage.ts';
 import type { QualityTier } from './render/core/quality.ts';
-import { needsHandheldNotice, showHandheldNotice } from './ui/handheld.ts';
 
 /** How long to wait for the browser to give the graphics context back before reloading anyway. */
 const CONTEXT_RESTORE_WAIT_MS = 4000;
@@ -69,7 +68,7 @@ async function boot(): Promise<void> {
   if (release) window.addEventListener('pagehide', release, { once: true });
   performance.mark('boot:renderer');
   bootProgress(0.5, '把玉米倒进锅里…');
-  window.addEventListener('resize', () => game.stage.resize());
+  window.addEventListener('resize', () => game.resize());
   // Every GPU resource here is generated, so a clean reload is the reliable way back.
   canvas.addEventListener('webglcontextlost', (event) => {
     event.preventDefault();
@@ -78,7 +77,7 @@ async function boot(): Promise<void> {
     setTimeout(() => location.reload(), CONTEXT_RESTORE_WAIT_MS);
   });
   canvas.addEventListener('webglcontextrestored', () => location.reload());
-  await game.init();
+  const outcome = await game.init();
   bootProgress(0.85, '摆好设备…');
   if (__QA__) {
     const { installDebug } = await import('./debug/index.ts');
@@ -86,15 +85,14 @@ async function boot(): Promise<void> {
   }
   // Automated sessions go straight into play.
   const skipTitle = __QA__ && (capture || params.has('play')) && !params.has('title');
-  if (skipTitle) game.startImmediately();
+  if (skipTitle) game.startImmediately(outcome);
   game.start();
   // The title goes up under the loading screen, which then fades to reveal it.
-  const title = skipTitle ? null : game.showTitle();
+  const title = skipTitle ? null : game.showTitle(outcome);
   bootProgress(1);
   await nextFrame();
   performance.mark('boot:first-frame');
   finishBoot(skipTitle);
-  if (!skipTitle && needsHandheldNotice()) await showHandheldNotice(uiRoot);
   if (title) await title;
 }
 

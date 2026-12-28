@@ -66,4 +66,14 @@ export const NEW_POT = {
   bonusPerRun: 0.25,
 } as const;
 
-export const POT_SKINS: readonly string[] = ['经典红', '薄荷绿', '黄油黄', '天空蓝', '午夜黑', '月光银'];
+/** The index is saved. The credits tray and the 3D stove use the same enamel. */
+export const POT_SKINS = [
+  { name: '经典红', color: '#cf2f38' },
+  { name: '薄荷绿', color: '#3fae94' },
+  { name: '黄油黄', color: '#f0b02c' },
+  { name: '天空蓝', color: '#4c8be0' },
+  { name: '午夜黑', color: '#2d2c3a' },
+  { name: '月光银', color: '#c3cdd8' },
+] as const;
+
+export const newestSkin = (runs: number): number => Math.min(runs + 1, POT_SKINS.length - 1);

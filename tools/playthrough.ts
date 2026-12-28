@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { argValue, startHarness } from './lib/harness.ts';
+import { argValue, hasFlag, startHarness } from './lib/harness.ts';
 import { qa } from './shot-presets.ts';
 
 /**
@@ -41,15 +41,18 @@ try {
   };
 
   while (simulated < minutes * 60) {
-    const status = await qa(page, (api, seconds: number) => api.runBot(seconds), CHUNK_SECONDS);
-    simulated += CHUNK_SECONDS;
+    const status = await qa(page, (api, seconds: number) => api.runBot(seconds), Math.min(CHUNK_SECONDS, minutes * 60 - simulated));
+    simulated = Math.round((simulated + status.advanced) * 10) / 10;
     maxDraws = Math.max(maxDraws, status.maxDrawCalls);
     maxTriangles = Math.max(maxTriangles, status.maxTriangles);
     if (status.stage !== lastStage) {
       lastStage = status.stage;
       stageTimes.push({ stage: status.stage, minutes: Number((simulated / 60).toFixed(1)), draws: status.maxDrawCalls });
       console.log(`stage ${status.stage} reached at ${(simulated / 60).toFixed(1)} min`);
-      await qa(page, (api, s: number) => api.runBot(s), 4);
+      if (!status.ended) {
+        const landing = await qa(page, (api, s: number) => api.runBot(s), Math.min(4, minutes * 60 - simulated));
+        simulated = Math.round((simulated + landing.advanced) * 10) / 10;
+      }
       await shoot(`stage-${status.stage}`);
     }
     if (simulated / 60 >= nextShot) {
@@ -81,7 +84,7 @@ try {
   };
   console.log(JSON.stringify(report, null, 2));
   writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2));
-  if (errors.length > 0 || maxDraws > 150 || (final.ended && !creditsShown)) exitCode = 1;
+  if (errors.length > 0 || maxDraws > 150 || ((final.ended || hasFlag('to-credits')) && !creditsShown)) exitCode = 1;
 } finally {
   await harness.close();
 }

@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { Postbird } from './postbird.ts';
+import { driveAngle, tangentYaw } from './traffic.ts';
+import { fountainTrim, waterDance } from './square.ts';
+import { boatingLake, flotilla, inPark } from './pond.ts';
+import { crossings, garden } from './neighbourhood.ts';
+import { belfry, carillon, FAIR, fairPavilion, fairRide } from './fair.ts';
 import { SIGN_TEXT } from '../../content/signs.ts';
 import { Spring } from '../../motion/ease.ts';
 import { ringPath } from './paths.ts';
@@ -13,8 +19,8 @@ import { blendSky, skyMaterial, skyUniforms, type SkyLook } from '../materials/s
 import { toyMaterials } from '../materials/toy.ts';
 import type { SceneContext, SceneBuild, SceneSpec, UnitSlot } from './types.ts';
 import { star, crest } from '../geometry/insignia.ts';
-import { M } from '../machines/common.ts';
-import { addRichTree, carDetails, clockTowerDetails, dressHouse, dressPlaza, fountainStatue, wheelGondolas, windowFrameAt, type HouseFrame } from './dress.ts';
+import { M, rod, V } from '../machines/common.ts';
+import { addRichTree, carDetails, clockTowerDetails, dressHouse, dressPlaza, fountainStatue, windowFrameAt, type HouseFrame } from './dress.ts';
 import { Cues, gag, type EggSpot } from './eggs.ts';
 import { figureGeometry, SetPieces } from './pieces.ts';
 import { alongStory, LightBank } from './story.ts';
@@ -177,6 +183,7 @@ function addRoof(kit: Kit, look: Rng, house: HouseFrame, wall: string, roof: str
   const tiles = { color: roof, gloss: 0.3, pattern: 4.72 };
   const trim = { color: new THREE.Color(roof).multiplyScalar(0.78).getStyle(), gloss: 0.35, outline: 0.4, fixedColor: true };
   const kind = ROOF_KINDS[look.int(0, ROOF_KINDS.length)]!;
+  garden(kit, house, roof, kind === 'gable');
   if (kind === 'hip') {
     // Hipped, its eaves standing well clear of the walls.
     kit.add(P.lathe([[0, 0], [1, 0], [0, 1]], 4, 0.01, 1), { ...tiles, matrix: place(0, h, 0, [0, Math.PI / 4, 0], [w * 0.8, 3.2, d * 0.8]) });
@@ -229,8 +236,8 @@ function addHouse(kit: Kit, rng: Rng, look: Rng, x: number, z: number, rotation:
     const r = look.next();
     return r < 0.25 ? 0 : lightGroup(3, LIT.windows + Math.min(3, Math.floor(((r - 0.25) / 0.75) * 4)));
   };
-  // The front has the door below; the back faces the square and the camera, so it has windows
-  // on every floor, and the sides get one per floor where the house is deep enough.
+  // The front has the door below. The back has windows on every floor, the sides
+  // get one per floor where the house is deep enough.
   for (let y = 4; y + 1 < h; y += 2.9) {
     for (const lx of [-w * 0.24, w * 0.24]) windowFrameAt(kit, house, lx, y, light());
   }
@@ -263,16 +270,18 @@ function* addTown(kit: Kit, houseKits: [Kit, Kit]): Generator<void, void, void> 
   });
   // Plaza, ring road and four avenues.
   kit.add(P.puck(17, 16.9, 0.08, 72, 0.02), { color: C.plaza, gloss: 0.25, outline: 0, matrix: at(0, 0.02, 0) });
-  kit.add(P.torus(RING_ROAD, 3.2, 3, 96), { color: C.road, gloss: 0.18, pattern: Pattern.Rubber + 0.1, outline: 0, matrix: at(0, 0.02, 0, [Math.PI / 2, 0, 0], [1, 1, 0.03]) });
+  // A flat annulus. A triangular torus left half of the inside lane on grass.
+  kit.add(P.lathe([[RING_ROAD + 3.294, 0.093], [RING_ROAD - 3.294, 0.093]], 96), { color: C.road, gloss: 0.18, pattern: Pattern.Rubber + 0.1, outline: 0 });
   for (let i = 0; i < 44; i += 1) {
     const a = (i / 44) * Math.PI * 2;
     kit.add(P.box(1.7, 0.04, 0.32, 0.01, 1), { color: C.line, outline: 0, matrix: at(Math.cos(a) * RING_ROAD, 0.12, Math.sin(a) * RING_ROAD, [0, -a + Math.PI / 2, 0]) });
   }
   for (let spoke = 0; spoke < 4; spoke += 1) {
     const a = spoke * (Math.PI / 2) + Math.PI / 4;
-    const mid = (RING_ROAD + BOARD_R) / 2 + 2;
-    kit.add(P.box(BOARD_R - RING_ROAD, 0.08, 5.6, 0.02, 1), { color: C.road, gloss: 0.18, pattern: Pattern.Rubber + 0.1, outline: 0, matrix: at(Math.cos(a) * mid, 0.03, Math.sin(a) * mid, [0, -a, 0]) });
+    const mid = (RING_ROAD + BOARD_R) / 2 + 0.5;
+    kit.add(P.slab(BOARD_R - RING_ROAD - 3, 0.08, 5.6), { color: C.road, gloss: 0.18, pattern: Pattern.Rubber + 0.1, outline: 0, matrix: at(Math.cos(a) * mid, 0.03, Math.sin(a) * mid, [0, -a, 0]) });
   }
+  crossings(kit, RING_ROAD, BOARD_R);
 
   const rng = new Rng(2024);
   // Details draw from their own sequence, so the layout of the town never shifts with them.
@@ -280,11 +289,14 @@ function* addTown(kit: Kit, houseKits: [Kit, Kit]): Generator<void, void, void> 
   yield;
   yield* dressPlaza(kit, look, RING_ROAD, lightGroup(3, LIT.lamps));
   yield;
+  yield* boatingLake(kit, lightGroup(3, LIT.lamps));
+  yield;
   // Keep the whole roof clear of neighbouring lots, the tower and future machine sites.
-  const lots: Array<[number, number, number]> = [[20, -40, 10], [56, -30, 15]];
+  const lots: Array<[number, number, number]> = [[20, -40, 10], [FAIR.x, FAIR.z, 15]];
   for (const sites of [townSpec.slots?.factory, townSpec.slots?.cinema, townSpec.slots?.truck]) {
     for (const site of sites ?? []) lots.push([site.x, site.z, (site.scale ?? 1) * 2.7]);
   }
+  const reserved = lots.length;
   let houses = 0;
   let guard = 0;
   while (houses < 74 && guard < 900) {
@@ -295,9 +307,9 @@ function* addTown(kit: Kit, houseKits: [Kit, Kit]): Generator<void, void, void> 
     const z = Math.sin(a) * r;
     // Keep the avenues, the cinema plot and the view of the plaza clear.
     const offSpoke = Math.abs(((a - Math.PI / 4 + Math.PI * 4) % (Math.PI / 2)) - Math.PI / 4);
-    if (offSpoke > Math.PI / 4 - 6 / r) continue;
+    if (offSpoke > Math.PI / 4 - 8 / r) continue;
     if (isCinemaPlot(x, z)) continue;
-    if (z > 42 && Math.abs(x) < 46) continue;
+    if ((z > 42 && Math.abs(x) < 46) || inPark(x, z) || (z > 27 && Math.abs(x + 5.7) < 8.22)) continue;
     if (lots.some(([px, pz, gap]) => (x - px) ** 2 + (z - pz) ** 2 < gap * gap)) continue;
     lots.push([x, z, 10.6]);
     // The shop fronts and their awnings face the square.
@@ -305,17 +317,20 @@ function* addTown(kit: Kit, houseKits: [Kit, Kit]): Generator<void, void, void> 
     houses += 1;
     if (houses % 2 === 0) yield;
   }
-  for (let i = 0; i < 46; i += 1) {
+  let trees = 0;
+  for (let i = 0; i < 400 && trees < 55; i += 1) {
     const a = rng.range(0, Math.PI * 2);
-    const r = rng.range(19, BOARD_R - 5);
-    if (r > RING_ROAD - 5 && r < RING_ROAD + 5) continue;
+    const r = rng.range(RING_ROAD + 6, BOARD_R - 5);
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
     // Trees keep off the cinema plot like the houses do: one grew inside the shrunken cinema and
     // filled the screen as the camera climbed out of it.
-    if (isCinemaPlot(x, z)) continue;
-    addRichTree(houseKits[i % 2]!, look, x, z);
-    if (i % 6 === 5) yield;
+    if (isCinemaPlot(x, z) || inPark(x, z) || (z > 27 && z < 66 && Math.abs(x + 5.7) < 6.45) || Math.abs(Math.abs(x) - Math.abs(z)) < 7.35) continue;
+    if (lots.some(([px, pz, gap], j) => (x - px) ** 2 + (z - pz) ** 2 < (j < reserved ? gap : Math.min(gap, 6.58)) ** 2)) continue;
+    lots.push([x, z, 4.453]);
+    addRichTree(houseKits[trees % 2]!, look, x, z);
+    trees += 1;
+    if (trees % 5 === 0) yield;
   }
 }
 
@@ -394,26 +409,31 @@ function fountainGeometry(): THREE.BufferGeometry {
     colorFn: (p, _n, out) => out.copy(deep).lerp(shallow, Math.min(1, Math.max(0, (Math.hypot(p.x, p.z) - 1.5) / 3.2))),
   });
   fountainStatue(kit, f);
+  fountainTrim(kit);
   return kit.build();
 }
 
 function wheelGeometry(): THREE.BufferGeometry {
   const kit = new Kit();
-  const R = 11;
-  for (const z of [-1, 1]) {
+  const R = FAIR.radius;
+  for (const z of [-1.801, 1.801]) {
     kit.add(P.torus(R, 0.28, 6, 56), { color: C.red, gloss: 0.7, matrix: at(0, 0, z) });
     for (let i = 0; i < 8; i += 1) kit.add(P.box(R * 2, 0.2, 0.2, 0.05, 1), { color: C.cream, gloss: 0.5, outline: 0.5, matrix: at(0, 0, z, [0, 0, (i / 8) * Math.PI]) });
   }
-  kit.add(P.capsule(0.5, 2, 2, 8), { color: C.gold, gloss: 0.8, metal: 1, matrix: at(0, 0, 0, [Math.PI / 2, 0, 0]) });
-  crest(kit, at(0, 0, 1.39, [0, 0, 0], 2.63));
+  kit.add(P.capsule(0.5, 4.279, 2, 8), { color: C.gold, gloss: 0.8, metal: 1, matrix: at(0, 0, 0, [Math.PI / 2, 0, 0]) });
+  crest(kit, at(0, 0, 2.529, [0, 0, 0], 2.63));
+  for (let i = 0; i < 8; ++i) {
+    const a = i * Math.PI / 4;
+    const x = Math.cos(a) * R;
+    const y = Math.sin(a) * R;
+    rod(kit, V(x, y, -1.946), V(x, y, 1.946), 0.132, M.steel, 6);
+  }
   for (let j = 0; j < 48; ++j) {
     const a = j * Math.PI / 24;
-    kit.add(P.sphere(0.31, 7, 5), { ...M.bulb, light: lightGroup(3, LIT.fair), matrix: at(R * Math.cos(a), R * Math.sin(a), 1.21) });
+    kit.add(P.sphere(0.31, 7, 5), { ...M.bulb, light: lightGroup(3, LIT.fair), matrix: at(R * Math.cos(a), R * Math.sin(a), 2.011) });
   }
-  wheelGondolas(kit, R, lightGroup(3, LIT.fair));
   return kit.build();
 }
-
 
 function carGeometry(): THREE.BufferGeometry {
   const kit = new Kit();
@@ -456,6 +476,9 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
   const houses: [Kit, Kit] = [new Kit(), new Kit()];
   yield* addTown(set, houses);
   addClockTower(set);
+  belfry(set);
+  yield;
+  fairPavilion(set, lightGroup(3, LIT.fair));
   addStreetProps(set);
   yield;
   addToy(stage, root, set.build({ frozen: true }));
@@ -470,18 +493,15 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
   const front = addToy(stage, root, frontKit.build());
   addSign(front, SIGN_TEXT.theatre, { background: '#fff3cf', color: '#a31d28', glow: 0.9 }, 13.2, 1.9, at(-25, 7, -4.02));
   yield;
-  const fountain = addToy(stage, root, fountainGeometry());
+  const pieces = new SetPieces(root);
+  const fountain = pieces.part(fountainGeometry());
+  const jets = waterDance(pieces, fountain);
+  const clock = carillon(pieces);
   yield;
 
-  const wheel = addToy(stage, root, wheelGeometry());
+  const moveGondolas = fairRide(pieces, wheelGeometry(), lightGroup(3, LIT.fair));
   yield;
-  wheel.position.set(56, 14, -30);
-  const standKit = new Kit();
-  for (const side of [-1, 1]) {
-    standKit.add(P.tube([new THREE.Vector3(side * 5, 0, 0), new THREE.Vector3(0, 14, 0)], 0.36, 4, 6), { color: C.cream, gloss: 0.4 });
-  }
-  const stand = addToy(stage, root, standKit.build());
-  stand.position.set(56, 0, -30);
+  const boats = flotilla(pieces);
   yield;
 
   // Cars circling the ring road, unbothered until the very end.
@@ -505,7 +525,6 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
   yield;
 
   // The bought decorations share one rig: bunting between the lamp posts, the fountain's lights.
-  const pieces = new SetPieces(root);
   const bunting = pieces.group(root);
   const strings: THREE.Group[] = [];
   for (let i = 0; i < LAMP_POSTS; i += 1) {
@@ -523,6 +542,9 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
   const show = pieces.group(root);
   pieces.part(fountainShowGeometry(), show, { shadow: false });
   pieces.decoration('decor-fountain', show, 3);
+  yield;
+  const courier = new Postbird(pieces, 3);
+  yield;
   yield* pieces.build(stage);
   yield;
 
@@ -551,6 +573,7 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
   const p = new THREE.Vector3();
   const s = new THREE.Vector3(1, 1, 1);
   const up = new THREE.Vector3(0, 1, 0);
+  let trafficAngle = 0;
   let time = 0;
   let steamTimer = 0;
   let jetTimer = 0;
@@ -560,7 +583,7 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
   // The pigeons are the third; they belong to the flock, which the scene runtime keeps.
   const cues = new Cues();
   const clockSpot = new THREE.Vector3(20, 23, -36.2);
-  const belfry = new THREE.Vector3(20, 34, -40);
+  const bellSpot = new THREE.Vector3(20, 34, -40);
   const statueSpot = new THREE.Vector3(0, FOUNTAIN.floorY + 4.8, 0);
   const eggs: EggSpot[] = [
     {
@@ -571,8 +594,9 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
         // It strikes three, and every stroke is a burst of popcorn from the belfry.
         for (let stroke = 0; stroke < 3; stroke += 1) {
           cues.after(stroke * 0.5, () => {
+            clock.strike();
             gag.sparkle(ctx, clockSpot, 2.2, 6);
-            gag.burst(ctx, belfry, 6, { flight: 1.5, scale: 0.55 });
+            gag.burst(ctx, bellSpot, 6, { flight: 1.5, scale: 0.55 });
           });
         }
       },
@@ -583,6 +607,7 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
       radius: 1.3,
       play(ctx) {
         // A wish: in go a handful of kernels instead of coins, with a splash each.
+        jets.wish();
         gag.sparkle(ctx, statueSpot, 1.2, 6);
         for (let i = 0; i < 5; i += 1) {
           cues.after(i * 0.12, () => {
@@ -607,7 +632,7 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
 
   return {
     lamps,
-    eggs,
+    eggs: [...eggs, courier.spot],
     progress: tell,
     upgradesChanged(owned, animate) {
       pieces.sync(owned, animate);
@@ -648,14 +673,18 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
       cues.update(dt);
       const k = kick.update(dt);
       fountain.scale.set(1 - k * 0.012, 1 + k * 0.02 + strain * strain * 0.03 * Math.sin(time * 48), 1 - k * 0.012);
-      wheel.rotation.z = time * 0.16;
+      moveGondolas(dt, ctx);
+      jets.update(dt, ctx);
+      boats(dt, ctx);
+      clock.update(dt, ctx);
       // Traffic slows as the popcorn deepens; at the end it has simply given up.
-      const speed = 0.13 * Math.max(0, 1 - ctx.level * 1.15);
+      trafficAngle = driveAngle(trafficAngle, dt, ctx.level);
       for (let i = 0; i < 12; i += 1) {
-        const a = (i / 12) * Math.PI * 2 + (time * speed) * (i % 2 ? 1 : 1);
-        const lane = RING_ROAD + (i % 2 ? 1.3 : -1.3);
+        const dir = i % 2 ? 1 : -1;
+        const a = (i / 12) * Math.PI * 2 + trafficAngle * dir;
+        const lane = RING_ROAD + 1.3 * dir;
         p.set(Math.cos(a) * lane, 0.08, Math.sin(a) * lane);
-        q.setFromAxisAngle(up, -a - Math.PI / 2);
+        q.setFromAxisAngle(up, tangentYaw(a, dir, true));
         m.compose(p, q, s.setScalar(1.25));
         cars.setMatrixAt(i, m);
       }
@@ -663,10 +692,10 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
       for (let i = 0; i < STROLLERS; i += 1) {
         const dir = i % 3 === 0 ? -1 : 1;
         // They hurry off once the popcorn starts reaching the benches.
-        const radius = 14 + (i % 4) * 0.55 + ctx.level * 6;
+        const radius = 13.34 + (i % 2) * 0.704 + ctx.level * 0.57;
         const a = (i / STROLLERS) * Math.PI * 2 + dir * time * 0.05;
         p.set(Math.cos(a) * radius, 0.1 + Math.abs(Math.sin(time * 5 + i)) * 0.07, Math.sin(a) * radius);
-        q.setFromAxisAngle(up, -a + (dir > 0 ? Math.PI : 0));
+        q.setFromAxisAngle(up, tangentYaw(a, dir, false));
         m.compose(p, q, s.setScalar(1.9));
         strollers.setMatrixAt(i, m);
       }
@@ -681,6 +710,7 @@ function* buildTown(stage: Stage, root: THREE.Group): SceneBuild {
       strings.forEach((string, i) => (string.rotation.x = Math.sin(time * 1.4 + i * 1.7) * 0.12));
       updateShow(dt, ctx);
       pieces.update(dt, ctx);
+      courier.update(dt, ctx);
 
       steamTimer -= dt;
       if (steamTimer <= 0) {

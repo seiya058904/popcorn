@@ -22,6 +22,13 @@ interface Piece {
   targetX: number;
   targetZ: number;
   flight: number;
+  gravity: number;
+  /** Residual travel over the slope after contact, in local coordinates. */
+  skidX: number;
+  skidZ: number;
+  rebound: number;
+  /** Index in a single manual burst. Only its leading flake throws a large spray. */
+  lead: boolean;
   quat: THREE.Quaternion;
   axis: THREE.Vector3;
   spin: number;
@@ -38,18 +45,21 @@ interface Piece {
 }
 
 export interface DirectorHooks {
+  camera: THREE.Camera;
   onSquash(): void;
   onBurst(position: THREE.Vector3, combo: number, gain: number, manual: boolean, golden: boolean): void;
   onLand(position: THREE.Vector3, gain: number): void;
 }
 
 export interface LaunchOptions {
-  gain?: number;
   /** Seconds in the air; longer means a higher arc. */
   flight?: number;
   scale?: number;
   /** Aim this far beyond the normal landing zone. */
   reach?: number;
+  /** A directed shower can aim successive flakes along a spiral instead of a random disk. */
+  azimuth?: number;
+  radius?: number;
   quiet?: boolean;
   /** Only for show, like a flake tumbling down the heap: no burst, no sound, nothing reported. */
   silent?: boolean;
@@ -67,6 +77,7 @@ const HOPPER_SCALE = 0.42;
 const GOLD_SWELL = 0.08;
 
 const HOME_COUNT = 12;
+const MANUAL_RESERVE = 24;
 const SWELL_MS = 70;
 const SWELL_RAPID_MS = 34;
 const SQUASH_RAPID_MS = 34;
@@ -88,6 +99,27 @@ const rotation = new THREE.Matrix4();
 const scaling = new THREE.Matrix4();
 const v = new THREE.Vector3();
 const spinQ = new THREE.Quaternion();
+const flightClip = new THREE.Matrix4();
+
+/**
+ * Keep a gold flake clear of the marquee without changing its landing time or position.
+ * In clip space the margin below the reserved top quarter is linear in position.
+ * With endpoint clearances a,b in local Y, a parabola can lift the chord by at most
+ * (sqrt(a) + sqrt(b))² · t(1−t). Solve once at launch, even for an offset camera.
+ */
+function goldGravity(camera: THREE.Camera, model: THREE.Matrix4, piece: Piece, endY: number, gravity: number): number {
+  const m = flightClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(model).elements;
+  const up = m[5] - 0.5 * m[7];
+  if (up <= 1e-6) return gravity;
+  const x = (0.5 * m[3] - m[1]) / up;
+  const z = (0.5 * m[11] - m[9]) / up;
+  const offset = (0.5 * m[15] - m[13]) / up;
+  const a = offset + x * piece.pos.x + z * piece.pos.z - piece.pos.y;
+  const b = offset + x * piece.targetX + z * piece.targetZ - endY;
+  const rise = Math.sqrt(Math.max(0, a)) + Math.sqrt(Math.max(0, b));
+  // Even with the camera already cutting away, keep a small, positive arc.
+  return Math.max(0.22 * gravity, Math.min(gravity, 2 * rise * rise / (piece.flight * piece.flight)));
+}
 
 /** Runs the whole life of a kernel: seated, squashed, swollen, burst, airborne, landed, absorbed. */
 export class PopDirector {
@@ -108,6 +140,8 @@ export class PopDirector {
   private lastClick = -10;
   private clickRate = 0;
   private combo = 0;
+  /** Only income represented by a real, unlanded piece is deferred on the marquee. */
+  pendingGain = 0;
 
   /** Clicks in the current unbroken run. */
   get comboCount(): number {
@@ -141,10 +175,13 @@ export class PopDirector {
     return clamp01((this.clickRate - 2.5) / 5.5);
   }
 
-  private alloc(): Piece | null {
+  private alloc(background = false): Piece | null {
+    const capacity = (this.batches.capacityPerShape - 1) * FLAKE_SHAPES;
+    // Reserve space for the next two volleys, even in a cannon shower.
+    if (background && this.pieces.length - this.free.length >= capacity - MANUAL_RESERVE) return null;
     let piece = this.free.pop();
     if (!piece) {
-      if (this.pieces.length >= this.batches.capacityPerShape * FLAKE_SHAPES - FLAKE_SHAPES) return null;
+      if (this.pieces.length >= capacity) return null;
       piece = {
         phase: 'idle',
         t: 0,
@@ -157,6 +194,11 @@ export class PopDirector {
         targetX: 0,
         targetZ: 0,
         flight: 0.5,
+        gravity: GRAVITY,
+        skidX: 0,
+        skidZ: 0,
+        rebound: 0,
+        lead: false,
         quat: new THREE.Quaternion(),
         axis: new THREE.Vector3(0, 1, 0),
         spin: 0,
@@ -178,6 +220,7 @@ export class PopDirector {
     piece.home = -1;
     piece.gain = 0;
     piece.golden = false;
+    piece.lead = false;
     piece.pop = 0;
     piece.glow = 0;
     piece.idleHop = 0;
@@ -192,26 +235,28 @@ export class PopDirector {
     this.free.push(piece);
   }
 
+  /** Where the last click took its kernel from, in the world. */
+  readonly lastClickAt = new THREE.Vector3();
+
   /**
    * Starts one manual pop. Runs synchronously inside the input event. On a golden click the
    * kernel nearest the pointer is the golden one and carries `goldenGain`; the others pay as usual.
    */
-  /** Where the last click took its kernel from, in the world. */
-  readonly lastClickAt = new THREE.Vector3();
-
   click(pointer: THREE.Ray | null, count: number, gainEach: number, goldenGain = 0): void {
     const since = this.clock - this.lastClick;
     this.lastClick = this.clock;
     const instant = since > 0 ? Math.min(14, 1 / since) : 14;
     this.clickRate = lerp(this.clickRate, instant, 0.35);
-    this.combo = since < COMBO_WINDOW ? this.combo + 1 : 0;
+    this.combo = since < COMBO_WINDOW ? this.combo + 1 : 1;
     for (let i = 0; i < count; i += 1) {
       const piece = this.takeKernel(pointer) ?? this.spawnEmergencyKernel();
-      if (!piece) continue;
+      if (!piece) break;
       const golden = goldenGain > 0 && i === 0;
       if (i === 0) this.lastClickAt.copy(piece.pos).applyMatrix4(this.batches.group.matrixWorld);
       piece.golden = golden;
+      piece.lead = i === 0;
       this.charge(piece, golden ? goldenGain : gainEach, i * 0.016);
+      this.pendingGain += piece.gain;
     }
     this.hooks.onSquash();
   }
@@ -239,7 +284,7 @@ export class PopDirector {
     const r = Math.sqrt(this.rng.next()) * this.homeRadius;
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
-    piece.pos.set(x, this.pile.heightAt(x, z) + 0.1 * this.k, z);
+    piece.pos.set(x, this.kernelRestY(x, z), z);
     piece.phase = 'idle';
     return piece;
   }
@@ -271,11 +316,11 @@ export class PopDirector {
 
   /** A pop launched by a machine or a blast: it skips the charge and goes straight to the burst. */
   launch(x: number, y: number, z: number, options: LaunchOptions = {}): void {
-    const piece = this.alloc();
+    const piece = this.alloc(true);
     if (!piece) return;
     piece.pos.set(x, y, z);
-    piece.gain = options.gain ?? 0;
-    piece.popFrom = 0;
+    // A flake that merely slid down the pile does not turn back into a kernel.
+    if (options.silent) piece.pop = 1;
     this.burst(piece, false, options);
   }
 
@@ -296,24 +341,26 @@ export class PopDirector {
     piece.phase = 'fly';
     piece.t = 0;
     piece.popFrom = piece.pop;
-    piece.glow = 1;
+    piece.glow = options.silent ? 0 : 1;
     const size = manual ? lerp(FLIGHT_SCALE, RAPID_FLIGHT_SCALE, this.rapidness) : (options.scale ?? MACHINE_FLIGHT_SCALE);
-    piece.flightScale = size * k * rng.range(0.92, 1.1) * (piece.golden ? 1.23 : 1);
+    piece.flightScale = size * k * rng.range(0.88, 1.12) * (piece.golden ? 1.32 : piece.lead ? 1.16 : 1);
     piece.scale = piece.flightScale;
 
     const shape = this.pile.shape;
     const reach = shape.landingRadius(this.pile.currentLevel) * (options.reach ?? 1);
-    const angle = rng.range(0, Math.PI * 2);
-    const radius = Math.sqrt(rng.next()) * reach;
+    const angle = options.azimuth ?? rng.range(0, Math.PI * 2);
+    const radius = (options.radius ?? Math.sqrt(rng.next())) * reach;
     piece.targetX = Math.cos(angle) * radius + shape.centerX;
     piece.targetZ = Math.sin(angle) * radius + shape.centerZ;
     const targetY = this.pile.heightAt(piece.targetX, piece.targetZ);
-    piece.flight = options.flight ?? rng.range(0.5, 0.64) * lerp(1, 0.88, this.rapidness);
+    piece.flight = options.flight ?? rng.range(0.5, 0.64) * lerp(1, 0.88, this.rapidness) * (piece.golden ? 1.27 : 1);
     const T = piece.flight;
-    const g = GRAVITY * k;
+    const endY = targetY + 0.03 * k;
+    const g = piece.golden ? goldGravity(this.hooks.camera, this.batches.group.matrixWorld, piece, endY, GRAVITY * k) : GRAVITY * k;
+    piece.gravity = g;
     piece.vel.set(
       (piece.targetX - piece.pos.x) / T,
-      (targetY + 0.03 * k - piece.pos.y + 0.5 * g * T * T) / T,
+      (endY - piece.pos.y + 0.5 * g * T * T) / T,
       (piece.targetZ - piece.pos.z) / T,
     );
     piece.axis.set(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)).normalize();
@@ -355,7 +402,19 @@ export class PopDirector {
     const k = this.k;
     const { x, y, z } = piece.pos;
     s.spawn({ x, y, z, sizeStart: (manual ? 1 : 0.4) * k, sizeEnd: (manual ? 1.5 : 0.6) * k, life: 0.11, color: cream, alpha: 1, additive: 1, kind: SpriteKind.Star, spin: rng.range(-3, 3) });
-    if (!manual) return;
+    if (!manual || (!piece.lead && this.rapidness > 0.5)) return;
+    if (piece.lead && !this.calm) {
+      // A brief fan of butter droplets runs ahead of the hull fragments.
+      const tilt = piece.shape * 0.63;
+      for (let i = 0; i < 6; i++) {
+        const angle = tilt + i * Math.PI / 3;
+        const speed = (3.2 + (i % 3) * 0.85) * k;
+        s.spawn({ x, y, z, vx: Math.cos(angle) * speed, vy: (2.8 + Math.sin(angle) * 3.3) * k,
+          vz: (1.5 + Math.sin(angle * 2)) * k, drag: 3.5, gravity: 8 * k,
+          sizeStart: 0.11 * k, sizeEnd: 0.014 * k, life: 0.19 + (i % 3) * 0.035,
+          color: sparkColor, alpha: 0.86, additive: 0.75, kind: SpriteKind.Spark });
+      }
+    }
     s.spawn({ x, y, z, sizeStart: 0.28 * k, sizeEnd: 0.85 * k, life: 0.14, color: ember, alpha: 0.34, additive: 1, kind: SpriteKind.Ring });
     for (let i = 0; i < 7; i += 1) {
       const a = rng.range(0, 6.28);
@@ -491,9 +550,11 @@ export class PopDirector {
     if (this.clock - this.lastClick > COMBO_WINDOW) this.combo = 0;
     this.updateHomes(dt);
     this.batches.begin();
+    this.pendingGain = 0;
     for (const piece of this.pieces) {
       if (piece.scale <= 0) continue;
       this.updatePiece(piece, dt);
+      this.pendingGain += piece.gain;
       if (piece.scale > 0) this.emit(piece);
     }
     this.updateHopper(dt);
@@ -502,6 +563,11 @@ export class PopDirector {
 
   private homeReach(): number {
     return this.homeRadius * clamp01(0.8 + this.pile.currentLevel * 3);
+  }
+
+  /** heightAt follows the mound. The scattered petals sit above that surface. */
+  private kernelRestY(x: number, z: number): number {
+    return this.pile.heightAt(x, z) + (0.12 + 0.145 * clamp01(this.pile.currentLevel * 5)) * this.k;
   }
 
   private updateHomes(dt: number): void {
@@ -516,7 +582,7 @@ export class PopDirector {
       piece.home = index;
       const x = home.x * reach;
       const z = home.z * reach;
-      piece.pos.set(x, this.pile.heightAt(x, z) + 0.1 * this.k, z);
+      piece.pos.set(x, this.kernelRestY(x, z), z);
       home.piece = piece;
     });
   }
@@ -532,7 +598,7 @@ export class PopDirector {
           p.pos.x = home.x * reach;
           p.pos.z = home.z * reach;
         }
-        p.pos.y = this.pile.heightAt(p.pos.x, p.pos.z) + 0.1 * this.k;
+        p.pos.y = this.kernelRestY(p.pos.x, p.pos.z);
         if (p.phase === 'rise' && p.t > 0.2) p.phase = 'idle';
         // Waiting kernels can't quite sit still in the heat.
         p.idleHop = Math.max(0, p.idleHop - dt * 2.8);
@@ -561,7 +627,8 @@ export class PopDirector {
         this.updateFlight(p, dt);
         break;
       case 'land':
-        if (p.t >= tuning.landSquashMs / 1000) {
+        this.settle(p, dt);
+        if (p.t >= tuning.landSquashMs / 1000 + p.rebound * 0.12) {
           p.t = 0;
           p.phase = 'sink';
         }
@@ -576,7 +643,7 @@ export class PopDirector {
 
   private updateFlight(p: Piece, dt: number): void {
     const t = p.t;
-    const g = GRAVITY * this.k;
+    const g = p.gravity;
     // Gold leaves a trail of glitter all the way down.
     if (p.golden && !this.calm && Math.floor(t * 40) !== Math.floor((t - dt) * 40)) {
       const r = this.rng;
@@ -587,25 +654,41 @@ export class PopDirector {
     p.pos.z += p.vel.z * dt;
     p.pos.y += p.vel.y * dt - 0.5 * g * dt * dt;
     p.vel.y -= g * dt;
-    p.quat.premultiply(spinQ.setFromAxisAngle(p.axis, p.spin * dt));
-    p.glow = Math.exp(-t / 0.045);
+    // Steam gives the emerging flake a kick, then the broad wings catch the air.
+    p.quat.premultiply(spinQ.setFromAxisAngle(p.axis, p.spin * dt * (1.24 - 0.58 * t / p.flight)));
+    p.glow = p.popFrom === 1 ? 0 : Math.exp(-t / 0.045);
     const arrival = clamp01((t / p.flight - 0.42) / 0.58);
     p.scale = lerp(p.flightScale, LANDED_SCALE * this.k, arrival * arrival * (3 - 2 * arrival));
 
     const burstTime = tuning.burstMs / 1000;
     const over = tuning.burstOvershoot;
-    if (t < burstTime) {
+    if (p.popFrom === 1) {
+      p.pop = 1;
+    } else if (t < burstTime) {
       p.pop = lerp(p.popFrom, over, easeOutCubic(t / burstTime));
     } else {
       const after = t - burstTime;
       p.pop = 1 + (over - 1) * Math.exp(-after / 0.05) * Math.cos(after / 0.024);
     }
 
-    if (t >= p.flight) {
-      // Re-read the surface: the heap may have grown during the flight.
-      p.pos.x = p.targetX;
-      p.pos.z = p.targetZ;
-      p.pos.y = this.pile.heightAt(p.targetX, p.targetZ) + 0.03 * this.k;
+    // Catch the near slope on descent instead of passing through it and snapping back up.
+    const due = t >= p.flight;
+    if (due || (p.vel.y < 0 && t > p.flight * 0.58 && this.pile.covers(p.pos.x, p.pos.z))) {
+      const x = due ? p.targetX : p.pos.x;
+      const z = due ? p.targetZ : p.pos.z;
+      const floor = this.pile.heightAt(x, z);
+      if (!due && p.pos.y > floor + 0.09 * this.k) return;
+      p.pos.set(x, floor + 0.09 * this.k, z);
+      p.rebound = this.calm ? 0 : clamp01(-p.vel.y / (14 * this.k)) * (p.golden ? 1.15 : p.lead ? 1 : 0.66);
+      // Resolve a small amount of momentum down the local slope. At a lip the slope is
+      // clamped, and settle() stops the slide rather than snapping a flake down a storey.
+      const e = 0.13 * this.k;
+      const sx = THREE.MathUtils.clamp((floor - this.pile.heightAt(x + e, z)) / e, -1, 1);
+      const sz = THREE.MathUtils.clamp((floor - this.pile.heightAt(x, z + e)) / e, -1, 1);
+      p.skidX = (sx * 0.19 + Math.tanh(p.vel.x / g * 3) * 0.24) * this.k * p.rebound;
+      p.skidZ = (sz * 0.19 + Math.tanh(p.vel.z / g * 3) * 0.24) * this.k * p.rebound;
+      p.targetX = x;
+      p.targetZ = z;
       p.scale = LANDED_SCALE * this.k;
       p.pop = 1;
       p.glow = 0;
@@ -614,7 +697,19 @@ export class PopDirector {
       this.landEffects(p);
       if (p.golden && !this.calm) this.goldenLanding(p);
       this.hooks.onLand(p.pos, p.gain);
+      p.gain = 0;
     }
+  }
+
+  private settle(p: Piece, dt: number): void {
+    if (p.rebound <= 0) return;
+    const u = clamp01(p.t / (tuning.landSquashMs / 1000 + p.rebound * 0.12));
+    const slide = u * (2 - u);
+    const x = p.targetX + p.skidX * slide;
+    const z = p.targetZ + p.skidZ * slide;
+    const y = this.pile.heightAt(x, z) + 0.09 * this.k;
+    if (Math.abs(y - p.pos.y) < 0.18 * this.k) p.pos.set(x, y, z);
+    p.quat.premultiply(spinQ.setFromAxisAngle(p.axis, p.spin * dt * p.rebound * (1 - u) * 0.68));
   }
 
   private emit(p: Piece): void {
@@ -682,11 +777,12 @@ export class PopDirector {
         break;
       }
       case 'land': {
-        const u = clamp01(t / (tuning.landSquashMs / 1000));
-        const wave = Math.exp(-u * 3.2) * Math.cos(u * 8);
+        const u = clamp01(t / (tuning.landSquashMs / 1000 + p.rebound * 0.12));
+        const wave = Math.exp(-u * 4) * Math.cos(u * 11);
         sy = 1 - 0.3 * wave;
         sx = 1 + 0.17 * wave;
-        offsetY = -0.04 * u * k;
+        const hop = clamp01((u - 0.11) / 0.89);
+        offsetY = (p.rebound * 0.19 * 4 * hop * (1 - hop) - 0.04 * u) * k;
         break;
       }
       case 'sink': {

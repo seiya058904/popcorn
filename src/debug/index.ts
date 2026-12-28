@@ -52,6 +52,7 @@ export interface DrawBreakdown {
 }
 
 export interface BotStatus {
+  advanced: number;
   stage: number;
   ended: boolean;
   total: number;
@@ -155,7 +156,10 @@ export function installDebug(game: Game): void {
       game.sim.state.totalEarned += amount;
     },
     set(values) {
-      Object.assign(game.sim.state, values);
+      const state = game.sim.state;
+      // A short hand-authored cast must not poison production or mix levels with NaN.
+      const owned = values.owned;
+      Object.assign(state, owned ? { ...values, owned: state.owned.map((_, i) => owned[i] ?? 0) } : values);
       game.sim.invalidate();
     },
     buy(producer, times = 1) {
@@ -192,6 +196,9 @@ export function installDebug(game: Game): void {
     driveBot() {
       let pending = 0;
       game.onFrame((delta) => {
+        maxDrawCalls = Math.max(maxDrawCalls, game.stage.stats.drawCalls);
+        maxTriangles = Math.max(maxTriangles, game.stage.stats.triangles);
+        if (game.sim.state.ended) return;
         pending += delta;
         while (pending >= BOT_STEP) {
           pending -= BOT_STEP;
@@ -215,16 +222,19 @@ export function installDebug(game: Game): void {
     },
     runBot(seconds) {
       const steps = Math.round(seconds / BOT_STEP);
+      let advanced = 0;
       for (let index = 0; index < steps && !game.sim.state.ended; index += 1) {
         bot!.act(BOT_STEP);
         game.frame(BOT_STEP);
         bot!.decide(BOT_STEP);
+        advanced++;
         maxDrawCalls = Math.max(maxDrawCalls, game.stage.stats.drawCalls);
         maxTriangles = Math.max(maxTriangles, game.stage.stats.triangles);
       }
       const s = game.sim.state;
       const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
       return {
+        advanced: advanced * BOT_STEP,
         stage: s.stage,
         ended: s.ended,
         total: s.totalEarned,

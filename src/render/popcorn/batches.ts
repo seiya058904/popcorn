@@ -42,6 +42,9 @@ export function flakeAtlas(detail: number): FlakeAtlas {
   const data = new Float32Array(vertices * FLAKE_SHAPES * ATLAS_ROWS.length * 4);
   shapes.forEach((geometry, shape) => {
     if (geometry.getAttribute('position').count !== vertices) throw new Error('Flake shapes no longer share one topology');
+    // The two spare components in the kernel rows hold the grain's own
+    // directions. No extra sampler, atlas row or vertex fetch on the GPU.
+    const grain = geometry.getAttribute('aGrain');
     ATLAS_ROWS.forEach((name, row) => {
       const attribute = geometry.getAttribute(name);
       const offset = (shape * ATLAS_ROWS.length + row) * vertices * 4;
@@ -50,6 +53,8 @@ export function flakeAtlas(detail: number): FlakeAtlas {
         data[offset + i * 4 + 1] = attribute.getY(i);
         data[offset + i * 4 + 2] = attribute.getZ(i);
         if (attribute.itemSize > 3) data[offset + i * 4 + 3] = attribute.getW(i);
+        else if (grain && name === 'aKernelPos') data[offset + i * 4 + 3] = grain.getX(i);
+        else if (grain && name === 'aKernelNormal') data[offset + i * 4 + 3] = grain.getY(i);
       }
     });
   });
@@ -110,13 +115,21 @@ export class PieceBatches {
     this.shadowMesh.layers.disable(0);
     this.group.add(this.shadowMesh);
     stage.shadow.add(this.shadowMesh, materials.pieceDepth);
+    // The atlas index and position buffers are borrowed by every room, even
+    // the single moon flake. Detach them before Three frees local geometry.
+    for (const piece of [this.mesh, this.shadowMesh]) {
+      piece.addEventListener('dispose', () => {
+        piece.geometry.setIndex(null);
+        piece.geometry.deleteAttribute('position');
+      });
+    }
   }
 
   begin(): void {
     this.count = 0;
   }
 
-  /** `gold` 1 draws the piece in gold leaf: the kernel of a golden click and its flake. */
+  /** Gold leaf for a lucky click (1) or the flake tracked by the breakout camera (2). */
   push(shape: number, matrix: THREE.Matrix4, pop: number, glow: number, gold = 0): void {
     if (this.count >= this.capacity) return;
     this.mesh.setMatrixAt(this.count, matrix);

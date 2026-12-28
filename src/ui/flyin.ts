@@ -48,7 +48,7 @@ export class FlyIn {
   private readonly crumbs: Crumb[] = [];
   private counterEl: HTMLElement | null = null;
   /**
-   * Where the counter's middle is, measured when its size or the window's changes. Reading it on
+   * Where the marquee's lower rim is, measured when its size or the window's changes. Reading it on
    * every frame of a stream, right after the interface rewrote its numbers, forced a layout each time.
    */
   private counterAt: ScreenPoint | null = null;
@@ -110,7 +110,7 @@ export class FlyIn {
   private counterTarget(): ScreenPoint | null {
     if (!this.counterEl?.isConnected) {
       this.counterWatch.disconnect();
-      this.counterEl = this.root.querySelector<HTMLElement>('[data-counter="popcorn"]');
+      this.counterEl = this.root.querySelector<HTMLElement>('.marquee');
       if (!this.counterEl) return null;
       // The window too: the counter can move without changing size.
       this.counterWatch.observe(this.counterEl);
@@ -123,7 +123,7 @@ export class FlyIn {
   private measureCounter(): void {
     if (!this.counterEl) return;
     const rect = this.counterEl.getBoundingClientRect();
-    this.counterAt = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    this.counterAt = { x: rect.left + rect.width / 2, y: rect.bottom + 5 };
   }
 
   /** A handful of popcorn from a point on screen into the counter. */
@@ -211,14 +211,13 @@ export class FlyIn {
       crumb.node.style.opacity = '0';
       return;
     }
-    const e = easeInOutCubic(u);
-    const cx = (crumb.from.x + to.x) / 2 + crumb.bend;
-    const cy = Math.min(crumb.from.y, to.y) - 40;
-    const x = (1 - e) * (1 - e) * crumb.from.x + 2 * (1 - e) * e * cx + e * e * to.x;
-    const y = (1 - e) * (1 - e) * crumb.from.y + 2 * (1 - e) * e * cy + e * e * to.y;
-    const scale = lerp(1.1, 0.55, e);
+    // Arc sideways and accelerate into the lower rim, leaving both rows readable.
+    const e = u * (0.56 + 0.44 * u);
+    const x = lerp(crumb.from.x, to.x, e) + 2 * (1 - e) * e * crumb.bend;
+    const y = lerp(Math.max(crumb.from.y, to.y + 12), to.y, e);
+    const scale = lerp(1.1, 0.34, e);
     crumb.node.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${crumb.bend * e}deg) scale(${scale})`;
-    crumb.node.style.opacity = String(Math.min(1, u * 6));
+    crumb.node.style.opacity = String(Math.min(1, u * 6, (1 - u) * 9));
   }
 
   /** A small repeatable sequence, so captures come out the same each time. */

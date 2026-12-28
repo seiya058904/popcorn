@@ -45,6 +45,19 @@ export const FLAVORS: readonly FlavorDef[] = [
   { id: 11, name: '神秘味道', blurb: '没人说得清，但月亮好像闻到了。', cream: '#d9fff4', shade: '#8ce0ff', deep: '#7a4dff', hull: '#2b1466', sheen: 0.85, effect: 'mystery', bottle: '#7a4dff' },
 ];
 
+/** Cosmetic recipe on this device. Empty follows the latest purchase. -1 is plain. */
+export type Recipe = readonly [] | readonly [number] | readonly [number, number];
+
+/** Recheck album eligibility when importing another save or starting a new pot. */
+export function recipeFrom(value: unknown, discovered = FLAVORS.length): Recipe {
+  if (!Array.isArray(value) || !value.length || value.length > 2) return [];
+  if (!value.every((id) => Number.isInteger(id) && id >= -1 && id < Math.min(FLAVORS.length, discovered))) return [];
+  const [a, b] = value;
+  return value.length === 2 && a !== b ? [a, b] : [a];
+}
+
+export const taste = (id: number): FlavorDef => FLAVORS[id] ?? PLAIN_FLAVOR;
+
 export const FLAVOR_MULTIPLIER = 1.35;
 export const FLAVOR_BASE_COST = 400;
 export const FLAVOR_COST_GROWTH = 28;

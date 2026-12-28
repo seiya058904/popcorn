@@ -54,7 +54,7 @@ function squash(out: EntrancePose, amount: number): void {
   out.sz = 1 + amount * 0.5;
 }
 
-const sound = (name: string, at = 0): EntranceBeat => ({ at, run: (host) => host.sound(name) });
+const sound = (name: string, at = 0): EntranceBeat => ({ at, run: (host, p) => host.sound(name, p.x, p.y, p.z) });
 
 /** The lid of a tossed pan comes down after the pan and spins itself flat, like a dropped coin. */
 export const PAN_LID_LANDS = 0.62;

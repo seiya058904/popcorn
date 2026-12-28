@@ -53,7 +53,7 @@ export class CannonGauge {
   private readonly stars: HTMLElement;
   private litStars = -1;
   private held = 0;
-  private owner: number | 'keyboard' | null = null;
+  private owner: number | 'Space' | 'Enter' | null = null;
 
   private get charging(): boolean {
     return this.owner !== null;
@@ -66,7 +66,9 @@ export class CannonGauge {
   constructor(parent: HTMLElement, sim: Simulation, hooks: GaugeHooks) {
     this.sim = sim;
     this.hooks = hooks;
-    this.root = el('div', 'gauge', parent);
+    this.root = el('button', 'gauge', parent);
+    this.root.setAttribute('aria-label', '爆米花炮，按住蓄压，松手开炮');
+    this.root.setAttribute('aria-keyshortcuts', 'Space Enter');
     this.root.dataset.gauge = 'cannon';
     this.root.innerHTML = `
       <svg viewBox="0 0 200 200" aria-hidden="true">
@@ -93,6 +95,7 @@ export class CannonGauge {
     this.cooldownArc = this.root.querySelector('[data-part="cool"]')!;
     this.caption = new Text(el('div', 'gauge-caption', this.root));
     this.result = el('div', 'gauge-result', this.root);
+    this.result.setAttribute('role', 'status');
     const stars = el('div', 'gauge-stars', this.root);
     for (let i = 0; i < STREAK_STARS; i += 1) el('i', '', stars).innerHTML = STAR;
     this.stars = stars;
@@ -110,21 +113,21 @@ export class CannonGauge {
     });
     window.addEventListener('blur', () => this.cancel());
     window.addEventListener('keydown', (event) => {
-      if (event.code !== 'Space' || event.repeat) return;
+      if (event.repeat || (event.code !== 'Space' && event.code !== 'Enter')) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('button, input, textarea, select, [contenteditable]')) return;
+      if (target !== this.root && (event.code === 'Enter' || target?.closest('button, input, textarea, select, [contenteditable]'))) return;
       const ui = this.root.closest('#ui');
-      if (ui && (ui.classList.contains('is-title') || ui.classList.contains('is-cinematic') || ui.classList.contains('is-photo'))) return;
+      if (ui?.matches('.is-title, .is-cinematic, .is-photo, .is-shopping')) return;
       if (document.querySelector('.dialog-veil.is-open')) return;
       event.preventDefault();
-      this.begin('keyboard');
+      this.begin(event.code);
     });
     window.addEventListener('keyup', (event) => {
-      if (event.code === 'Space' && this.owner === 'keyboard') this.release();
+      if (event.code === this.owner) this.release();
     });
   }
 
-  private begin(owner: number | 'keyboard'): void {
+  private begin(owner: number | 'Enter' | 'Space'): void {
     if (!this.sim.cannonReady || this.charging) return;
     this.owner = owner;
     this.sim.cannonHeld = true;
@@ -150,12 +153,20 @@ export class CannonGauge {
     this.held = 0;
     this.hooks.onChargeChange(0, false);
     const outcome = this.sim.fireCannon(held);
-    if (!outcome) return;
+    if (!outcome) {
+      if (held < CANNON.minHoldSeconds && this.sim.cannonReady) this.show('到绿区再松手');
+      return;
+    }
     const bonus = cannonStreakBonus(this.sim.derived, this.sim.state.stats.perfectStreak);
     const label =
       outcome.result === 'perfect' && bonus > 0
         ? `绿区！连环 +${Math.round(bonus * 100)}%`
         : { perfect: '绿区！×2', normal: '砰！', overpressure: '炮盖飞了…' }[outcome.result];
+    this.show(label);
+  }
+
+  private show(label: string): void {
+    this.result.getAnimations().forEach(a => a.cancel());
     this.result.textContent = label;
     this.result.animate(
       motionPrefs.reduced ? [{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }] : [

@@ -17,6 +17,12 @@ export function formatAmount(value: number): string {
   const abs = Math.abs(value);
   if (abs < 10) return trimmed(value, abs < 1 && abs > 0 ? 2 : 1);
   if (abs < 10_000) return Math.floor(value).toLocaleString('en-US');
+  // A hundred-unit ticket can reach beyond the last named unit long before
+  // the player finishes. Keep it legible and cut, never round, the mantissa.
+  if (abs >= 1e24) {
+    const [mantissa, exponent] = abs.toExponential().split('e+');
+    return `${value < 0 ? '-' : ''}${Number(mantissa!.slice(0, 4))}e${exponent}`;
+  }
   for (const [size, unit] of UNITS) {
     if (abs >= size) {
       const scaled = value / size;

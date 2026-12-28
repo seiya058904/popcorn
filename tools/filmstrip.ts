@@ -1,19 +1,19 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { argValue, startHarness } from './lib/harness.ts';
 import { filmScenarios } from './film-scenarios.ts';
 
 /**
- * Usage: node tools/filmstrip.ts --scenario=click [--columns=8]
+ * Usage: node tools/filmstrip.ts --scenario=click [--columns=8] [--out=artifacts/film]
  * Steps the game frame by frame and tiles the frames into one contact sheet, for inspecting motion.
  */
 const name = argValue('scenario') ?? 'click';
 const scenario = filmScenarios[name];
 if (!scenario) throw new Error(`Unknown scenario ${name}; known: ${Object.keys(filmScenarios).join(', ')}`);
 const columns = Number(argValue('columns') ?? scenario.columns ?? 8);
-const dir = join('artifacts', 'film', name);
-rmSync(dir, { recursive: true, force: true });
+const out = argValue('out') ?? join('artifacts', 'film');
+const dir = join(out, name);
 mkdirSync(dir, { recursive: true });
 
 const harness = await startHarness();
@@ -31,7 +31,7 @@ try {
 }
 
 const rows = Math.ceil(scenario.frames / columns);
-const sheet = join('artifacts', 'film', `${name}.png`);
+const sheet = join(out, `${name}.png`);
 execFileSync('ffmpeg', [
   '-y',
   '-loglevel',
@@ -45,7 +45,7 @@ execFileSync('ffmpeg', [
   '-update',
   '1',
   '-vf',
-  `tile=${columns}x${rows}:padding=3:color=0x202020`,
+  `trim=end_frame=${scenario.frames},tile=${columns}x${rows}:padding=3:color=0x202020`,
   sheet,
 ]);
 console.log(`${sheet}: ${scenario.frames} frames`);

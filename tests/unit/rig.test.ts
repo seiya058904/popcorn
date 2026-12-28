@@ -31,6 +31,38 @@ function readPart(rig: PartRig, copy: number, part: number): THREE.Matrix4 {
 }
 
 describe('kit geometry', () => {
+  it('preserves seam positions, exact tile phase and the last light bank when baked or joined', () => {
+    const kit = new Kit();
+    kit.add(P.box(0.234, 0.765, 1.43), {
+      color: new THREE.Color(1.38, 0.013, 0.77), neon: true, pattern: 4.72, light: 40, lightKeepsPaint: true,
+      emissive: 2, ao: 0.78, fixedColor: true, matrix: at(72.57, -0.24, 39.765),
+    });
+    const original = kit.build();
+    const rig = new PartRig(fakeStage(), new THREE.Group(), [{ geometry: original }], 1);
+    for (const baked of [kit.build({ frozen: true }), rig.body.geometry]) {
+      expect(baked.getAttribute('position').array).toEqual(original.getAttribute('position').array);
+      const mat = baked.getAttribute('aMat');
+      expect(mat.getY(0)).toBe(Math.fround(161.98));
+      expect(mat.getZ(0)).toBe(Math.fround(4.72));
+      expect(baked.getAttribute('aTint').getX(0)).toBe(0);
+      expect(baked.getAttribute('aMat3').getY(0)).toBe(-1);
+      expect(baked.getAttribute('color').getX(0)).toBeCloseTo(1.38, 3);
+      expect(baked.getAttribute('aMat2').getZ(0)).toBeCloseTo(0.78, 3);
+      const bytes = Object.values(baked.attributes).reduce((sum, a) => sum + a.array.byteLength, 0);
+      expect(bytes / mat.count).toBeLessThanOrEqual(60);
+    }
+  });
+
+  it('keeps the requested dimensions of unbevelled trim even at zero subdivisions', () => {
+    const tick = P.box(0.023, 0.012, 0.135, 0, 0);
+    tick.computeBoundingBox();
+    const size = tick.boundingBox!.getSize(new THREE.Vector3());
+    expect(size.x).toBeCloseTo(0.023, 6);
+    expect(size.y).toBeCloseTo(0.012, 6);
+    expect(size.z).toBeCloseTo(0.135, 6);
+    expect(tick.getIndex()!.count).toBe(36);
+  });
+
   it('preserves rounded box triangle corners and normals on an indexed grid', () => {
     for (const [w, h, d, radius, segments] of [[2.4, 0.27, 1.8, 0.2, 1], [0.8, 1.9, 1.2, 0.075, 2], [1, 0.4, 0.8, 0, 3]] as const) {
       const packed = P.box(w, h, d, radius, segments);
@@ -47,6 +79,24 @@ describe('kit geometry', () => {
 });
 
 describe('part rigs', () => {
+  it('skips individual uninked primitives across part boundaries and successive upgrades', () => {
+    const part = (widths: number[]) => {
+      const kit = new Kit();
+      for (const outline of widths) kit.add(P.slab(1, 1, 1), { color: '#ffeecc', outline });
+      return { geometry: kit.build() };
+    };
+    const rig = new PartRig(fakeStage(), new THREE.Group(), [
+      part([0, 1, 0.5]), { ...part([1]), ink: false }, part([0]), part([1, 0]),
+    ], 2);
+    const index = rig.body.geometry.getIndex()!.array;
+    const ink = rig.ink!.geometry;
+    expect(Array.from(ink.getIndex()!.array)).toEqual([...index.slice(36, 108), ...index.slice(180, 216)]);
+    for (const [last, count] of [[3, 108], [1, 72], [2, 72], [0, 72], [-1, 0]] as const) {
+      rig.trimAfter(last);
+      expect(ink.drawRange.count).toBe(count);
+    }
+  });
+
   it('merge every part into one mesh and tag each vertex with its part and passes', () => {
     const parts = [boxPart(1), boxPart(0.5), boxPart(0.25)];
     const counts = parts.map((geometry) => geometry.getAttribute('position').count);

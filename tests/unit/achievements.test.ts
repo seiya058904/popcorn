@@ -14,7 +14,7 @@ import type { Simulation } from '../../src/sim/simulation.ts';
  */
 describe('achievements', () => {
   // These need the scene or the player's own mistakes; a run played to win never gets them.
-  const BY_HAND = ['poke-first', 'poke-100', 'egg-first', 'egg-all', 'cannon-oops', 'hopper-miss', 'offline'];
+  const BY_HAND = ['poke-first', 'poke-100', 'egg-first', 'egg-all', 'egg-world', 'cannon-oops', 'hopper-miss', 'offline'];
 
   let sim: Simulation | null = null;
   const report = runBot(BOT_PROFILES.find((profile) => profile.cannon === 'perfect')!, 14, (_seconds, played) => (sim = played));

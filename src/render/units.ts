@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { MILESTONES, MILESTONE_STEP } from '../content/producers.ts';
 import { easeOutBack, easeOutCubic, Spring } from '../motion/ease.ts';
 import type { Stage } from './core/stage.ts';
 import { PartRig } from './geometry/rig.ts';
-import { HIDDEN, putLocal, rosette, type UnitDef, type UnitHost, type UnitState } from './machines/common.ts';
+import { cornPin, HIDDEN, pinions, putLocal, rosette, type UnitDef, type UnitHost, type UnitState } from './machines/common.ts';
 import { CALM_ENTRANCE, ENTRANCES, type Entrance, type EntrancePose, type EntranceSpot } from './machines/entrances.ts';
 import { HOME_MACHINES } from './machines/home.ts';
 import { KITCHENWARE } from './machines/kitchenware.ts';
@@ -13,7 +14,9 @@ import { signGeometry, signMaterial } from './materials/sign.ts';
 import type { UnitKindName, UnitPath, UnitSlot } from './scenes/types.ts';
 
 export type { UnitHost } from './machines/common.ts';
-export { cannonCap, cannonDrum, cannonFrame } from './machines/home.ts';
+
+/** Same order as the producers, so a unit's index in the save picks its rig. */
+export const UNIT_ORDER: UnitKindName[] = ['pan', 'microwave', 'cart', 'cannon', 'cinema', 'truck', 'factory', 'airship', 'volcano', 'orbital', 'toaster', 'mixer', 'organ', 'train', 'typhoon'];
 
 export const UNIT_DEFS: Record<UnitKindName, UnitDef> = { ...HOME_MACHINES, ...TOWN_MACHINES, ...SKY_MACHINES, ...KITCHENWARE, ...SHOWPIECES };
 
@@ -25,6 +28,14 @@ const euler = new THREE.Euler();
 const scale = new THREE.Vector3();
 const tangent = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
+const anchor = new THREE.Vector3();
+const delivery = new THREE.Matrix4();
+
+/** Height above a machine's foundation, in model units. Picking, shop
+ * spotlights, ambient sounds and upgrades must agree on sloped lots too. */
+export function machinePoint(slot: UnitSlot, height: number, out: THREE.Vector3): THREE.Vector3 {
+  return out.set(slot.x, slot.y, slot.z).addScaledVector(slot.up ?? UP, height * (slot.scale ?? 1));
+}
 /** A machine goes under once the heap reaches this share of its height. */
 const BURY_AT = 0.6;
 /** When several are bought at once they arrive one after another. */
@@ -53,7 +64,10 @@ const corner = new THREE.Vector3();
 const segment = new THREE.Matrix4();
 const shift = new THREE.Matrix4();
 
-const tierOf = (owned: number): number => (owned >= 100 ? 3 : owned >= 50 ? 2 : owned >= 25 ? 1 : 0);
+export function machineRank(owned: number): number {
+  const next = MILESTONES.findIndex((m) => m.at > owned);
+  return next < 0 ? MILESTONES.length + Math.floor((owned - MILESTONES.at(-1)!.at) / MILESTONE_STEP) : next;
+}
 
 /** The rails of a machine that rides a loop, laid piece by piece when the first one arrives. */
 class Track {
@@ -107,7 +121,10 @@ class Track {
 
 /** All visible copies of one unit type in one scene, drawn as one part rig. */
 export class UnitRig {
+  readonly kind: UnitKindName;
   private readonly def: UnitDef;
+  /** Where the first vehicle is on its approach, relative to its parking place. */
+  private readonly approach = new THREE.Vector3();
   private readonly entrance: Entrance;
   private readonly slots: UnitSlot[];
   private readonly host: UnitHost;
@@ -122,13 +139,14 @@ export class UnitRig {
   private readonly reach: number;
   /** Half the widest extent of any part, for the box the camera tests against. */
   private readonly radius: number;
-  /** Index of the silver rosette; the gold one follows it. -1 without one. */
+  /** First of the four medal components. -1 on the storm. */
   private readonly badgePart: number;
   private readonly badgeMount = new THREE.Matrix4();
   private readonly path: UnitPath | null;
   private readonly track: Track | null;
   private travel = 0;
   private tier = 0;
+  private rank = 0;
   /** The copy under the pointer, or -1. */
   private hovered = -1;
 
@@ -158,6 +176,7 @@ export class UnitRig {
     path: UnitPath | null = null,
     trackPieces?: THREE.BufferGeometry[],
   ) {
+    this.kind = kind;
     this.def = UNIT_DEFS[kind];
     this.entrance = ENTRANCES[kind];
     this.path = path;
@@ -181,10 +200,12 @@ export class UnitRig {
       return { geometry, ink: index < inkParts, shadow: index < shadowParts };
     });
     this.badgePart = this.def.badge ? parts.length : -1;
-    if (this.def.badge) parts.push({ geometry: rosette(false), ink: true, shadow: false }, { geometry: rosette(true), ink: true, shadow: false });
+    if (this.def.badge) {
+      for (const geometry of [cornPin(), rosette(false), pinions(), rosette(true)]) parts.push({ geometry, ink: true, shadow: false });
+    }
     this.height = height;
     this.lowest = lowest;
-    this.reach = reach;
+    this.reach = Math.max(this.def.reach ?? 0, reach);
     this.radius = radius;
     this.rig = new PartRig(stage, parent, parts, this.slots.length);
     const builtTrack = trackPieces ?? (path && this.def.track ? this.def.track(path) : null);
@@ -223,18 +244,23 @@ export class UnitRig {
       const reach = this.reach * s;
       // Its full width counts too, or a machine at the edge of the picture gets cut in half.
       for (const [dx, dz] of [[reach, 0], [-reach, 0], [0, reach], [0, -reach]] as const) {
-        out.push(new THREE.Vector3(slot.x + dx, slot.y + this.height * s, slot.z + dz), new THREE.Vector3(slot.x + dx, slot.y + this.lowest * s, slot.z + dz));
+        const offset = anchor.set(dx, 0, dz);
+        if (slot.up) offset.applyQuaternion(lean.setFromUnitVectors(UP, slot.up));
+        out.push(machinePoint(slot, this.height, new THREE.Vector3()).add(offset), machinePoint(slot, this.lowest, new THREE.Vector3()).add(offset));
       }
     });
   }
 
   /** Where the first copy stands and how big it is, for close inspection. */
-  firstCopy(): { center: THREE.Vector3; size: number; rotation: number } | null {
+  firstCopy() {
     const slot = this.slots[0];
     if (!slot) return null;
     const s = slot.scale ?? 1;
+    if (this.host.heightAt(slot.x, slot.z) > slot.y + this.height * s * BURY_AT) return null;
     return {
-      center: new THREE.Vector3(slot.x, slot.y + ((this.height + this.lowest) / 2) * s, slot.z),
+      kind: this.kind,
+      approach: this.approach,
+      center: machinePoint(slot, (this.height + this.lowest) / 2, new THREE.Vector3()),
       size: Math.max(this.height - this.lowest, this.reach * 2) * s,
       rotation: slot.rotation ?? 0,
     };
@@ -244,15 +270,14 @@ export class UnitRig {
   slotPoint(copy: number, out: THREE.Vector3): THREE.Vector3 | null {
     const slot = this.slots[Math.min(copy, this.slots.length - 1)];
     if (!slot) return null;
-    const s = slot.scale ?? 1;
-    return out.set(slot.x, slot.y + ((this.height + this.lowest) / 2) * s, slot.z);
+    return machinePoint(slot, (this.height + this.lowest) / 2, out);
   }
 
   /** Machines of this kind on show, for sparkles and the like. */
   positions(): THREE.Vector3[] {
     return this.states.map((_st, index) => {
       const slot = this.slots[index]!;
-      return new THREE.Vector3(slot.x, slot.y + this.height * (slot.scale ?? 1) * 0.7, slot.z);
+      return machinePoint(slot, this.height * 0.7, new THREE.Vector3());
     });
   }
 
@@ -307,10 +332,22 @@ export class UnitRig {
 
   sync(owned: number, animate: boolean, delay = 0): void {
     const count = Math.min(owned, this.slots.length);
-    const tier = tierOf(owned);
+    const rank = machineRank(owned);
     // Crossing a milestone: every copy already standing changes its look, one after another.
-    if (animate && tier > this.tier) this.states.forEach((st, index) => (st.morph = -delay - index * MORPH_STAGGER));
-    this.tier = tier;
+    if (rank !== this.rank) {
+      this.states.forEach((st, index) => {
+        st.rank = rank;
+        st.morph = animate && rank > this.rank ? -delay - index * MORPH_STAGGER : 1;
+      });
+      const plate = this.rig.materials.body.uniforms.uPlate!.value as THREE.Vector4;
+      if (rank >= 5) plate.set(1, 0.57, 0.12, 0.9);
+      else if (rank >= 4) plate.set(1, 0.51, 0.34, 0.66);
+      else if (rank >= 3) plate.set(0.72, 0.84, 1, 0.54);
+      else plate.set(0.88, 0.32, 0.135, rank > 0 ? 0.34 : 0);
+    }
+    this.rank = rank;
+    this.tier = rank >= 5 ? 3 : rank >= 3 ? 2 : rank >= 2 ? 1 : 0;
+    if (!this.states.length) this.approach.set(0, 0, 0);
     let queued = 0;
     while (this.states.length < count) {
       const period = this.def.interval[1];
@@ -320,6 +357,7 @@ export class UnitRig {
         beat: animate ? 0 : Number.POSITIVE_INFINITY,
         enterX: 0,
         timer: this.host.rng.range(0.3, period),
+        sinceShot: Infinity,
         period,
         hop: new Spring(0, 260, 11),
         shake: 0,
@@ -327,6 +365,7 @@ export class UnitRig {
         spin: this.host.rng.range(0, 6),
         lidSpin: 0,
         sunk: -1,
+        rank,
         morph: 1,
         travel: 0,
         poke: new Spring(0, POKE_STIFFNESS, 9),
@@ -372,7 +411,7 @@ export class UnitRig {
       if (st.age < 0 || st.sunk >= 1) return;
       const slot = this.slots[copy]!;
       const s = slot.scale ?? 1;
-      const center = hit.set(slot.x, slot.y + ((this.height + this.lowest) / 2) * s, slot.z);
+      const center = machinePoint(slot, (this.height + this.lowest) / 2, hit);
       const radius = Math.max(this.height * 0.5, this.radius) * s * 0.85;
       ray.copy(sceneRay);
       if (ray.distanceSqToPoint(center) > radius * radius) return;
@@ -398,16 +437,18 @@ export class UnitRig {
     const def = this.def;
     const rig = this.rig;
     if (this.path) this.followPath(dt);
-    const speed = 1 + this.tier * 0.35;
+    const speed = 1 + Math.min(5, this.rank) * 0.21;
     const calm = this.host.calm;
     const entrance = calm ? CALM_ENTRANCE : this.entrance;
     const followHover = 1 - Math.exp(-dt * 14);
     let shown = 0;
+    let through = -1;
     const put = (part: number, matrix: THREE.Matrix4): void => {
       rig.setMatrix(shown, part, matrix);
+      if (matrix !== HIDDEN && part > through) through = part;
       // The chassis can move within the slot (truck, airship, station). The train uses
       // part 0 for the engine and part 1 for each wagon.
-      if (part === 0 && this.badgePart >= 0 && this.tier >= 2) this.badgeMount.copy(matrix === HIDDEN ? this.base : matrix);
+      if (part === 0 && this.badgePart >= 0 && this.rank >= 1) this.badgeMount.copy(matrix === HIDDEN ? this.base : matrix);
     };
     const tints = this.tints;
     const tintedCopies = this.tintedCopies;
@@ -430,22 +471,18 @@ export class UnitRig {
       st.timer -= dt * tempo * speed;
       st.spin += dt * (2.2 + tempo) * speed;
       if (this.path) st.travel = (this.travel - index * this.path.spacing) / s;
+      else if (def.wagonMuzzle) st.travel += dt * speed * 0.92; // Running on rollers in the photo studio.
       const rotation = slot.rotation ?? 0;
       st.enter = Math.min(1, st.age / entrance.seconds);
-      if (st.timer <= 0 && st.enter >= 1) {
+      // A poke or frenzy can request the next cycle while a second cup is still on
+      // its way. Finish the pose before rearming. This never gates production income.
+      const finished = !def.release || st.sinceShot >= def.release[def.release.length - 1]!.after + 0.09;
+      const firing = st.timer <= 0 && st.enter >= 1 && finished;
+      if (firing) {
         st.period = this.host.rng.range(def.interval[0], def.interval[1]);
         st.timer = st.period;
         st.shake = 1;
         st.hop.kick(1.9);
-        // Muzzle position in world space, honoring the slot's turn and scale.
-        const c = Math.cos(rotation);
-        const sn = Math.sin(rotation);
-        const [mx, my, mz] = def.muzzle;
-        const x = slot.x + (mx * c + mz * sn) * s;
-        const y = slot.y + my * s;
-        const z = slot.z + (-mx * sn + mz * c) * s;
-        def.fire?.(st, this.host, x, y, z, s);
-        this.host.launch(x, y, z);
       }
       st.shake = Math.max(0, st.shake - dt * 3.2);
       st.kick = Math.max(0, st.kick - dt * 1.55);
@@ -456,14 +493,17 @@ export class UnitRig {
       st.enterX = frame.x;
       const c = Math.cos(rotation);
       const sn = Math.sin(rotation);
-      if (st.beat < entrance.beats.length) {
-        const [mx, my, mz] = def.muzzle;
+      if (slot.up) lean.setFromUnitVectors(UP, slot.up);
+      if (st.beat < entrance.beats.length && st.age >= entrance.beats[st.beat]!.at) {
+        const [mx, my, mz] = index > 0 && def.wagonMuzzle ? def.wagonMuzzle : def.muzzle;
+        anchor.set(mx * c + mz * sn, my, -mx * sn + mz * c).multiplyScalar(s);
+        if (slot.up) anchor.applyQuaternion(lean);
         spot.x = slot.x;
         spot.y = slot.y;
         spot.z = slot.z;
-        spot.mx = slot.x + (mx * c + mz * sn) * s;
-        spot.my = slot.y + my * s;
-        spot.mz = slot.z + (-mx * sn + mz * c) * s;
+        spot.mx = slot.x + anchor.x;
+        spot.my = slot.y + anchor.y;
+        spot.mz = slot.z + anchor.z;
         spot.s = s;
         while (st.beat < entrance.beats.length && st.age >= entrance.beats[st.beat]!.at) {
           entrance.beats[st.beat]!.run(this.host, spot, st);
@@ -474,7 +514,10 @@ export class UnitRig {
         const before = st.morph;
         st.morph = Math.min(1, st.morph + dt / MORPH_SECONDS);
         // The moment it starts: a burst of sparkles where it stands.
-        if (before < 0 && st.morph >= 0) this.host.sparkle(slot.x, slot.y + height * 0.75, slot.z, 0.7 * s);
+        if (before <= 0 && st.morph > 0) {
+          machinePoint(slot, this.height * 0.75, anchor);
+          this.host.sparkle(anchor.x, anchor.y, anchor.z, 0.7 * s);
+        }
         const m = Math.max(0, st.morph);
         if (!calm && m > 0 && m < 1) {
           const bump = Math.sin(m * Math.PI);
@@ -499,21 +542,39 @@ export class UnitRig {
       frame.sx *= 1 - poke * 0.08 + st.hover * 0.02;
       frame.sz *= 1 - poke * 0.08 + st.hover * 0.02;
       const jitter = st.shake * 0.018 * s;
-      pos.set(
-        slot.x + (frame.x * c + frame.z * sn) * s + Math.sin(time * 61 + index) * jitter,
-        slot.y + (frame.y + Math.max(0, hop) * 0.06) * s - st.sunk * st.sunk * height * 0.85,
-        slot.z + (-frame.x * sn + frame.z * c) * s + Math.cos(time * 53 + index) * jitter,
-      );
+      pos.set((frame.x * c + frame.z * sn) * s, (frame.y + Math.max(0, hop) * 0.06) * s - st.sunk * st.sunk * height * 0.85, (-frame.x * sn + frame.z * c) * s);
+      if (slot.up) pos.applyQuaternion(lean);
+      if (index === 0) this.approach.copy(pos);
+      pos.x += slot.x + Math.sin(time * 61 + index) * jitter;
+      pos.y += slot.y;
+      pos.z += slot.z + Math.cos(time * 53 + index) * jitter;
       const squash = 1 - hop * 0.05;
       quat.setFromEuler(euler.set(0, rotation, 0));
       // On curved ground the machine leans with the surface.
-      if (slot.up) quat.premultiply(lean.setFromUnitVectors(UP, slot.up));
+      if (slot.up) quat.premultiply(lean);
       quat.multiply(turn.setFromEuler(euler.set(frame.rx, frame.ry, frame.rz)));
       const shrink = s * (1 - st.sunk * 0.3);
       const wide = shrink * (1 + (1 - squash) * 0.5);
       scale.set(wide * frame.sx, shrink * squash * frame.sy, wide * frame.sz);
       this.base.compose(pos, quat, scale);
+      const beforeShot = firing ? -1 : st.sinceShot;
+      st.sinceShot = firing ? 0 : st.sinceShot + dt;
+      if (firing) {
+        // Follow this frame's actual lean, recoil, squash and upgrade turn.
+        const outlet = index > 0 && def.wagonMuzzle ? def.wagonMuzzle : def.muzzle;
+        const { x, y, z } = anchor.fromArray(outlet).applyMatrix4(this.base);
+        def.fire?.(st, this.host, x, y, z, s, index);
+        if (!def.release) this.host.launch(x, y, z);
+      }
       def.pose(st, time, index, this.tier, this.base, put);
+      if (def.release && beforeShot < def.release[def.release.length - 1]!.after) {
+        for (const beat of def.release) {
+          if (beat.after <= beforeShot || st.sinceShot < beat.after) continue;
+          const source = beat.part === undefined ? this.base : rig.getMatrix(shown, beat.part, delivery);
+          const { x, y, z } = anchor.fromArray(beat.at).applyMatrix4(source);
+          this.host.launch(x, y, z);
+        }
+      }
       if (this.badgePart >= 0) this.poseBadge(st, put);
       // Only the draw index is compacted. Motion, wear, picking and machine colors follow the slot.
       if (tints && tintedCopies && tintedCopies[shown] !== index) {
@@ -527,6 +588,7 @@ export class UnitRig {
       shown += 1;
     });
     if (colorsChanged) rig.body.instanceColor!.needsUpdate = true;
+    rig.trimAfter(through);
     rig.commit(shown);
     rig.setHover(glowCopy, glow > 0.01 ? glow : 0);
     rig.setBounds(shown > 0 ? bounds.getBoundingSphere(sphere) : null);
@@ -538,17 +600,22 @@ export class UnitRig {
     this.track?.update(dt, calm);
   }
 
-  /** Silver at 50, gold at 100; pinned on with a little spring as the look changes. */
+  /** The pin gets a spring of its own. The wings unfold a beat later. */
   private poseBadge(st: UnitState, put: (part: number, matrix: THREE.Matrix4) => void): void {
+    if (!this.rank) return; // The trimmed index range excludes every badge.
     const badge = this.def.badge!;
-    const silver = this.badgePart;
-    const gold = silver + 1;
-    const shownPart = this.tier >= 3 ? gold : this.tier === 2 ? silver : -1;
+    const medal = this.rank < 3 ? 0 : this.rank < 5 ? 1 : 3;
     const grow = st.morph >= 1 ? 1 : easeOutBack(THREE.MathUtils.clamp(st.morph * 1.6 - 0.25, 0, 1), 2.4);
     const [x, y, z] = badge.at;
-    for (const part of [silver, gold]) {
-      if (part !== shownPart || grow <= 0) put(part, HIDDEN);
-      else putLocal(this.badgeMount, put, part, x, y, z, badge.rx ?? 0, badge.ry ?? 0, 0, badge.size * grow);
+    for (let i = 0; i < 4; i++) {
+      const part = this.badgePart + i;
+      const wings = i === 2 && this.rank >= 4;
+      if ((i !== medal && !wings) || grow <= 0) put(part, HIDDEN);
+      else {
+        const radius = badge.size * grow;
+        const spread = wings && st.morph < 1 ? easeOutBack(THREE.MathUtils.clamp(st.morph * 2.4 - 1.2, 0, 1)) : 1;
+        putLocal(this.badgeMount, put, part, x, y, z, badge.rx ?? 0, badge.ry ?? 0, 0, radius * spread, radius, radius);
+      }
     }
   }
 }

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { MILESTONES, PRODUCERS_IN_ORDER } from '../content/producers.ts';
 import type { PostParams } from '../render/core/pipeline.ts';
-import { el, setClass } from './dom.ts';
+import { sightFov, type Sight } from '../render/sights.ts';
+import { el, setClass, setPresentation } from './dom.ts';
 import { feedback } from './feedback.ts';
+import { ICONS, UNIT_ICONS } from './icons.ts';
 import { motionPrefs } from './motion.ts';
 import { pressable } from './press.ts';
 import { Segmented } from './segmented.ts';
@@ -18,7 +21,11 @@ export interface PhotoHost {
   /** Gives the camera back, to glide home from where photo mode left it. */
   end(position: THREE.Vector3, target: THREE.Vector3): void;
   /** Keep the scene moving while the economy is frozen, or hold it still. */
-  setAnimate(on: boolean): void;
+  setSpeed(speed: number): void;
+  sights(): Sight[];
+  owned(): readonly number[];
+  showMachine(unit: number, owned: number): { target: THREE.Vector3; distance: number };
+  hideMachine(): void;
   /** How far away the thing under this point on screen is; null over nothing in particular. */
   distanceAt(clientX: number, clientY: number): number | null;
   /** Shifts the picture sideways, as the game does to keep clear of the shop. */
@@ -44,6 +51,11 @@ export function photoFileName(stage: number, at: Date): string {
 /** Warm, cool and black and white, applied over the scene's own grading. */
 const FILTERS = ['原片', '暖', '冷', '黑白'];
 const EXPOSURE_STOPS = 1.5;
+const SPEEDS = [0, 1, 0.25];
+const MOTION_LABELS = ['定格', '播放', '慢放'];
+const TRIMS = ['原装', '铜章', '勋章', '银装', '玫瑰金', '金装'];
+const SCENE_HINT = '拖动环绕 · 滚轮缩放 · 右键或 Shift 拖动平移 · 点一下对焦 · H 隐藏工具栏 · Esc 退出';
+const STUDIO_HINT = '点机器开工 · 拖动环绕 · 滚轮缩放 · H 隐藏工具栏 · Esc 退出';
 
 interface SavedLook {
   exposure: number;
@@ -70,6 +82,21 @@ export class PhotoMode {
   private readonly tiltButton: HTMLButtonElement;
   private readonly motionButton: HTMLButtonElement;
   private readonly exposureInput: HTMLInputElement;
+  private readonly hint: HTMLElement;
+  private readonly locations: HTMLSelectElement;
+  private panorama: { eye: THREE.Vector3; target: THREE.Vector3; fov: number; focus: number; range: number } | null = null;
+  private view: Sight | null = null;
+  private sceneFov = 0;
+  private sceneAspect = 1;
+  private readonly display: HTMLButtonElement;
+  private readonly rotation: HTMLButtonElement;
+  private readonly model: HTMLSelectElement;
+  private readonly trim: HTMLSelectElement;
+  private readonly icon: HTMLElement;
+  private sceneShot: {
+    position: THREE.Vector3; target: THREE.Vector3; home: THREE.Vector3;
+    reach: number; speed: number; look: SavedLook; focus: number; range: number; fov: number;
+  } | null = null;
   private controls: OrbitControls | null = null;
   private saved: SavedLook | null = null;
   private home = new THREE.Vector3();
@@ -77,11 +104,12 @@ export class PhotoMode {
   private filter = 0;
   private stops = 0;
   private tilt = false;
-  private animate = false;
+  private speed = 0;
   private hidden = false;
   private shooting = false;
   private down: { x: number; y: number } | null = null;
   private lastUpdate = 0;
+  private redraw = true;
   active = false;
 
   constructor(root: HTMLElement, host: PhotoHost) {
@@ -90,6 +118,46 @@ export class PhotoMode {
     this.flash = el('div', 'photo-flash', root);
     // Viewfinder marks in the corners and the middle: part of the interface, never of the picture.
     el('div', 'photo-frame', root).setAttribute('aria-hidden', 'true');
+    const studio = el('div', 'photo-studio', root);
+    studio.setAttribute('role', 'group');
+    studio.setAttribute('aria-label', '取景与展台');
+    this.locations = el('select', 'photo-locations', studio);
+    this.locations.setAttribute('aria-label', '取景位置');
+    this.locations.addEventListener('change', () => this.chooseSight());
+    this.display = el('button', 'studio-toggle', studio);
+    this.display.dataset.action = 'photo-studio';
+    this.icon = el('span', 'studio-icon', this.display);
+    el('span', '', this.display, '机器展台');
+    pressable(this.display, {
+      scale: 0.96,
+      action: () => this.sceneShot ? this.leaveStudio() : this.enterStudio(),
+    });
+    const labels = el('div', 'studio-strip', studio);
+    const arrow = (delta: number): void => {
+      const button = el('button', 'studio-arrow', labels);
+      button.setAttribute('aria-label', delta < 0 ? '上一台' : '下一台');
+      pressable(button, {
+        action: () => {
+          const n = this.model.length;
+          this.model.selectedIndex = (this.model.selectedIndex + delta + n) % n;
+          this.chooseModel();
+        },
+      });
+    };
+    arrow(-1);
+    this.model = el('select', 'studio-model', labels);
+    this.model.setAttribute('aria-label', '已购机器');
+    this.model.addEventListener('change', () => this.chooseModel());
+    arrow(1);
+    this.trim = el('select', 'studio-trim', labels);
+    this.trim.setAttribute('aria-label', '已解锁款式');
+    this.trim.addEventListener('change', () => this.chooseTrim());
+    this.rotation = el('button', 'studio-rotate', labels, '环绕');
+    this.rotation.dataset.action = 'photo-orbit';
+    pressable(this.rotation, {
+      scale: 0.95,
+      action: () => this.setOrbit(!this.controls?.autoRotate),
+    });
     this.bar = el('div', 'photo-bar glass', root);
     this.bar.setAttribute('role', 'toolbar');
     this.bar.setAttribute('aria-label', '拍照模式');
@@ -127,14 +195,13 @@ export class PhotoMode {
       },
     });
 
-    this.motionButton = el('button', 'photo-tool', this.bar, '画面：定格');
+    this.motionButton = el('button', 'photo-tool photo-motion', this.bar, MOTION_LABELS[0]);
     this.motionButton.dataset.action = 'photo-motion';
     pressable(this.motionButton, {
       scale: 0.94,
       action: () => {
-        this.animate = !this.animate;
-        feedback.toggle(this.animate);
-        this.host.setAnimate(this.animate);
+        this.speed = (this.speed + 1) % SPEEDS.length;
+        feedback.toggle(this.speed !== 0);
         this.syncButtons();
       },
     });
@@ -144,12 +211,14 @@ export class PhotoMode {
     shutter.setAttribute('aria-label', '拍照');
     pressable(shutter, { scale: 0.9, action: () => void this.shoot() });
 
-    el('div', 'photo-hint', root, '拖动环绕 · 滚轮缩放 · 右键或 Shift 拖动平移 · 点一下对焦 · H 隐藏工具栏 · Esc 退出');
+    this.hint = el('div', 'photo-hint', root, SCENE_HINT);
 
     // Ahead of the menus and the cannon gauge, so their keys do nothing while the camera is ours.
     window.addEventListener('keydown', (event) => this.onKey(event), { capture: true });
     host.canvas.addEventListener('pointerdown', (event) => {
-      if (this.active && event.button === 0) this.down = { x: event.clientX, y: event.clientY };
+      if (!this.active) return;
+      this.down = event.button === 0 && event.isPrimary ? { x: event.clientX, y: event.clientY } : null;
+      if (this.sceneShot && this.controls?.autoRotate) this.setOrbit(false);
     });
     host.canvas.addEventListener('pointerup', (event) => {
       const down = this.down;
@@ -158,18 +227,16 @@ export class PhotoMode {
       if (!this.active || !down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
       const distance = this.host.distanceAt(event.clientX, event.clientY);
       if (distance === null) return;
+      this.redraw = true;
       this.host.post.focusDistance = distance;
       feedback.select();
       this.showFocus(event.clientX, event.clientY);
     });
   }
 
-  enter(): void {
-    if (this.active || !this.host.canEnter()) return;
-    this.active = true;
-    const { target, distance } = this.host.begin();
+  private look(): SavedLook {
     const p = this.host.post;
-    this.saved = {
+    return {
       exposure: p.exposure,
       saturation: p.saturation,
       contrast: p.contrast,
@@ -179,16 +246,36 @@ export class PhotoMode {
       focusRange: p.focusRange,
       tilt: p.tilt.clone(),
     };
+  }
+
+  enter(): void {
+    if (this.active || !this.host.canEnter()) return;
+    this.active = true;
+    const { target, distance } = this.host.begin();
+    this.sceneFov = this.host.camera.fov;
+    this.sceneAspect = this.host.camera.aspect;
+    this.saved = this.look();
     this.tilt = this.saved.tilt.x > 0.05;
     this.filter = 0;
     this.stops = 0;
-    this.animate = false;
+    this.speed = 0;
     this.hidden = false;
     this.filters.select(0, false);
     this.exposureInput.value = '0';
+    this.locations.replaceChildren(new Option('场景全景', '0'));
+    for (const view of this.host.sights()) this.locations.add(new Option(view.title, String(this.locations.length)));
+    this.frame(target, distance);
+    setPresentation(this.root, 'photo', true);
+    this.syncButtons();
+    feedback.open();
+    this.applyLook();
+  }
+
+  private frame(target: THREE.Vector3, distance: number): void {
+    this.redraw = true;
+    this.controls?.dispose();
     this.home.copy(target);
     this.reach = distance;
-
     const controls = new OrbitControls(this.host.camera, this.host.canvas);
     controls.target.copy(target);
     // Without reduced motion the camera coasts to a stop; with it, it stops where it is let go.
@@ -198,30 +285,143 @@ export class PhotoMode {
     // Slower than the default turn, for framing a picture rather than spinning the scene.
     controls.rotateSpeed = 0.55;
     controls.minDistance = distance * 0.25;
-    controls.maxDistance = distance * 1.6;
+    controls.maxDistance = distance * (this.sceneShot ? 1.21 : 1.6);
+    controls.autoRotateSpeed = 2.1;
     // Never under the floor, never straight down.
     controls.minPolarAngle = 0.12;
     controls.maxPolarAngle = Math.PI * 0.48;
+    this.controls = controls;
     controls.addEventListener('change', () => this.keepInScene());
     controls.update();
-    this.controls = controls;
     this.lastUpdate = performance.now();
+  }
 
-    setClass(this.root, 'is-photo', true);
+  private chooseSight(): void {
+    const { camera, post } = this.host;
+    const view = this.host.sights()[this.locations.selectedIndex - 1];
+    if (!this.view) {
+      this.panorama = {
+        eye: camera.position.clone(), target: this.controls!.target.clone(), fov: camera.fov,
+        focus: post.focusDistance, range: post.focusRange,
+      };
+    }
+    this.view = view ?? null;
+    if (!view) {
+      const old = this.panorama!;
+      camera.position.copy(old.eye);
+      camera.fov = old.fov;
+      post.focusDistance = old.focus;
+      post.focusRange = old.range;
+      this.frame(old.target, camera.position.distanceTo(old.target));
+      this.panorama = null;
+    } else {
+      const target = new THREE.Vector3(...view.at);
+      camera.position.set(...view.eye);
+      camera.fov = sightFov(view, camera.aspect);
+      post.focusDistance = camera.position.distanceTo(target);
+      post.focusRange = Math.max(1.4, post.focusDistance * 0.34);
+      this.frame(target, post.focusDistance);
+    }
+    this.host.setViewShift(0);
+    camera.updateProjectionMatrix();
+    feedback.select();
+  }
+
+  private enterStudio(): void {
+    this.sceneShot = {
+      position: this.host.camera.position.clone(), target: this.controls!.target.clone(),
+      home: this.home.clone(), reach: this.reach, speed: this.speed, look: this.saved!,
+      focus: this.host.post.focusDistance, range: this.host.post.focusRange, fov: this.host.camera.fov,
+    };
+    this.model.replaceChildren();
+    const owned = this.host.owned();
+    for (const producer of PRODUCERS_IN_ORDER) {
+      if (owned[producer.id]! > 0) this.model.add(new Option(producer.name, String(producer.id)));
+    }
+    // The first pan can sit for a portrait before the player has bought anything.
+    if (this.model.length === 0) this.model.add(new Option('小奶锅 · 预览', '0'));
+    this.model.disabled = this.model.length === 1;
+    this.model.parentElement!.querySelectorAll('button.studio-arrow').forEach((node) => {
+      (node as HTMLButtonElement).disabled = this.model.disabled;
+    });
+    this.model.selectedIndex = this.model.length - 1;
+    this.speed = motionPrefs.reduced ? 0 : 1;
+    this.chooseModel();
+    this.saved = this.look();
     this.syncButtons();
-    feedback.open();
     this.applyLook();
+  }
+
+  private leaveStudio(): void {
+    const shot = this.sceneShot!;
+    this.sceneShot = null;
+    this.host.hideMachine();
+    this.host.camera.position.copy(shot.position);
+    this.host.camera.fov = shot.fov;
+    this.host.camera.updateProjectionMatrix();
+    this.frame(shot.target, shot.reach);
+    this.home.copy(shot.home);
+    this.host.post.focusDistance = shot.focus;
+    this.host.post.focusRange = shot.range;
+    this.speed = shot.speed;
+    this.saved = shot.look;
+    this.syncButtons();
+    this.applyLook();
+  }
+
+  private chooseModel(): void {
+    const unit = Number(this.model.value);
+    const owned = this.host.owned()[unit]!;
+    this.icon.innerHTML = UNIT_ICONS[unit]!;
+    this.trim.replaceChildren(new Option(TRIMS[0], '1'));
+    for (const { at } of MILESTONES) {
+      if (owned >= at) this.trim.add(new Option(`${at} · ${TRIMS[this.trim.length]}`, String(at)));
+    }
+    this.trim.selectedIndex = this.trim.length - 1;
+    this.trim.disabled = this.trim.length === 1;
+    const spin = this.controls?.autoRotate ?? false;
+    const { target, distance } = this.host.showMachine(unit, Number(this.trim.value));
+    this.frame(target, distance);
+    this.setOrbit(spin);
+  }
+
+  private chooseTrim(): void {
+    this.redraw = true;
+    // Comparing trims keeps the precise viewing angle, focus and zoom.
+    const { camera, post } = this.host;
+    const { focusDistance } = post;
+    const position = camera.position.clone();
+    this.host.showMachine(Number(this.model.value), Number(this.trim.value));
+    camera.position.copy(position);
+    camera.lookAt(this.controls!.target);
+    post.focusDistance = focusDistance;
+    feedback.select();
+  }
+
+  private setOrbit(enabled: boolean): void {
+    this.redraw = true;
+    if (this.controls) this.controls.autoRotate = enabled;
+    setClass(this.rotation, 'is-on', enabled);
+    this.rotation.setAttribute('aria-pressed', String(enabled));
   }
 
   exit(): void {
     if (!this.active) return;
+    if (this.sceneShot) this.leaveStudio();
+    this.down = null;
     this.active = false;
     const controls = this.controls!;
     this.restoreLook();
-    this.host.end(this.host.camera.position.clone(), controls.target.clone());
+    // Start the glide from the panorama. A direct flight back from the front
+    // row or from the moon would pass through the audience or the planet.
+    const old = this.panorama;
+    if (old) this.host.camera.fov = old.fov;
+    this.host.end(old?.eye ?? this.host.camera.position.clone(), old?.target ?? controls.target.clone());
+    this.panorama = null;
+    this.view = null;
     controls.dispose();
     this.controls = null;
-    setClass(this.root, 'is-photo', false);
+    setPresentation(this.root, 'photo', false);
     setClass(this.root, 'is-photo-bare', false);
     feedback.close();
   }
@@ -231,14 +431,34 @@ export class PhotoMode {
     else this.enter();
   }
 
+  /** The resize handler has already cleared the framebuffer. Unfreeze one frame,
+   * even if the new dimensions were consumed before the next animation tick. */
+  resize(): void {
+    if (this.active) this.redraw = true;
+  }
+
+  /** Frozen shots can keep the last frame once orbit damping and the shop shift have settled. */
+  get canRest(): boolean {
+    return this.active && this.speed === 0 && !this.controls?.autoRotate && !this.redraw && this.host.viewShift() === 0;
+  }
+
   /** Every frame while open: the camera's own easing, and the picture centered again. */
   update(): void {
     if (!this.active || !this.controls) return;
+    this.redraw = false;
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastUpdate) / 1000);
     this.lastUpdate = now;
-    this.controls.update();
+    this.controls.update(dt);
     const camera = this.host.camera;
+    if (!this.sceneShot) {
+      if (this.view) camera.fov = sightFov(this.view, camera.aspect);
+      else {
+        // Preserve the shorter edge when rotating a free composition.
+        const fit = Math.min(1, this.sceneAspect) / Math.max(0.32, Math.min(1, camera.aspect));
+        camera.fov = fit === 1 ? this.sceneFov : 360 / Math.PI * Math.atan(Math.tan(this.sceneFov * Math.PI / 360) * fit);
+      }
+    }
     camera.near = Math.max(0.05, camera.position.distanceTo(this.controls.target) * 0.03);
     // The shop is gone, so the picture no longer needs to sit off to one side.
     const shift = this.host.viewShift();
@@ -247,11 +467,13 @@ export class PhotoMode {
   }
 
   private keepInScene(): void {
+    this.redraw = true;
     const controls = this.controls;
     if (!controls) return;
     // Panning stays within reach of where the shot was aimed, and never sinks below it.
     const offset = controls.target.clone().sub(this.home);
-    const limit = this.reach * 0.6;
+    if (this.sceneShot || this.view) this.host.post.focusDistance = this.host.camera.position.distanceTo(controls.target);
+    const limit = this.reach * (this.sceneShot ? 0.15 : 0.6);
     if (offset.length() > limit) {
       const back = offset.setLength(limit).add(this.home).sub(controls.target);
       controls.target.add(back);
@@ -266,6 +488,7 @@ export class PhotoMode {
   }
 
   private applyLook(): void {
+    this.redraw = true;
     const base = this.saved;
     if (!base) return;
     const p = this.host.post;
@@ -316,15 +539,24 @@ export class PhotoMode {
   }
 
   private syncButtons(): void {
-    this.motionButton.textContent = this.animate ? '画面：播放' : '画面：定格';
-    this.motionButton.setAttribute('aria-pressed', String(this.animate));
-    setClass(this.motionButton, 'is-on', this.animate);
+    this.redraw = true;
+    this.host.setSpeed(SPEEDS[this.speed]!);
+    this.motionButton.textContent = MOTION_LABELS[this.speed]!;
+    this.motionButton.title = '切换定格、播放和慢放';
+    setClass(this.motionButton, 'is-on', this.speed > 0);
+    setClass(this.root, 'is-studio', !!this.sceneShot);
+    this.display.setAttribute('aria-pressed', String(!!this.sceneShot));
+    this.display.lastElementChild!.textContent = this.sceneShot ? '返回场景' : '机器展台';
+    if (!this.sceneShot) this.icon.innerHTML = ICONS.unit;
+    this.hint.textContent = this.sceneShot ? STUDIO_HINT : SCENE_HINT;
   }
 
   private async shoot(): Promise<void> {
     if (!this.active || this.shooting) return;
     this.shooting = true;
     try {
+      const name = this.host.fileName();
+      const filename = this.sceneShot ? name.replace(/^popcorn-[a-z]+-/, `popcorn-toy${this.model.value}-x${this.trim.value}-`) : name;
       const blob = await this.host.snapshot();
       this.host.shutterSound();
       this.flash.getAnimations().forEach((animation) => animation.cancel());
@@ -333,7 +565,7 @@ export class PhotoMode {
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = this.host.fileName();
+      link.download = filename;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10000);
     } finally {

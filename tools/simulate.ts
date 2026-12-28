@@ -13,6 +13,12 @@ export const TOLERANCE = 0.15;
 
 const started = performance.now();
 const reports = BOT_PROFILES.map((profile) => runBot(profile));
+const comparison = BOT_PROFILES.flatMap((profile, i) => [
+  { strategy: '逐台', report: reports[i]! },
+  { strategy: '混合', report: runBot({ ...profile, batches: 'mixed' }) },
+  { strategy: '十台起购（对照）', report: runBot({ ...profile, batches: 'ten-first' }) },
+  { strategy: '首台后升档', report: runBot({ ...profile, batches: 'steps' }) },
+]);
 const elapsed = ((performance.now() - started) / 1000).toFixed(1);
 
 const f1 = (value: number): string => (Number.isFinite(value) ? value.toFixed(1) : '未到达');
@@ -69,6 +75,16 @@ row('总购买次数', (r) => String(r.purchases));
 row('口味', (r) => `${r.flavors}/${FLAVORS.length}`);
 row('升级', (r) => String(r.upgrades));
 row('成就', (r) => `${r.achievements}/${ACHIEVEMENTS.length}`);
+lines.push(
+  '', '## 购买方式对照', '',
+  '同一类玩家的四次模拟使用相同的初始种子、点击频率、购买决策间隔和大炮策略。逐台组每次添一台，混合组同时评估单台和下一档的回本时间。商店的「升档」先买一台同类设备，之后一次买到下一档。十台起购是用于检验首购等待的对照组。各组都能购买口味和升级。升档按每台实际价格求和，增产包括现有设备补发的倍率和下游联动。', '',
+  '表内笔数包含设备、口味和升级，不计切换购买方式的操作。记录的是一组确定性策略。不同购买会改变后续收入、随机事件时机和等待时间，不能据此保证每位玩家节省相同比例的时间。', '',
+  '| 玩家 | 方式 | 首购秒 | 第二种设备秒 | 购买笔数 | 通关分钟 | 最长购买间隔（秒） | 口味 | 升级 |',
+  '|---|---|---:|---:|---:|---:|---:|---:|---:|',
+);
+for (const { strategy, report: r } of comparison) {
+  lines.push(`| ${r.name} | ${strategy} | ${f1(r.firstPurchaseSeconds)} | ${f1(r.secondKindSeconds)} | ${r.purchases} | ${r.finished ? f1(r.endMinutes) : '未通关'} | ${Math.round(r.longestWaitMinutes * 60)} | ${r.flavors} | ${r.upgrades} |`);
+}
 lines.push('', '## 每种单位的购买情况', '');
 lines.push('按商店顺序排列。', '');
 lines.push(`| 单位 | ${reports.map((r) => `${r.name}：数量 / 首购 / 末购（分钟）`).join(' | ')} |`, `|---|${reports.map(() => '---').join('|')}|`);
@@ -104,6 +120,9 @@ for (const upgrade of UPGRADES) {
 const active = reports[0]!;
 const idle = reports[1]!;
 const failures: string[] = [];
+for (const { strategy, report: r } of comparison) {
+  if (!r.finished || r.flavors !== FLAVORS.length || r.owned.some(n => !n)) failures.push(`${r.name}采用${strategy}时未完成全部场景、设备或口味`);
+}
 STAGE_TARGETS.forEach((target, index) => {
   const actual = active.stageMinutes[index]!;
   if (!(Math.abs(actual - target) <= target * TOLERANCE)) failures.push(`${STAGES[index]!.name}：${f1(actual)} 分钟，目标 ${target}±${TOLERANCE * 100}%`);

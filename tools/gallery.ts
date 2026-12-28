@@ -1,12 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 import { preview } from 'vite';
-import { DECOR } from '../src/content/decor.ts';
-import { PRODUCERS } from '../src/content/producers.ts';
-import { EventBus } from '../src/events/bus.ts';
-import { createState, Simulation } from '../src/sim/simulation.ts';
-import { serializeSave } from '../src/sim/save.ts';
-import { totalAt } from './shot-presets.ts';
+import { seedGame } from './lib/sample-save.ts';
 import { GPU_ARGS } from './lib/gpu-args.ts';
 import { argValue } from './lib/harness.ts';
 
@@ -22,20 +17,6 @@ const server = await preview({ build: { outDir: argValue('dist') ?? 'dist' }, pr
 const url = server.resolvedUrls!.local[0]!;
 mkdirSync(out, { recursive: true });
 
-function savedGame(stage: number): string {
-  const state = createState();
-  state.stage = stage;
-  state.stats.clicks = 100;
-  state.totalEarned = state.popcorn = totalAt(stage, [0.65, 0.58, 0.62, 0.56, 0.53][stage]!);
-  state.legacy.lifetimeEarned = state.totalEarned;
-  state.flavors = state.legacy.flavorAlbum = [0, 2, 3, 4, 8][stage]!;
-  state.owned = PRODUCERS.map(({ unlockStage, order }) =>
-    unlockStage > stage ? 0 : Math.min(55, (stage - unlockStage) * 14 + [5, 3, 2][order % 3]!));
-  state.upgrades = DECOR.filter((item) => item.stage <= stage).map((item) => item.id);
-  new Simulation(new EventBus(), state).checkAchievements();
-  return serializeSave(state);
-}
-
 const browser = await chromium.launch({ args: GPU_ARGS });
 try {
   for (const [stage, name] of names.entries()) {
@@ -44,23 +25,7 @@ try {
       viewport: { width: width!, height: height! }, deviceScaleFactor: dpr,
     });
     const page = await context.newPage();
-    // Populate the same database as a returning player before loading the game.
-    const seed = new URL('seed', url).href;
-    await page.route(seed, (route) => route.fulfill({ contentType: 'text/html', body: '<title>Save setup</title>' }), { times: 1 });
-    await page.goto(seed);
-    await page.evaluate(({ save, settings }) => new Promise<void>((resolve, reject) => {
-      const request = indexedDB.open('pop-popcorn', 1);
-      request.onupgradeneeded = () => request.result.createObjectStore('saves');
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const tx = db.transaction('saves', 'readwrite');
-        tx.objectStore('saves').put(save, 'main');
-        tx.objectStore('saves').put(settings, 'settings');
-        tx.oncomplete = () => { db.close(); resolve(); };
-        tx.onabort = () => reject(tx.error);
-      };
-    }), { save: savedGame(stage), settings: JSON.stringify({ quality }) });
+    await seedGame(page, url, stage, quality);
     const problems: string[] = [];
     page.on('pageerror', (error) => problems.push(error.message));
     page.on('console', (event) => { if (event.type() === 'error') problems.push(event.text()); });

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Rng } from '../../motion/rng.ts';
 import { QUALITY } from '../core/quality.ts';
 import type { Stage } from '../core/stage.ts';
-import { FLAKE_DETAIL_LOW } from '../geometry/popcorn.ts';
+import { FLAKE_DETAIL_LOW, FLAKE_SHAPES } from '../geometry/popcorn.ts';
 import { createPileMaterials, createPileUniforms, surfaceAtlas } from '../materials/popcorn.ts';
 import { flakeAtlas } from './batches.ts';
 
@@ -34,8 +34,8 @@ const ROW_INTERLACE = 4;
  * a thousandth of a scene's rise is still well under a pixel.
  */
 const LEVEL_STEP = 1e-3;
-/** The heap mixes the first shapes, which include a round mushroom head among the butterflies. */
-const SURFACE_SHAPES = 6;
+/** Use the whole shared atlas. Every tier gets the same mix of crinkled caps and wings. */
+const SURFACE_SHAPES = FLAKE_SHAPES;
 /** Steepest slope the cliff map can store; the heap shaders read it back with the same factor. */
 const CLIFF_RANGE = 6;
 /** A cell can only bridge a drop when one of its four corners has a slope above 2.2. */
@@ -87,6 +87,10 @@ export class Pile {
   private dirty = true;
   private energy = 0;
   private accumulator = 0;
+  // Each row has a live interval. A wave can reach only one adjacent cell per
+  // spring step, even if several steps run in a single presentation frame.
+  private live: Int16Array;
+  private nextLive: Int16Array;
 
   constructor(stage: Stage, parent: THREE.Object3D, shape: PileShape, withSurface = true) {
     this.shape = shape;
@@ -108,6 +112,8 @@ export class Pile {
     this.coveredRowCounts = new Uint16Array(res);
     this.bump = new Float32Array(cells);
     this.velocity = new Float32Array(cells);
+    this.live = new Int16Array(res * 2);
+    this.nextLive = new Int16Array(res * 2);
     this.rest = new Float32Array(cells);
     this.cliffs = new Uint8Array(cells * 2);
 
@@ -139,6 +145,11 @@ export class Pile {
     heapGeometry.rotateX(-Math.PI / 2);
     heapGeometry.translate(shape.centerX, 0, shape.centerZ);
     const heap = new THREE.Mesh(heapGeometry, materials.heap);
+    heapGeometry.addEventListener('dispose', () => {
+      this.texture.dispose();
+      this.cliffTexture.dispose();
+      materials.heapDepth.dispose();
+    });
     heap.frustumCulled = false;
     this.group.add(heap);
     stage.shadow.add(heap, materials.heapDepth);
@@ -350,19 +361,26 @@ export class Pile {
     const v = fz - j;
     const t = this.texels;
     const r = this.res;
-    const at = (a: number, b: number): number => t[(a + b * r) * 4]!;
-    return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
+    const a = (i + j * r) * 4;
+    const b = a + r * 4;
+    return (t[a]! * (1 - u) + t[a + 4]! * u) * (1 - v) + (t[b]! * (1 - u) + t[b + 4]! * u) * v;
   }
 
   /** Pushes the surface down at a point; the springs carry it outward as a ripple. */
   impact(x: number, z: number, strength: number, radius: number): void {
+    if (radius <= 0 || strength === 0) return;
     const r = this.res;
     const cells = Math.ceil(radius / this.cell);
     const ci = Math.round((x - this.minX) / this.cell);
     const cj = Math.round((z - this.minZ) / this.cell);
     const push = strength * this.shape.k;
+    const left = Math.max(1, ci - cells);
+    const right = Math.min(r - 2, ci + cells);
+    if (left > right) return;
     for (let j = Math.max(1, cj - cells); j <= Math.min(r - 2, cj + cells); j += 1) {
-      for (let i = Math.max(1, ci - cells); i <= Math.min(r - 2, ci + cells); i += 1) {
+      this.live[j * 2] = Math.min(this.live[j * 2]! || r, left);
+      this.live[j * 2 + 1] = Math.max(this.live[j * 2 + 1]!, right);
+      for (let i = left; i <= right; i += 1) {
         const dx = (i - ci) * this.cell;
         const dz = (j - cj) * this.cell;
         const d = 1 - (dx * dx + dz * dz) / (radius * radius);
@@ -418,29 +436,57 @@ export class Pile {
   }
 
   private stepSprings(): void {
-    const { bump, velocity, res: r } = this;
+    const { bump, velocity, res: r, live, nextLive } = this;
     const stiffness = 210;
     const coupling = 150;
     const damping = 13;
     let energy = 0;
-    // Delay applying displacement by one row. Its last reader is the row below,
-    // so we can finish it while both rows are still hot without changing the stencil.
+    // Retire displacement below 1/100,000 of a stove unit. Zero both fields
+    // before dropping the cell so a later impact starts from rest.
+    const epsilon = 1e-5 * this.shape.k;
     for (let j = 1; j < r - 1; j += 1) {
-      const start = j * r + 1;
-      const end = start + r - 2;
-      for (let c = start; c < end; c += 1) {
+      const row = j * 2;
+      const right = Math.max(live[row - 1]!, live[row + 1]!, live[row + 3]!);
+      if (right === 0) {
+        nextLive[row] = nextLive[row + 1] = 0;
+        continue;
+      }
+      const left = Math.min(live[row - 2]! || r, live[row]! || r, live[row + 2]! || r);
+      const start = j * r + Math.max(1, left - 1);
+      const end = j * r + Math.min(r - 2, right + 1);
+      nextLive[row] = start - j * r;
+      nextLive[row + 1] = end - j * r;
+      for (let c = start; c <= end; c += 1) {
         const b = bump[c]!;
         const around = (bump[c - 1]! + bump[c + 1]! + bump[c - r]! + bump[c + r]!) * 0.25;
         const v = velocity[c]! + ((around - b) * coupling - b * stiffness - velocity[c]! * damping) * STEP;
         velocity[c] = v;
         energy = Math.max(energy, Math.abs(v));
       }
-      if (j > 1) {
-        for (let c = start - r; c < end - r; c += 1) bump[c]! += velocity[c]! * STEP;
-      }
     }
-    for (let c = (r - 2) * r + 1; c < (r - 1) * r - 1; c += 1) bump[c]! += velocity[c]! * STEP;
     this.energy = energy / this.shape.k;
+    for (let j = 1; j < r - 1; j++) {
+      const row = j * 2;
+      if (!nextLive[row]) continue;
+      const base = j * r;
+      const end = base + nextLive[row + 1]!;
+      let first = 0;
+      let last = 0;
+      for (let c = base + nextLive[row]!; c <= end; c++) {
+        const after = bump[c]! + velocity[c]! * STEP;
+        if (Math.abs(after) < epsilon && Math.abs(velocity[c]!) < epsilon * 12) {
+          bump[c] = velocity[c] = 0;
+          continue;
+        }
+        bump[c] = after;
+        first ||= c - base;
+        last = c - base;
+      }
+      nextLive[row] = first;
+      nextLive[row + 1] = last;
+    }
+    this.live = nextLive;
+    this.nextLive = live;
   }
 
   /**
@@ -495,7 +541,7 @@ export class Pile {
     return false;
   }
 
-  /** Only covered cells can show a ripple. Keep solving the full grid so waves still travel. */
+  /** Only covered cells can show a ripple. Waves can travel through uncovered cells too. */
   private writeRipples(): void {
     const { texels, fills, bump, velocity, clear, coveredCells, coveredRowCounts, res } = this;
     const k = this.shape.k;

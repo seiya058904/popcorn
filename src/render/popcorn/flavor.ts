@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import { FLAVORS, PLAIN_FLAVOR, type FlavorDef, type FlavorEffect } from '../../content/flavors.ts';
+import { FLAVORS, PLAIN_FLAVOR, taste, type FlavorDef, type FlavorEffect, type Recipe } from '../../content/flavors.ts';
 import { clamp01, easeInOutCubic, easeOutCubic, lerp } from '../../motion/ease.ts';
 import type { Rng } from '../../motion/rng.ts';
 import type { Stage } from '../core/stage.ts';
 import { SpriteKind, type Sprites } from '../fx/sprites.ts';
-import { addToy, at, Kit, P } from '../geometry/kit.ts';
+import { crest } from '../geometry/insignia.ts';
+import { addToy, at, Kit, P, Pattern } from '../geometry/kit.ts';
 import { popcornUniforms as U } from '../materials/popcorn.ts';
 
 const EFFECT_CODE: Record<FlavorEffect, number> = { none: 0, salt: 1, rainbow: 2, stars: 3, gold: 4, mystery: 5 };
@@ -30,23 +31,50 @@ function bottleGeometry(): THREE.BufferGeometry {
       28,
       0.05,
     ),
-    { color: '#ffffff', gloss: 0.85 },
+    { color: '#ffffff', gloss: 0.79, coat: 0.48, pattern: Pattern.Enamel },
   );
-  kit.add(P.puck(0.2, 0.19, 0.16, 24, 0.03), { color: '#c7d3df', gloss: 1, matrix: at(0, 0.84, 0) });
-  for (let i = 0; i < 5; i += 1) {
-    const a = (i / 5) * Math.PI * 2;
-    kit.add(P.sphere(0.022, 6, 5), { color: '#2a2933', outline: 0, matrix: at(Math.cos(a) * 0.1, 1.0, Math.sin(a) * 0.1) });
+  const brass = { color: '#f4af48', gloss: 0.81, metal: 0.79, wear: 0.18, fixedColor: true };
+  const cream = { color: '#fff5d9', gloss: 0.78, fixedColor: true };
+  for (const y of [0.095, 0.525]) {
+    kit.add(P.puck(0.336, 0.336, 0.026, 28), { ...brass, matrix: at(0, y, 0) });
+    kit.add(P.puck(0.334, 0.334, 0.019, 28), { ...cream, matrix: at(0, y + (0.3 - y) * 0.132, 0) });
+  }
+  // Printed scallops and the same fluted cap used on the pantry jars.
+  for (let i = 0; i < 18; i++) {
+    const a = i * Math.PI / 9;
+    kit.add(P.sphere(0.035, 6, 4), { ...cream, matrix: at(Math.sin(a) * 0.308, 0.474, Math.cos(a) * 0.308) });
+    kit.add(P.slab(0.022, 0.116, 0.023), { ...brass, matrix: at(Math.sin(a) * 0.197, 0.907, Math.cos(a) * 0.197, [0, a, 0]) });
+  }
+  crest(kit, at(0, 0.297, 0.32, [0, 0, 0], 0.158));
+  kit.add(P.puck(0.202, 0.196, 0.16, 24, 0.024), { ...brass, matrix: at(0, 0.84, 0) });
+  kit.add(P.puck(0.163, 0.175, 0.019, 24), { ...cream, matrix: at(0, 0.994, 0) });
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2;
+    kit.add(P.sphere(0.022, 6, 5), { color: '#2a2933', fixedColor: true, outline: 0, matrix: at(Math.cos(a) * 0.102, 1.0, Math.sin(a) * 0.102) });
   }
   return kit.build();
 }
 
-export function applyFlavorInstant(flavor: FlavorDef): void {
+function incoming(def: FlavorDef): void {
+  U.uCreamB.value.set(def.cream);
+  U.uShadeB.value.set(def.shade);
+  U.uDeepB.value.set(def.deep);
+  U.uHullB.value.set(def.hull);
+  U.uSheenB.value = def.sheen;
+  U.uEffect.value.y = EFFECT_CODE[def.effect];
+  U.uRecipe.value.y = def.id;
+}
+
+export function applyFlavorInstant(flavor: FlavorDef, other?: FlavorDef): void {
   U.uPopCream.value.set(flavor.cream);
   U.uPopShade.value.set(flavor.shade);
   U.uPopDeep.value.set(flavor.deep);
   U.uPopHull.value.set(flavor.hull);
   U.uPopSheen.value = flavor.sheen;
-  U.uEffect.value.set(EFFECT_CODE[flavor.effect], EFFECT_CODE[flavor.effect]);
+  U.uEffect.value.x = EFFECT_CODE[flavor.effect];
+  U.uRecipe.value.x = flavor.id;
+  U.uPair.value = !!other;
+  incoming(other ?? flavor);
   U.uWave.value.z = -1;
 }
 
@@ -70,13 +98,13 @@ export class FlavorShow {
   private readonly k: number;
 
   constructor(stage: Stage, parent: THREE.Object3D, sprites: Sprites, rng: Rng, spreadRadius: number, k: number) {
-    this.k = k;
+    this.k = k * THREE.MathUtils.clamp(spreadRadius / k * 0.102, 1.25, 1.86);
     this.sprites = sprites;
     this.rng = rng;
     this.spreadRadius = spreadRadius;
     this.bottle = addToy(stage, parent, bottleGeometry());
     this.bottle.visible = false;
-    this.bottle.scale.setScalar(k);
+    this.bottle.scale.setScalar(this.k);
     this.tint = this.bottle.children as THREE.Mesh[];
   }
 
@@ -94,34 +122,34 @@ export class FlavorShow {
     if (this.t < 0 && this.spreadT < 0) this.startNext();
   }
 
+  /** Revisit an album entry immediately, superseding any bottles still in flight. */
+  season(pick: Recipe, calm: boolean): void {
+    if (!pick.length) return;
+    if (calm) return this.sync(0, pick);
+    this.stop();
+    if (pick.length === 2) applyFlavorInstant(taste(pick[0]));
+    this.start(taste(pick.at(-1)!), pick.length === 2);
+  }
+
   private startNext(): void {
     const next = this.queue.shift();
-    if (next === undefined) return;
-    const def = FLAVORS[next]!;
+    if (next !== undefined) this.start(taste(next), false);
+  }
+
+  private start(def: FlavorDef, pair: boolean): void {
     this.t = 0;
     this.color.set(def.bottle);
     this.dust.set(def.shade).lerp(new THREE.Color(1, 1, 1), 0.15);
-    U.uCreamB.value.set(def.cream);
-    U.uShadeB.value.set(def.shade);
-    U.uDeepB.value.set(def.deep);
-    U.uHullB.value.set(def.hull);
-    U.uSheenB.value = def.sheen;
-    U.uEffect.value.y = EFFECT_CODE[def.effect];
+    incoming(def);
+    U.uPair.value = pair;
+    // Before the first sprinkle, keep the second coating below the surface.
+    if (pair) U.uWave.value.set(-this.spreadRadius * 2, 0, 0);
     this.bottle.visible = true;
-    // Each mesh gets its own copy of the paint so the bottle can wear the flavor's color.
-    for (const mesh of this.tint) mesh.userData.flavor = next;
-    this.bottleTint();
-  }
-
-  private bottleTint(): void {
-    const body = this.tint[0]!;
-    const geometry = body.geometry;
+    const geometry = this.tint[0]!.geometry;
     const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
-    const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < colors.count; i += 1) {
-      const y = positions.getY(i);
-      const painted = y < 0.8;
-      colors.setXYZ(i, painted ? this.color.r : 0.55, painted ? this.color.g : 0.6, painted ? this.color.b : 0.66);
+    const tint = geometry.getAttribute('aTint');
+    for (let i = 0; i < colors.count; i++) {
+      if (tint.getX(i)) colors.setXYZ(i, this.color.r, this.color.g, this.color.b);
     }
     colors.needsUpdate = true;
   }
@@ -134,12 +162,15 @@ export class FlavorShow {
       U.uWave.value.set(this.center.x, this.center.y, lerp(0, this.spreadRadius, easeInOutCubic(u)));
       if (u >= 1) {
         this.spreadT = -1;
-        U.uPopCream.value.copy(U.uCreamB.value);
-        U.uPopShade.value.copy(U.uShadeB.value);
-        U.uPopDeep.value.copy(U.uDeepB.value);
-        U.uPopHull.value.copy(U.uHullB.value);
-        U.uPopSheen.value = U.uSheenB.value;
-        U.uEffect.value.x = U.uEffect.value.y;
+        if (!U.uPair.value) {
+          U.uPopCream.value.copy(U.uCreamB.value);
+          U.uPopShade.value.copy(U.uShadeB.value);
+          U.uPopDeep.value.copy(U.uDeepB.value);
+          U.uPopHull.value.copy(U.uHullB.value);
+          U.uPopSheen.value = U.uSheenB.value;
+          U.uEffect.value.x = U.uEffect.value.y;
+          U.uRecipe.value.x = U.uRecipe.value.y;
+        }
         U.uWave.value.z = -1;
         if (this.t < 0) this.startNext();
       }
@@ -186,8 +217,8 @@ export class FlavorShow {
       const r = this.rng;
       const k = this.k;
       this.sprites.spawn({
-        x: from.x + (r.range(-0.12, 0.12) - 0.3) * k,
-        y: from.y - 0.42 * k,
+        x: from.x + (r.range(-0.09, 0.09) - Math.sin(this.bottle.rotation.z)) * k,
+        y: this.bottle.position.y + Math.cos(this.bottle.rotation.z) * k,
         z: from.z + r.range(-0.12, 0.12) * k,
         vx: r.range(-0.7, 0.7) * k,
         vy: r.range(-2.2, -1) * k,
@@ -203,12 +234,17 @@ export class FlavorShow {
     }
   }
 
-  /** Instantly matches a loaded save. */
-  sync(flavors: number): void {
+  private stop(): void {
     this.queue.length = 0;
-    this.t = -1;
-    this.spreadT = -1;
+    this.t = this.spreadT = -1;
+    this.sprinkleTimer = 0;
     this.bottle.visible = false;
-    applyFlavorInstant(flavorOf(flavors));
+    U.uWave.value.z = -1;
+  }
+
+  /** Instantly matches a loaded save and any unlocked cosmetic overrides. */
+  sync(flavors: number, pick: Recipe = []): void {
+    this.stop();
+    applyFlavorInstant(pick.length ? taste(pick[0]) : flavorOf(flavors), pick.length === 2 ? taste(pick[1]) : undefined);
   }
 }

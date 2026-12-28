@@ -19,6 +19,7 @@ vec3 swayed(vec3 p, float amount) {
 const GLSL_HOVER = /* glsl */ `
 #ifdef USE_PART_RIG
   uniform vec2 uHover;
+  uniform vec4 uPlate;
   varying float vHover;
   #define SET_HOVER vHover = abs(float(gl_InstanceID) - uHover.x) < 0.5 ? uHover.y : 0.0;
 #else
@@ -31,6 +32,7 @@ attribute vec4 aMat, aMat2, aMat3;
 attribute float aTint;
 varying vec3 vWorld, vNormal, vColor, vLocal;
 varying vec4 vMat, vMat2, vMat3;
+varying float vReliefScale;
 ${GLSL_INSTANCE_WORLD}
 ${GLSL_NORMAL_MAT}
 ${GLSL_SWAY}
@@ -47,6 +49,7 @@ void main() {
   SET_HOVER
   vWorld = wp.xyz;
   vLocal = position;
+  vReliefScale = length(world[1].xyz);
   vNormal = normalize(adjugate3(mat3(world)) * normal);
   vColor = color;
   #ifdef USE_INSTANCING_COLOR
@@ -55,6 +58,16 @@ void main() {
   vMat = aMat;
   vMat2 = aMat2;
   vMat3 = aMat3;
+  #ifdef USE_PART_RIG
+    // Only polished fittings take the new plating. Keep the enamel, dark cast iron,
+    // painted lettering and glass intact. Do this per vertex, before surface wear.
+    if (uPlate.a > 0.0 && aMat2.x > 0.78) {
+      float plate = smoothstep(0.06, 0.28, vColor.r) * uPlate.a;
+      vColor = mix(vColor, uPlate.rgb * (0.6 + 0.4 * vColor.r), plate);
+      vMat.x = mix(vMat.x, 0.91, plate);
+      vMat2.w *= 1.0 - plate * 0.6;
+    }
+  #endif
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
@@ -64,6 +77,7 @@ ${GLSL_UTIL}
 ${GLSL_LIGHT_PARS}
 varying vec3 vWorld, vNormal, vColor, vLocal;
 varying vec4 vMat, vMat2, vMat3;
+varying float vReliefScale;
 #ifdef USE_PART_RIG
   varying float vHover;
 #endif
@@ -194,12 +208,15 @@ float surfacePattern(float id, vec3 q, float level, inout float tone, inout floa
   return h;
 }
 
+// Height is sampled in model space, but derivatives of the surface and
+// its normal must share a frame. On a train rotated by 90°, mixing them
+// made the determinant vanish on every face of the chassis.
 vec3 bumped(vec3 N, vec3 P, float h, float amount) {
   vec3 dx = dFdx(P), dy = dFdy(P);
   vec3 r1 = cross(dy, N), r2 = cross(N, dx);
   float det = dot(dx, r1);
   vec3 g = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2) * amount;
-  return normalize(abs(det) * N - g);
+  return normalize(max(abs(det), 1e-14) * N - g);
 }
 
 void main() {
@@ -207,16 +224,17 @@ void main() {
   vec3 toCam = cameraPosition - vWorld;
   float dist = length(toCam);
   vec3 V = toCam / dist;
-  float gloss = vMat.x, emissive = vMat.y, ao = vMat.z;
+  float gloss = vMat.x, emissive = vMat.y, ao = vMat2.z;
   float metal = vMat2.x, coat = vMat2.y, wear = vMat2.w;
   vec3 albedo = vColor;
-  if (emissive > 1.5) {
+  if (emissive > 1.99) {
     // Part of a light group. Switched off, a window or bulb is dark, glossy glass; a painted
     // part (group numbers past 40) just stops glowing.
-    float code = floor(emissive * 0.5);
+    // Interpolation can round the unlit edge of a bank just below its even number.
+    float code = floor(emissive * 0.5 + 0.0025);
     float painted = step(40.5, code);
     float lit = uLit[int(code - painted * 40.0) - 1];
-    emissive = (emissive - code * 2.0) * lit;
+    emissive = max(0.0, emissive - code * 2.0) * lit;
     float glass = (1.0 - painted) * (1.0 - lit);
     albedo *= mix(vec3(1.0), vec3(0.3, 0.34, 0.42), glass);
     gloss = mix(gloss, 0.9, glass);
@@ -226,7 +244,7 @@ void main() {
   float curve = length(fwidth(N)) / (length(fwidth(vLocal)) + 1e-5);
   float edge = smoothstep(5.0, 16.0, curve);
 
-  float code = vMat2.z;
+  float code = vMat.z;
   if (code > 0.5) {
     float id = floor(code);
     float scale = pow(2.0, fract(code) * 6.0 - 3.0);
@@ -245,7 +263,7 @@ void main() {
       : id > 14.5 ? 0.07
       : id > 12.5 ? 0.0008
       : 0.004;
-    N = bumped(N, vLocal, h, relief * visible / scale);
+    N = bumped(N, vWorld, h, relief * visible * vReliefScale / scale);
   }
   if (wear > 0.0) {
     float scuff = smoothstep(0.42, 0.72, noise3d(vLocal * 9.0));
@@ -613,7 +631,10 @@ export const glassUniforms = {
 let shared: ToyMaterials | null = null;
 
 export function toyMaterials(): ToyMaterials {
-  shared ??= makeToyMaterials({}, {});
+  if (!shared) {
+    shared = makeToyMaterials({}, {});
+    for (const material of Object.values(shared)) material.userData.shared = true;
+  }
   return shared;
 }
 
@@ -622,7 +643,7 @@ export function toyMaterials(): ToyMaterials {
  * holds the rig's part matrices is its own.
  */
 export function rigToyMaterials(parts: THREE.Texture): ToyMaterials {
-  return makeToyMaterials({ tParts: { value: parts }, uHover: { value: new THREE.Vector2(-1, 0) } }, { USE_PART_RIG: '' });
+  return makeToyMaterials({ tParts: { value: parts }, uHover: { value: new THREE.Vector2(-1, 0) }, uPlate: { value: new THREE.Vector4(0, 0, 0, 0) } }, { USE_PART_RIG: '' });
 }
 
 /** Ink materials are recognized by this flag, whichever rig they belong to. */

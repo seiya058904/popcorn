@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { SIGN_TEXT } from '../../content/signs.ts';
-import { at, Kit, M, P, Pattern, puffs, putIf, putLocal, rod, smooth, V, windUp, type UnitDef } from './common.ts';
+import { at, dial, HIDDEN, Kit, M, needle, P, Pattern, pressure, puffs, putIf, putLocal, rod, smooth, V, windUp, type UnitDef } from './common.ts';
 import { smoothLatheSeam } from '../geometry/kit.ts';
+import { star } from '../geometry/insignia.ts';
 import { ORBITAL_UNFOLD } from './entrances.ts';
 
 // Airship ------------------------------------------------------------------------
@@ -77,12 +78,52 @@ function airshipBody(): THREE.BufferGeometry {
     // Side exhaust manifold pipe running aft along each engine pod.
     rod(kit, V(-0.76, -1.26, z + side * 0.14), V(-1.18, -1.22, z + side * 0.17), 0.02, M.copper, 5);
   }
-  // Twin hinged bomb-bay drop doors flanking the popcorn chute.
-  kit.add(P.puck(0.3, 0.16, 0.26, 14, 0.03), { ...M.steel, matrix: at(0.2, -2.08, 0, [Math.PI, 0, 0]) });
-  for (const side of [-1, 1]) {
-    kit.add(P.slab(0.56, 0.035, 0.24), { ...M.red, outline: 0.3, matrix: at(0.2, -2.18, side * 0.26, [side * 0.65, 0, 0]) });
+  // Cargo well, hinged doors, and a pair of fabric name boards strapped to the envelope.
+  kit.add(P.box(0.902, 0.156, 0.686, 0.037, 1), { ...M.navy, matrix: at(0.2, -2.122, 0) });
+  const sparkle = star(4, 0.35);
+  for (let i = 0; i < 5; i++) {
+    const x = -0.76 + i * 0.38;
+    kit.add(sparkle, { ...M.canvasCream, outline: 0, matrix: at(x, 0.02, -1.56, [0, Math.PI, 0], i === 2 ? 0.209 : 0.101) });
   }
-  puffs(kit, 0.2, -2.42, 0, 0.09, 0.09, 2, 0.09, 3);
+  for (const s of [-1, 1]) {
+    rod(kit, V(-0.22, -2.215, s * 0.341), V(0.62, -2.215, s * 0.341), 0.028, M.brass);
+    kit.add(P.box(2.37, 0.524, 0.081, 0.034, 1), { ...M.deepRed, matrix: at(0, 0.013, s * 1.501) });
+    for (const x of [-1.134, 1.134]) {
+      for (const y of [-0.173, 0.201]) {
+        rod(kit, V(x, y, s * 1.29), V(x, y, s * 1.552), 0.024, M.brass, 5);
+        kit.add(P.sphere(0.035, 6, 4), { ...M.glow, matrix: at(x, y, s * 1.548) });
+      }
+    }
+    // Diamond spangles stitched between the fore and aft hoops.
+    for (let i = 0; i < 10; i++) {
+      const x = s * 1.65;
+      const a = i * Math.PI / 5;
+      kit.add(sparkle, { ...M.cream, outline: 0, matrix: at(0, 0, 0, [a, 0, 0])
+        .multiply(at(x, 0, hullRadius(x) + 0.012, [0, 0.337 * s, 0], 0.151)) });
+    }
+    for (const dx of [-0.48, 0.876]) {
+      kit.add(P.torus(0.108, 0.026, 5, 14), { ...M.red, matrix: at(dx, -2.034, s * 0.348) });
+      rod(kit, V(dx - 0.09, -2.034, s * 0.356), V(dx + 0.09, -2.034, s * 0.356), 0.014, M.cream);
+    }
+  }
+  return kit.build();
+}
+
+function cargoDoor(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.box(0.83, 0.063, 0.327, 0.02, 1), { ...M.red, matrix: at(0, 0, 0.167) });
+  for (let i = 0; i < 4; i++) kit.add(P.slab(0.057, 0.067, 0.263), {
+    ...M.cream, outline: 0, matrix: at(-0.287 + 0.19 * i, 0, 0.159, [0, -0.34, 0]),
+  });
+  return kit.build();
+}
+
+function airMail(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.box(0.49, 0.26, 0.376, 0.027, 1), { ...M.cream });
+  kit.add(P.slab(0.504, 0.072, 0.39), { ...M.red, outline: 0 });
+  kit.add(P.slab(0.096, 0.273, 0.394), { ...M.teal, outline: 0 });
+  puffs(kit, 0, 0.112, 0, 0.152, 0.103, 4, 0.081, 2);
   return kit.build();
 }
 
@@ -106,6 +147,8 @@ function airshipTrim(): THREE.BufferGeometry {
 }
 
 // Volcano furnace ----------------------------------------------------------------
+
+const furnaceDial = at(0, 0.4, 2.48, [-0.55, 0, 0]).multiply(at(0.62, 0.12, 0.123, [0, 0, 0], 0.159));
 
 function volcanoBody(): THREE.BufferGeometry {
   const kit = new Kit();
@@ -200,13 +243,10 @@ function volcanoBody(): THREE.BufferGeometry {
     kit.add(P.box(0.24, 0.18, 0.14, 0.025, 1), { ...M.steel, matrix: at(Math.cos(a) * 2.85, 0.14, Math.sin(a) * 2.85, [0, -a, 0]) });
     kit.add(P.sphere(0.028, 6, 4), { ...M.brass, outline: 0, detail: 2, matrix: at(Math.cos(a) * 2.96, 0.15, Math.sin(a) * 2.96) });
   }
-  // A toothed copper heat sink wraps the throat of the furnace.
-  for (let i = 0; i < 16; ++i) {
-    const a = i * Math.PI / 8;
-    const mount = at(Math.sin(a) * 1.075, 2.636, Math.cos(a) * 1.075, [0, a, 0]);
-    kit.add(P.box(0.224, 0.425, 0.2, 0.046, 2), {
-      ...(i % 2 ? M.iron : M.copper), matrix: mount.multiply(at(0, 0, 0, [-0.42, 0, 0])),
-    });
+  // Fixed piston guides under the sprung crown.
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4;
+    kit.add(P.slab(0.143, 0.754, 0.12), { ...M.steel, matrix: at(Math.sin(a) * 1.14, 2.53, Math.cos(a) * 1.14, [0, a, 0]) });
   }
   // Mid-slope iron reinforcing ring + crater lip collar.
   kit.add(P.torus(1.74, 0.052, 7, 40), { ...M.iron, matrix: at(0, 1.36, 0, [Math.PI / 2, 0, 0]) });
@@ -252,10 +292,35 @@ function volcanoBody(): THREE.BufferGeometry {
     for (const y of [-0.23, 0.23]) kit.add(P.sphere(0.03, 6, 4), { ...M.steel, outline: 0, detail: 1, matrix: door(at(x, y, 0.08)) });
   }
   kit.add(P.torus(0.072, 0.018, 6, 14), { ...M.brass, matrix: door(at(0.32, 0, 0.11)) });
-  // Brass steam pressure gauge mounted right of the firebox door.
-  kit.add(P.puck(0.14, 0.13, 0.055, 16, 0.014), { ...M.brass, matrix: door(at(0.62, 0.12, 0.04, [Math.PI / 2, 0, 0])) });
-  kit.add(P.puck(0.105, 0.105, 0.012, 16, 0.004), { color: '#fff4dc', emissive: 0.35, outline: 0, fixedColor: true, matrix: door(at(0.62, 0.12, 0.092, [Math.PI / 2, 0, 0])) });
-  kit.add(P.slab(0.016, 0.08, 0.01), { ...M.red, outline: 0, matrix: door(at(0.635, 0.14, 0.102, [0, 0, -0.55])) });
+  dial(kit, furnaceDial);
+  return kit.build();
+}
+
+/** Sliding heat sink with copper shoes. Internal windows show the hot strip below. */
+function pressureCollar(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.torus(1.146, 0.051, 5, 32), { ...M.iron, matrix: at(0, 0, 0, [Math.PI / 2, 0, 0]) });
+  for (let i = 0; i < 16; ++i) {
+    const a = i * Math.PI / 8;
+    const mount = at(Math.sin(a) * 1.131, 0, Math.cos(a) * 1.131, [0, a, 0]);
+    kit.add(P.box(0.227, 0.416, 0.204, 0.046, 1), {
+      ...(i % 2 ? M.iron : M.copper), matrix: mount.clone().multiply(at(0, 0, 0, [-0.313, 0, 0])),
+    });
+    kit.add(P.slab(0.091, 0.221, 0.025), { ...(i % 2 ? M.coal : M.darkIron), outline: 0,
+      matrix: mount.multiply(at(0, 0.032, 0.097, [-0.313, 0, 0])) });
+  }
+  return kit.build();
+}
+
+function lavaSpout(): THREE.BufferGeometry {
+  const kit = new Kit();
+  kit.add(P.lathe([[0, 0], [0.478, 0], [0.287, 0.41], [0.04, 0.73], [0, 0.74]], 12, 0.071, 1), M.coal);
+  for (let i = 0; i < 7; i++) {
+    const a = i * Math.PI * 2 / 7;
+    kit.add(P.sphere(0.102, 7, 5), { ...M.glow, matrix: at(0.412 * Math.cos(a), 0.413 + (i % 3) * 0.166,
+      0.412 * Math.sin(a), [0.37 * Math.sin(a), 0, -0.37 * Math.cos(a)], [0.85, 1.76, 0.85]) });
+  }
+  puffs(kit, 0, 0.684, 0, 0.426, 0.426, 4, 0.136, 6);
   return kit.build();
 }
 
@@ -310,26 +375,66 @@ function orbitalBody(): THREE.BufferGeometry {
     kit.add(P.slab(0.03, 0.38, 0.56), { ...M.cream, gloss: 0.5, outline: 0.25, matrix: at(0, -0.12, sz * 0.78) });
     for (const dy of [-0.1, 0.1]) kit.add(P.slab(0.042, 0.02, 0.52), { ...M.steel, outline: 0, detail: 1, matrix: at(0, -0.12 + dy, sz * 0.78) });
   }
-  const blue = new THREE.Color('#1c3f93');
+  // Bearing stays on the bus. The latticework and cells track sunlight together.
+  for (const side of [-1, 1]) kit.add(P.puck(0.137, 0.137, 0.19, 12, 0.015),
+    { ...M.brass, matrix: at(side * 0.466, 0.1, 0, [0, 0, -side * Math.PI / 2]) });
+  for (const s of [-1, 1]) {
+    kit.add(P.torus(0.127, 0.023, 5, 14), { ...M.cream, matrix: at(s * 0.252, -0.089, 0.471) });
+    kit.add(P.sphere(0.105, 10, 6), { ...M.navy, gloss: 0.966, matrix: at(s * 0.252, -0.089, 0.474) });
+    kit.add(P.sphere(0.025, 6, 5), { ...M.bulb, matrix: at(s * 0.252 + 0.031, -0.048, 0.562) });
+  }
+  kit.add(P.torus(0.095, 0.016, 5, 12, Math.PI), { ...M.rubber, matrix: at(0, -0.16, 0.546, [0, 0, Math.PI], [1, 0.62, 1]) });
+  jets(kit);
+  return kit.build();
+}
+
+function orbitalWings(): THREE.BufferGeometry {
+  const kit = new Kit();
+  const blue = new THREE.Color('#13377f');
   const line = new THREE.Color('#7fa8e8');
   for (const side of [-1, 1]) {
     // Solar-wing gimbal rotary yoke & lattice truss boom.
-    kit.add(P.puck(0.11, 0.11, 0.14, 12, 0.015), { ...M.brass, matrix: at(side * 0.56, 0.1, 0, [0, 0, side * Math.PI / 2]) });
-    rod(kit, V(side * 0.56, 0.1, -0.12), V(side * 1.3, 0.1, -0.12), 0.02, M.steel, 5);
-    rod(kit, V(side * 0.56, 0.1, 0.12), V(side * 1.3, 0.1, 0.12), 0.02, M.steel, 5);
-    for (let i = 0; i < 4; i += 1) rod(kit, V(side * (0.56 + i * 0.185), 0.1, i % 2 ? 0.12 : -0.12), V(side * (0.745 + i * 0.185), 0.1, i % 2 ? -0.12 : 0.12), 0.012, M.steel, 4);
+    rod(kit, V(side * 0.56, 0, -0.12), V(side * 1.3, 0, -0.12), 0.02, M.steel, 5);
+    rod(kit, V(side * 0.56, 0, 0.12), V(side * 1.3, 0, 0.12), 0.02, M.steel, 5);
+    for (let i = 0; i < 4; i += 1) rod(kit, V(side * (0.56 + i * 0.185), 0, i % 2 ? 0.12 : -0.12), V(side * (0.745 + i * 0.185), 0, i % 2 ? -0.12 : 0.12), 0.012, M.steel, 4);
     kit.add(P.box(2.6, 0.04, 1.08, 0.01, 1), {
       color: blue,
       gloss: 0.9,
       coat: 0.6,
       fixedColor: true,
-      matrix: at(side * 2.6, 0.1, 0),
+      matrix: at(side * 2.6, 0, 0),
     });
-    for (let i = 0; i <= 8; i += 1) kit.add(P.slab(0.018, 0.05, 1.08), { color: line, gloss: 0.8, metal: 1, outline: 0, detail: 1, fixedColor: true, matrix: at(side * (1.3 + i * 0.325), 0.1, 0) });
-    for (const z of [-0.27, 0, 0.27]) kit.add(P.slab(2.6, 0.05, 0.016), { color: line, gloss: 0.8, metal: 1, outline: 0, detail: 1, fixedColor: true, matrix: at(side * 2.6, 0.1, z) });
-    kit.add(P.slab(2.66, 0.06, 0.05), { ...M.brass, outline: 0, matrix: at(side * 2.6, 0.1, 0.56) });
-    kit.add(P.slab(2.66, 0.06, 0.05), { ...M.brass, outline: 0, matrix: at(side * 2.6, 0.1, -0.56) });
+    for (let i = 0; i <= 8; i += 1) kit.add(P.slab(0.018, 0.05, 1.08), { color: line, gloss: 0.8, metal: 1, outline: 0, detail: 1, fixedColor: true, matrix: at(side * (1.3 + i * 0.325), 0, 0) });
+    for (const z of [-0.27, 0, 0.27]) kit.add(P.slab(2.6, 0.05, 0.016), { color: line, gloss: 0.8, metal: 1, outline: 0, detail: 1, fixedColor: true, matrix: at(side * 2.6, 0, z) });
+    kit.add(P.slab(2.66, 0.06, 0.05), { ...M.brass, outline: 0, matrix: at(side * 2.6, 0, 0.56) });
+    kit.add(P.slab(2.66, 0.06, 0.05), { ...M.brass, outline: 0, matrix: at(side * 2.6, 0, -0.56) });
+    for (let i = 0; i < 8; ++i) {
+      const x = side * (1.4625 + i * 0.325);
+      for (let row = 0; row < 4; ++row) {
+        kit.add(P.slab(0.288, 0.054, 0.234), {
+          color: ['#274aa8', '#2765bd', '#294898', '#186ba5'][(i * 3 + row + i * row) % 4]!,
+          gloss: 0.872, coat: 0.61, outline: 0, fixedColor: true, matrix: at(x, 0, (row - 1.5) * 0.27),
+        });
+      }
+    }
+    for (const s of [-1, 1]) {
+      kit.add(P.sphere(0.053, 8, 4), { ...M.bulb, color: side > 0 ? '#ffc374' : '#78ffff', matrix: at(side * 3.943, 0, s * 0.56) });
+    }
   }
+  return kit.build();
+}
+
+function focusRay(): THREE.BufferGeometry {
+  const kit = new Kit();
+  for (let i = 0; i < 6; ++i) {
+    const a = i * Math.PI / 3;
+    rod(kit, V(0.86 * Math.cos(a), 0.481, 0.86 * Math.sin(a)), V(0, 1.24, 0), 0.016, { ...M.glow, color: '#fff095' }, 4);
+  }
+  kit.add(P.torus(0.259, 0.021, 4, 18), { ...M.glow, color: '#fff699', matrix: at(0, 1.26, 0, [Math.PI / 2, 0, 0]) });
+  return kit.build();
+}
+
+function jets(kit: Kit): void {
   // Quad RCS attitude thruster clusters around lower bus + main ion glow bell.
   for (let i = 0; i < 4; i += 1) {
     const a = (i / 4) * Math.PI * 2 + 0.78;
@@ -343,7 +448,6 @@ function orbitalBody(): THREE.BufferGeometry {
     }
   }
   kit.add(P.sphere(0.16, 10, 8), { color: '#ffb648', emissive: 1, outline: 0, fixedColor: true, matrix: at(0, -0.56, 0) });
-  return kit.build();
 }
 
 /** Interlocking parabolic segmented mirror array with rear circular truss ring and crystalline focusing core. */
@@ -391,10 +495,11 @@ function orbitalTrim(): THREE.BufferGeometry {
 
 export const SKY_MACHINES: Record<'airship' | 'volcano' | 'orbital', UnitDef> = {
   airship: {
-    parts: [airshipBody, airshipProp, airshipProp, airshipTrim],
+    parts: [airshipBody, airshipProp, airshipProp, cargoDoor, cargoDoor, airMail, airshipTrim],
     shadowParts: 1,
     interval: [1, 1.9],
     muzzle: [0.2, -2.5, 0],
+    release: [{ after: 0.274, part: 5, at: [0, 0, 0] }],
     badge: { at: [-1.7, 0.02, 1.254], size: 0.48, ry: -0.34 },
     signs: [{ text: SIGN_TEXT.airship, style: { background: '#fff3d6', color: '#a31d28', border: '#d62f38', aspect: 5.6 }, width: 2.2, height: 0.42, matrix: at(0, 0.02, 1.56) }],
     pose(st, time, index, tier, base, put) {
@@ -407,54 +512,76 @@ export const SKY_MACHINES: Record<'airship' | 'volcano' | 'orbital', UnitDef> = 
       // Keep the propeller hubs on their struts as the hull banks.
       putLocal(hullFrame, put, 1, -1.32, -1.34, -1.32, props);
       putLocal(hullFrame, put, 2, -1.32, -1.34, 1.32, props);
-      putIf(put, 3, tier >= 1, hullFrame);
+      const t = st.sinceShot;
+      const open = smooth(0, 0.113, t) * (1 - smooth(0.219, 0.42, t));
+      putLocal(hullFrame, put, 3, 0.2, -2.207, -0.34, open * 1.5);
+      putLocal(hullFrame, put, 4, 0.2, -2.207, 0.34, -open * 1.5, Math.PI);
+      const fall = smooth(0.062, 0.38, t);
+      if (fall > 0 && t < 0.381) putLocal(hullFrame, put, 5, 0.2 - fall * 0.224, -2.108 - fall * 1.178, 0, fall * 0.39,
+        fall * 1.77, fall * 0.37, smooth(0, 0.21, fall) * (1 - smooth(0.281, 0.38, t)));
+      else put(5, HIDDEN);
+      putIf(put, 6, tier >= 1, hullFrame);
     },
-    fire(st, host) {
+    fire(st, host, x, y, z) {
       st.kick = 1;
-      if (host.rng.next() < 0.35) host.sound('airship-drop');
+      if (host.rng.next() < 0.35) host.sound('airship-drop', x, y, z);
     },
   },
   volcano: {
-    parts: [volcanoBody, volcanoGlow, volcanoTrim],
+    parts: [volcanoBody, volcanoGlow, pressureCollar, needle, lavaSpout, volcanoTrim],
     shadowParts: 1,
     interval: [0.9, 1.7],
     muzzle: [0, 3, 0],
+    release: [{ after: 0.128, part: 4, at: [0, 0.8, 0] }],
     badge: { at: [0, 1.36, 1.91], size: 0.53, rx: -0.45 },
     pose(st, time, index, tier, base, put) {
       put(0, base);
-      const breathe = 1 + Math.sin(time * 2.2 + index) * 0.03 + windUp(st) * 0.14 + st.shake * 0.5;
-      putLocal(base, put, 1, 0, 0, 0, 0, time * 0.3, 0, breathe, 1, breathe);
-      putIf(put, 2, tier >= 1, base);
+      const t = st.sinceShot;
+      const plume = smooth(0, 0.123, t) * (1 - smooth(0.143, 0.359, t));
+      const ready = windUp(st, 0.54);
+      const breathe = 1 + Math.sin(time * 2.2 + index) * 0.027 + ready * 0.076;
+      putLocal(base, put, 1, 0, 0.29 + (ready + st.shake) * 0.147, 0, 0, time * 0.3, 0, breathe, 1, breathe);
+      putLocal(base, put, 2, 0, 2.675 - ready * 0.13 + plume * 0.251, 0);
+      putLocal(hullFrame.multiplyMatrices(base, furnaceDial), put, 3, 0, 0, 0, 0, 0, pressure(st));
+      if (plume > 0) putLocal(base, put, 4, 0, 2.857, 0, 0, st.spin, 0, 1, plume * 1.27, 1);
+      else put(4, HIDDEN);
+      putIf(put, 5, tier >= 1, base);
     },
     fire(st, host, x, y, z, s) {
       st.shake = 1;
       host.flash(x, y, z, 1.2 * s);
       host.ember(x, y, z, s);
       host.smoke(x, y + 0.3 * s, z, 0.8 * s);
-      if (host.rng.next() < 0.4) host.sound('work-volcano');
+      if (host.rng.next() < 0.4) host.sound('work-volcano', x, y, z);
     },
   },
   orbital: {
-    parts: [orbitalBody, orbitalMirror, orbitalTrim],
-    shadowParts: 1,
+    parts: [orbitalBody, orbitalWings, orbitalMirror, focusRay, orbitalTrim],
+    shadowParts: 2,
+    inkParts: 2,
+    reach: 4,
     interval: [0.9, 1.6],
     muzzle: [0, 1.7, 0],
-    badge: { at: [0, 0.256, 0.527], size: 0.27 },
+    release: [{ after: 0.045, part: 2, at: [0, 1.3, 0] }],
+    badge: { at: [0, 0.299, 0.517], size: 0.238 },
     pose(st, time, index, tier, base, put) {
       const sway = Math.sin(time * 0.3 + index * 1.7) * 0.05;
       const turn = Math.sin(time * 0.12 + index) * 0.5;
-      putLocal(base, put, 0, 0, sway, 0, 0, turn, Math.sin(time * 0.2 + index) * 0.03);
+      hullFrame.copy(putLocal(base, put, 0, 0, sway, 0, 0, turn, Math.sin(time * 0.2 + index) * 0.03));
       // The mirror draws back, then snaps onto its target.
       // The mirror stays folded until the station has nearly docked.
       const unfold = st.enter < 1 ? Math.max(0.001, smooth(ORBITAL_UNFOLD[0], ORBITAL_UNFOLD[1], st.age)) : 1;
-      putLocal(base, put, 1, 0, 0.46 + sway - windUp(st) * 0.05, 0, 0.16 + st.kick * 0.12, time * 0.08 + index + (1 - unfold) * 3, 0, unfold);
-      if (tier >= 1) putLocal(base, put, 2, 0, sway, 0, 0, turn, 0);
-      else putLocal(base, put, 2, 0, 0, 0, 0, 0, 0, 0);
+      const track = 0.376 + 0.282 * Math.sin(time * 0.45 + index) + windUp(st) * 0.11;
+      putLocal(hullFrame, put, 1, 0, 0.1, 0, track + (1 - unfold) * Math.PI * 0.58, 0, 0);
+      const mirror = putLocal(hullFrame, put, 2, 0, 0.46 - windUp(st) * 0.05, 0, 0.256 + st.kick * 0.194,
+        time * 0.08 + index + (1 - unfold) * 3, 0, unfold);
+      putIf(put, 3, windUp(st, 0.835) > 0.276 || st.sinceShot < 0.116, mirror);
+      putIf(put, 4, tier >= 1, hullFrame);
     },
     fire(st, host, x, y, z, s) {
       st.kick = 1;
       host.flash(x, y, z, 0.8 * s);
-      host.sound('orbital-zap');
+      host.sound('orbital-zap', x, y, z);
     },
   },
 };

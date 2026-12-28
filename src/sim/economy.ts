@@ -50,6 +50,12 @@ export function nextMilestone(owned: number): { at: number; mult: number } {
   return { at: last + (Math.floor((owned - last) / MILESTONE_STEP) + 1) * MILESTONE_STEP, mult: 2 };
 }
 
+/** Open the workshop with a single machine. Then fill one whole step, even
+ * if the player still needs to save up. Tickets and bots share this rule. */
+export function stepQuantity(owned: number): number {
+  return owned === 0 ? 1 : nextMilestone(owned).at - owned;
+}
+
 export function isMilestone(owned: number): boolean {
   return owned > 0 && milestoneMultiplier(owned) > milestoneMultiplier(owned - 1);
 }
@@ -70,6 +76,8 @@ export interface Derived {
   unitRates: number[];
   /** What one more unit of each kind makes per second at the current multipliers. */
   unitEach: number[];
+  /** Downstream bonus per additional unit, across all its active production lines. */
+  linkedGain: number[];
   /** Production per second without the temporary frenzy. */
   baseRate: number;
   clickPops: number;
@@ -111,9 +119,11 @@ export function stageMultiplier(stage: number): number {
 export function derive(state: GameState): Derived {
   const unitMults = PRODUCERS.map(() => 1);
   const synergy = PRODUCERS.map(() => 0);
+  const links: Extract<UpgradeEffect, { kind: 'synergy' }>[] = [];
   const d: Derived = {
     unitRates: [],
     unitEach: [],
+    linkedGain: PRODUCERS.map(() => 0),
     baseRate: 0,
     clickPops: CLICK.basePops,
     clickShare: CLICK.rateShare,
@@ -183,6 +193,7 @@ export function derive(state: GameState): Derived {
         break;
       case 'synergy':
         synergy[effect.to]! += state.owned[effect.from]! * effect.perOwned;
+        links.push(effect);
         break;
       case 'cannonWindow':
         d.cannonGreenWidth += effect.addSeconds;
@@ -220,8 +231,23 @@ export function derive(state: GameState): Derived {
       producer.baseRate * milestoneMultiplier(state.owned[producer.id]!) * unitMults[producer.id]! * (1 + synergy[producer.id]!) * global,
   );
   d.unitRates = PRODUCERS.map((producer) => state.owned[producer.id]! * d.unitEach[producer.id]!);
+  for (const { from, to, perOwned } of links) {
+    // Links add to the target's unlinked output. Its own incoming links
+    // must not compound through the next producer in the line.
+    d.linkedGain[from]! += d.unitRates[to]! / (1 + synergy[to]!) * perOwned;
+  }
   d.baseRate = d.unitRates.reduce((sum, rate) => sum + rate, POT.idleRate * global);
   return d;
+}
+
+/** Permanent extra production per second, including the retroactive increase
+ * on the units already owned. Local differences preserve tiny early gains
+ * even beside a late-game producer large enough to swallow them in a sum. */
+export function purchaseGain(state: GameState, d: Derived, producer: number, quantity: number): number {
+  const owned = state.owned[producer]!;
+  const after = owned + quantity;
+  const multiplier = milestoneMultiplier(after) / milestoneMultiplier(owned);
+  return d.unitEach[producer]! * (after * multiplier - owned) + d.linkedGain[producer]! * quantity;
 }
 
 /** Popcorn per second including an active frenzy. */

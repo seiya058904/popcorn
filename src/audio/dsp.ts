@@ -38,14 +38,17 @@ export class Biquad {
   private readonly kind: BiquadKind;
   private readonly q: number;
 
-  constructor(kind: BiquadKind, frequency: number, q = 0.707) {
+  private readonly sampleRate: number;
+
+  constructor(kind: BiquadKind, frequency: number, q = 0.707, sampleRate = SAMPLE_RATE) {
+    this.sampleRate = sampleRate;
     this.kind = kind;
     this.q = q;
     this.set(frequency);
   }
 
   set(frequency: number): void {
-    const w = (2 * Math.PI * Math.min(frequency, SAMPLE_RATE * 0.45)) / SAMPLE_RATE;
+    const w = (2 * Math.PI * Math.min(frequency, this.sampleRate * 0.45)) / this.sampleRate;
     const alpha = Math.sin(w) / (2 * this.q);
     const c = Math.cos(w);
     const a0 = 1 + alpha;
@@ -137,12 +140,18 @@ export function synthPop(variation: number, sampleRate = SAMPLE_RATE): Float32Ar
   const rng = new Rng(1000 + variation * 91);
   const duration = 0.17;
   const out = new Float32Array(Math.floor(duration * sampleRate));
-  const base = rng.range(390, 500);
-  const sweep = rng.range(2.1, 2.9);
-  const bodyDecay = rng.range(0.03, 0.042);
+  const base = rng.range(316, 477);
+  const sweep = rng.range(1.53, 2.43);
+  const bodyDecay = rng.range(0.013, 0.024);
   const airHigh = new OnePole(rng.range(1800, 2600), sampleRate);
   const airLow = new OnePole(rng.range(5200, 7000), sampleRate);
   const clickHigh = new OnePole(3400, sampleRate);
+  const shell = new Biquad('band', rng.range(710, 1490), 1.54, sampleRate);
+  const bodyNoise = new Biquad('band', base * 1.43, 2.92, sampleRate);
+  const texture = rng.range(0.79, 1.23);
+  const first = rng.range(0.006, 0.012);
+  const last = first + rng.range(0.011, 0.031);
+  const thud = rng.range(164, 234);
   let phase = 0;
   for (let i = 0; i < out.length; i += 1) {
     const t = i / sampleRate;
@@ -153,7 +162,13 @@ export function synthPop(variation: number, sampleRate = SAMPLE_RATE): Float32Ar
     const noise = rng.next() * 2 - 1;
     const click = clickHigh.high(noise) * Math.exp(-t / 0.0016) * attack;
     const air = airLow.low(airHigh.high(noise)) * Math.exp(-t / 0.024) * attack;
-    out[i] = Math.tanh((body * 0.85 + click * 0.55 + air * 0.5) * 1.5);
+    // Two brittle folds part just after the pop. The lower pressure wave keeps
+    // its weight when the combo sends the first transient up an octave.
+    const split = Math.exp(-Math.abs(t - first) / 0.0026) + 0.74 * Math.exp(-Math.abs(t - last) / 0.003);
+    const hull = shell.run(noise) * split * 1.65;
+    const vent = bodyNoise.run(noise) * Math.exp(-t / 0.029) * attack;
+    const puff = Math.sin(2 * Math.PI * (thud * t + 0.57 * (1 - Math.exp(-85 * t)))) * Math.exp(-t / 0.022) * attack;
+    out[i] = Math.tanh((body * 0.53 + puff * 0.38 + (hull + vent * 3.2 + click * 0.42 + air * 0.56) * texture) * 1.54);
   }
   const tail = Math.floor(0.012 * sampleRate);
   for (let i = 0; i < tail; i += 1) out[out.length - 1 - i]! *= i / tail;

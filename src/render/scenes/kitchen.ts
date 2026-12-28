@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { Postbird } from './postbird.ts';
+import { KitchenCat } from './kitten.ts';
 import { lerp, Spring } from '../../motion/ease.ts';
 import { lightGroup, type Lamp } from '../core/globals.ts';
 import type { Stage } from '../core/stage.ts';
@@ -7,7 +9,7 @@ import { addLightBeam } from '../fx/beam.ts';
 import { addToy, at, Kit, P, Pattern } from '../geometry/kit.ts';
 import { swag, star } from '../geometry/insignia.ts';
 import { blendSky, skyMaterial, skyUniforms, type SkyLook } from '../materials/sky.ts';
-import { toyMaterials } from '../materials/toy.ts';
+import { coldStore, fridgeTrim, kitchenPrints, lampshadeTrim, placeSetting, teaRide } from './scullery.ts';
 import type { SceneContext, SceneBuild, SceneSpec, UnitSlot } from './types.ts';
 import { dressKitchen, fridgeBadge } from './dress.ts';
 import { Cues, gag, Pulse, Wobble, type EggSpot } from './eggs.ts';
@@ -95,6 +97,12 @@ function* addRoom(kit: Kit): Generator<void, void, void> {
   kit.add(P.box(74, 0.6, 0.42, 0.08, 2), { color: C.trim, gloss: 0.45, outline: 0.6, matrix: at(0, GROUND + 0.3, -17.2) });
   // Left wall.
   kit.add(P.box(0.3, 24, 60, 0.02, 1), { color: C.wallAlt, gloss: 0.1, outline: 0, matrix: at(-30, 6.4, 8) });
+  // A return on the right closes the gap, cut away at the front like a dollhouse.
+  kit.add(P.box(0.3, 24, 12, 0.02, 1), { color: C.wallAlt, gloss: 0.1, pattern: Pattern.Plaster, outline: 0, matrix: at(36.6, 6.4, -11.42) });
+  for (const x of [-29.88, 36.48]) {
+    kit.add(P.box(0.35, 4.6, 53, 0.05, 1), { color: C.wainscot, pattern: Pattern.Wood, outline: 0, matrix: at(x, GROUND + 2.3, 9) });
+    kit.add(P.box(0.46, 0.26, 53, 0.08, 2), { color: C.trim, gloss: 0.45, matrix: at(x, GROUND + 4.72, 9) });
+  }
 }
 
 function addTable(kit: Kit): void {
@@ -141,13 +149,6 @@ function addTable(kit: Kit): void {
   );
 }
 
-function addFridge(kit: Kit): void {
-  const x = -21;
-  const z = -13.9;
-  kit.add(P.box(6.2, 12.8, 4.8, 1.05, 6), { color: C.mint, gloss: 0.85, coat: 0.5, pattern: Pattern.Enamel, wear: 0.2, matrix: at(x, GROUND + 6.7, z) });
-  for (const dx of [-2.3, 2.3]) kit.add(P.box(0.5, 0.4, 3.4, 0.08, 1), { color: C.chrome, gloss: 0.9, metal: 1, pattern: Pattern.Brushed, matrix: at(x + dx, GROUND + 0.2, z) });
-}
-
 /** A wooden tabletop radio with a carrying handle and an aerial; origin at its foot, facing +Z. */
 function radioGeometry(): THREE.BufferGeometry {
   const kit = new Kit();
@@ -185,6 +186,7 @@ function fridgeDoor(): THREE.BufferGeometry {
   kit.add(P.sphere(0.16, 8, 6), { color: C.butter, gloss: 0.9, matrix: at(3.6, -2.2, 0.32) });
   kit.add(P.box(0.5, 0.36, 0.08, 0.04, 1), { color: C.sky, gloss: 0.8, matrix: at(3.5, -0.8, 0.3, [0, 0, -0.15]) });
   fridgeBadge(kit);
+  fridgeTrim(kit);
   // The light inside, seen along the gap once the door has been left ajar.
   kit.add(P.box(0.1, 11.2, 0.3, 0.04, 1), { color: '#d8f0ff', emissive: 1, outline: 0, light: lightGroup(1, LIT.fridge), matrix: at(5.86, 0.3, -0.32) });
   return kit.build();
@@ -465,7 +467,8 @@ function clockHand(length: number, width: number): THREE.BufferGeometry {
 function lampGeometry(): THREE.BufferGeometry {
   // Hangs from the origin.
   const kit = new Kit();
-  kit.add(P.capsule(0.05, 6.4, 2, 6), { color: C.navy, gloss: 0.2, outline: 0, matrix: at(0, -3.2, 0) });
+  lampshadeTrim(kit);
+  kit.add(P.capsule(0.073, 6.4, 2, 7), { color: C.navy, gloss: 0.2, outline: 0, matrix: at(0, -3.2, 0) });
   kit.add(P.lathe([[0, -7.9], [2.4, -7.9], [2.3, -7.75], [0.8, -6.8], [0.32, -6.5], [0, -6.45]], 36, 0.08), { color: C.red, gloss: 0.85, coat: 0.55, pattern: Pattern.Enamel, wear: 0.2, matrix: at(0, 0, 0) });
   kit.add(P.sphere(0.72, 18, 12), { color: '#fff3c8', emissive: 1, outline: 0, light: lightGroup(1, LIT.pendant), matrix: at(0, -7.95, 0, [0, 0, 0], [1, 0.62, 1]) });
   return kit.build();
@@ -500,7 +503,9 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
   yield* addRoom(set);
   addTable(set);
   yield;
-  addFridge(set);
+  placeSetting(set, GROUND);
+  yield;
+  coldStore(set, GROUND, C.mint);
   yield;
   addWindow(set);
   yield;
@@ -510,6 +515,8 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
   addLivedIn(set);
   yield;
   dressKitchen(set, GROUND, COUNTER_TOP);
+  yield;
+  kitchenPrints(set);
   yield;
   addToy(stage, root, set.build({ frozen: true }));
   yield;
@@ -523,10 +530,15 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
   const pane = new THREE.Mesh(new THREE.PlaneGeometry(WINDOW.w, WINDOW.h), skyMaterial(sky, false));
   pane.position.set(WINDOW.x, WINDOW.y, -17.08);
   root.add(pane);
-  const bowl = addToy(stage, root, bowlGeometry());
+  const pieces = new SetPieces(root);
+  const ride = teaRide(pieces);
+  yield;
+  const cat = new KitchenCat(pieces, GROUND);
+  yield;
+  const bowl = pieces.part(bowlGeometry());
   yield;
 
-  const door = addToy(stage, root, fridgeDoor());
+  const door = pieces.part(fridgeDoor());
   door.position.set(-23.9, GROUND + 6.9, -11.35);
   yield;
 
@@ -538,16 +550,15 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
     const a = (h / 12) * Math.PI * 2;
     clockKit.add(P.box(0.08, h % 3 === 0 ? 0.26 : 0.14, 0.03, 0.02, 1), { color: C.navy, outline: 0, matrix: at(Math.sin(a) * 1.05, Math.cos(a) * 1.05, 0.29, [0, 0, -a]) });
   }
-  const clock = addToy(stage, root, clockKit.build());
-  clock.position.set(-3.2, 9.6, -17.1);
+  const clock = pieces.part(clockKit.build());
+  clock.position.set(-3.899, 8.64, -17.1);
   yield;
-  const hourHand = new THREE.Mesh(clockHand(0.72, 0.13), toyMaterials().body);
-  const minuteHand = new THREE.Mesh(clockHand(1.02, 0.09), toyMaterials().body);
-  hourHand.position.set(-3.2, 9.6, -16.78);
-  minuteHand.position.set(-3.2, 9.6, -16.75);
-  root.add(hourHand, minuteHand);
+  const hourHand = pieces.part(clockHand(0.72, 0.13), root, { ink: false, shadow: false });
+  const minuteHand = pieces.part(clockHand(1.02, 0.09), root, { ink: false, shadow: false });
+  hourHand.position.set(clock.position.x, clock.position.y, -16.78);
+  minuteHand.position.set(clock.position.x, clock.position.y, -16.75);
 
-  const lamp = addToy(stage, root, lampGeometry());
+  const lamp = pieces.part(lampGeometry());
   lamp.position.set(0, 18, 0);
   yield;
 
@@ -557,19 +568,18 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
   mouseKit.add(P.sphere(0.17, 8, 6), { color: '#a79fae', gloss: 0.3, matrix: at(-0.28, 0.66, 0.06) });
   mouseKit.add(P.sphere(0.17, 8, 6), { color: '#a79fae', gloss: 0.3, matrix: at(0.28, 0.66, 0.06) });
   mouseKit.add(P.sphere(0.05, 6, 5), { color: '#f07a8a', outline: 0, matrix: at(0, 0.3, 0.47) });
-  const mouse = addToy(stage, root, mouseKit.build());
+  const mouse = pieces.part(mouseKit.build());
   mouse.position.set(0.2, GROUND, -17);
   yield;
 
   // Toy figures, the bought decorations and anything else that comes and goes share one rig.
-  const pieces = new SetPieces(root);
   const kid = toyFigure(pieces, root, { skin: '#f0c49a', shirt: '#3f7fd8', pants: '#ffc53f', hair: '#2a1a14', hat: 'cap', hatColor: '#d8473f' });
   kid.root.position.set(7.4, COUNTER_TOP + 0.03, -14.1);
   kid.root.scale.setScalar(2.1);
   kid.root.rotation.y = -0.25;
   const cook = toyFigure(pieces, root, { skin: '#ffd8b4', shirt: '#d8473f', pants: '#26325e', hair: '#e8e0d8', hat: 'chef' });
-  cook.root.position.set(-7.4, GROUND, 10.4);
-  cook.root.scale.setScalar(2.6);
+  cook.root.position.set(-5.98, GROUND, 5.6);
+  cook.root.scale.setScalar(2.83);
   cook.root.rotation.y = 0.6;
   const chandelier = pieces.group(root, CHANDELIER_AT.x, CHANDELIER_AT.y, CHANDELIER_AT.z);
   pieces.part(chandelierGeometry(), chandelier);
@@ -584,6 +594,9 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
   radio.rotation.y = 0.55;
   pieces.part(radioGeometry(), radio);
   const needle = pieces.part(radioNeedle(), pieces.group(radio, 0.45, 0.9, 0.56));
+  yield;
+  const courier = new Postbird(pieces, 1);
+  yield;
   yield* pieces.build(stage);
   yield;
 
@@ -631,6 +644,7 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
       play(ctx) {
         // The door swings wide, and the fridge turns out to be packed with popcorn too.
         fridgeGag.start();
+        cat.wake(true);
         cues.after(0.32, () => {
           for (let i = 0; i < 14; i += 1) {
             ctx.director.launch(-21 + ctx.rng.range(-2.2, 2.2), GROUND + ctx.rng.range(2.5, 10.5), -10.6, { flight: ctx.rng.range(0.6, 1), scale: ctx.rng.range(0.4, 0.55), quiet: i > 3 });
@@ -658,6 +672,7 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
         for (let beat = 0; beat < 4; beat += 1) {
           cues.after(beat * 0.34, () => {
             radioWobble.kick(0.7);
+            cat.wake(false);
             const r = ctx.rng;
             ctx.sprites.spawn({ x: radioSpot.x + r.range(-0.6, 0.2), y: radioSpot.y + 0.5, z: radioSpot.z + 0.4, vx: r.range(-0.4, 0.4), vy: r.range(1.4, 2.2), vz: 0.3, drag: 0.8, sizeStart: 0.32, sizeEnd: 0.12, life: 1, color: noteColor, alpha: 1, additive: 1, kind: SpriteKind.Star, spin: r.range(-2, 2) });
             if (beat % 2 === 1) ctx.director.launch(radioSpot.x, radioSpot.y + 0.4, radioSpot.z, { flight: 0.8, scale: 0.45 });
@@ -703,7 +718,8 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
   };
 
   return {
-    eggs,
+    portrait: cat.cushion,
+    eggs: [...eggs, courier.spot],
     lamps,
     progress: tell,
     upgradesChanged(owned, animate) {
@@ -711,6 +727,8 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
       bank.want(LIT.chandelier, pieces.owns('decor-chandelier'));
     },
     kick(strength) {
+      ride.turn(strength);
+      if (strength >= 0.63) cat.wake(false);
       bowlKick.kick(-0.16 - 0.14 * strength);
       if (strength > 0) {
         lampSwing.kick(0.014 * strength);
@@ -775,6 +793,9 @@ function* buildKitchen(stage: Stage, root: THREE.Group): SceneBuild {
 
       updateFigures(dt, ctx);
       pieces.update(dt, ctx);
+      ride.update(dt, ctx);
+      cat.update(dt, ctx);
+      courier.update(dt, ctx);
 
       steamTimer -= dt;
       if (steamTimer <= 0) {

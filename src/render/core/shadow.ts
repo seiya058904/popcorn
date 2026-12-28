@@ -39,7 +39,7 @@ export class ShadowPass {
   private target: THREE.WebGLRenderTarget | null = null;
   private readonly warmupTarget = shadowTarget(4);
   private readonly casters = new Map<THREE.Mesh, THREE.Material>();
-  private readonly limits = new Map<THREE.Mesh, number>();
+  private readonly limits = new Map<THREE.Mesh, { depth: number; body: number }>();
   private readonly savedMeshes: THREE.Mesh[] = [];
   private readonly savedMats: Array<THREE.Material | THREE.Material[]> = [];
   private readonly center = new THREE.Vector3();
@@ -62,7 +62,7 @@ export class ShadowPass {
   }
 
   add(mesh: THREE.Mesh, depthMaterial: THREE.Material, count = Infinity): void {
-    if (count < (mesh.geometry.getIndex()?.count ?? 0)) this.limits.set(mesh, count);
+    if (count < (mesh.geometry.getIndex()?.count ?? 0)) this.limits.set(mesh, { depth: count, body: Infinity });
     else this.limits.delete(mesh);
     mesh.layers.enable(SHADOW_LAYER);
     this.casters.set(mesh, depthMaterial);
@@ -134,8 +134,11 @@ export class ShadowPass {
       mesh.material = depth;
       count += 1;
     }
-    // Only rig bodies register a limit. Their full index buffer is used in the color pass.
-    for (const [mesh, count] of this.limits) mesh.geometry.drawRange.count = count;
+    // Preserve the live color range. A machine's inactive upgrades can shorten it too.
+    for (const [mesh, limit] of this.limits) {
+      limit.body = mesh.geometry.drawRange.count;
+      mesh.geometry.drawRange.count = Math.min(limit.body, limit.depth);
+    }
     // Warmup only needs shader and buffer setup. Real frames and probes use the tier's full map.
     renderer.setRenderTarget(warmup ? this.warmupTarget : this.target);
     // The automatic clear fills the color copy with the far plane, where nothing blocks the light.
@@ -143,7 +146,7 @@ export class ShadowPass {
     const alpha = renderer.getClearAlpha();
     renderer.setClearColor(white, 1);
     renderer.render(scene, cam);
-    for (const mesh of this.limits.keys()) mesh.geometry.drawRange.count = Infinity;
+    for (const [mesh, limit] of this.limits) mesh.geometry.drawRange.count = limit.body;
     renderer.setClearColor(savedClear, alpha);
     for (let i = 0; i < count; i += 1) {
       meshes[i]!.material = mats[i]!;

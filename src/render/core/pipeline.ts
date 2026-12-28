@@ -477,7 +477,7 @@ void main() {
   vec4 baseScene = texture2D(tColor, uv);
   float baseZ = (uHasBlur > 0.5 || uHasAo > 0.5 || uMotion > 0.0) ? linearDepth(uv) : 0.0;
   vec3 col;
-  if (uMotion > 0.0) {
+  if (uMotion > 0.0 && baseScene.a < 2.5) {
     // Where this point was on screen last frame, from its depth: the camera's own motion, smeared
     // over a share of the frame and capped so a jump never tears the picture apart.
     vec3 P = vec3((uv * 2.0 - 1.0 + uProjShift) / uProjScale * baseZ, -baseZ);
@@ -652,6 +652,30 @@ export class PostPipeline {
     this.quality = quality;
     this.disposeTargets();
     this.width = 0;
+  }
+
+  /** Submit these small programs while the font and the save are still loading.
+   * The composite goes to the screen, all other passes use a linear offscreen target. */
+  requestCompile(offscreen: THREE.WebGLRenderTarget): void {
+    const { renderer, quality } = this;
+    const previous = renderer.getRenderTarget();
+    const passes = [this.prefilterMat, this.downMat, this.upMat];
+    if (quality.ambientOcclusion) passes.push(this.aoMat, this.aoBlurMat);
+    if (quality.depthOfField) passes.push(this.dofMat);
+    if (quality.reflections) passes.push(this.reflectMat);
+    if (quality.shafts) passes.push(this.shaftsMat);
+    try {
+      renderer.setRenderTarget(offscreen);
+      for (const pass of passes) {
+        this.quad.material = pass;
+        renderer.compile(this.quadScene, this.quadCamera);
+      }
+      this.quad.material = this.compositeMat;
+      renderer.setRenderTarget(null);
+      renderer.compile(this.quadScene, this.quadCamera);
+    } finally {
+      renderer.setRenderTarget(previous);
+    }
   }
 
   get sceneTarget(): THREE.WebGLRenderTarget {

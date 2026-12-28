@@ -5,7 +5,7 @@ import { STAGES } from '../content/stages.ts';
 import { TRACKS, type UpgradeDef } from '../content/upgrades.ts';
 import { EventBus } from '../events/bus.ts';
 import type { GameEvents } from '../events/game-events.ts';
-import { cannonGreenRange, derive } from './economy.ts';
+import { cannonGreenRange, derive, nextMilestone, purchaseGain, stepQuantity } from './economy.ts';
 import { Simulation } from './simulation.ts';
 import { SIM_STEP } from './stepper.ts';
 
@@ -17,6 +17,8 @@ export interface BotProfile {
   hopperCatch: number;
   /** Seconds between shop visits. */
   shopInterval: number;
+  /** Optional comparison runs. The three historical controls still buy individual machines. */
+  batches?: 'steps' | 'mixed' | 'ten-first';
 }
 
 export const BOT_PROFILES: readonly BotProfile[] = [
@@ -56,7 +58,7 @@ export interface BotReport {
 }
 
 type Choice =
-  | { kind: 'unit'; id: number; cost: number; gain: number }
+  | { kind: 'unit'; id: number; quantity: number; cost: number; gain: number }
   | { kind: 'flavor'; cost: number; gain: number }
   | { kind: 'upgrade'; def: UpgradeDef; cost: number; gain: number };
 
@@ -69,17 +71,25 @@ function productionGain(sim: Simulation, apply: () => void, undo: () => void): n
   return after - before;
 }
 
-function choices(sim: Simulation): Choice[] {
+function choices(sim: Simulation, batches?: BotProfile['batches']): Choice[] {
   const s = sim.state;
   const list: Choice[] = [];
   for (const producer of PRODUCERS) {
     if (!sim.producerUnlocked(producer.id)) continue;
+    const id = producer.id;
+    if (batches) {
+      const have = s.owned[id]!;
+      // A control for the cost of requiring the first ten at once.
+      const quantity = batches === 'ten-first' && have === 0 ? nextMilestone(0).at : stepQuantity(have);
+      list.push({ kind: 'unit', id, quantity, cost: sim.price(id, quantity), gain: purchaseGain(s, sim.derived, id, quantity) });
+      if (batches !== 'mixed' || quantity === 1) continue;
+    }
     const gain = productionGain(
       sim,
       () => (s.owned[producer.id]! += 1),
       () => (s.owned[producer.id]! -= 1),
     );
-    list.push({ kind: 'unit', id: producer.id, cost: sim.price(producer.id), gain });
+    list.push({ kind: 'unit', id, quantity: 1, cost: sim.price(id), gain });
   }
   const flavorCost = sim.nextFlavorPrice;
   if (flavorCost !== null && s.flavors < FLAVORS.length) {
@@ -165,7 +175,7 @@ export class BotPlayer {
     // Spending keeps going while the best item is affordable.
     for (let guard = 0; guard < 25; guard += 1) {
       const income = Math.max(sim.perSecond + profile.clicksPerSecond * sim.clickValue, 0.1);
-      const list = choices(sim);
+      const list = choices(sim, profile.batches);
       let best: Choice | null = null;
       let bestScore = Number.POSITIVE_INFINITY;
       for (const choice of list) {
@@ -195,7 +205,7 @@ export class BotPlayer {
       let unit: number | null = null;
       let upgrade: string | null = null;
       if (best.kind === 'unit') {
-        bought = sim.buyProducer(best.id);
+        bought = sim.buyProducer(best.id, best.quantity);
         label = PRODUCERS[best.id]!.name;
         unit = best.id;
       } else if (best.kind === 'flavor') {
