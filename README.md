@@ -148,7 +148,7 @@ The interface is in Simplified Chinese. On a phone, tap or hold the scene to pop
 
 - The game saves every 30 seconds during play and when you leave. It uses IndexedDB, then `localStorage`, then memory. If saving fails or progress lasts only until you close the page, the menu warns you to download a copy.
 - On browsers with Web Locks, only one tab at a time can use the same save. To switch tabs, close the original and reload the other one.
-- A backup copy is kept, and a damaged save is restored from it. Download a file or copy the text from the save menu. To restore it, select the file or paste the text, check the preview, then choose **导入**. Imports and restarts keep the current run if the browser cannot commit the new save.
+- A backup copy is kept, and a damaged save is restored from it. Download a file or copy the text from the save menu. To restore it, select the file or paste the text, check the preview, then choose **导入**. Imports and restarts keep the current run if the browser cannot commit the new save. Once saved, the replacement is protected while the page reloads, even on a slow connection.
 - Time away earns a capped share of normal production, including time spent in a background tab before closing it. Moving the system clock backward earns nothing.
 - Settings include master, music, effects and interface volume, haptic feedback (on devices that vibrate), graphics quality (automatic or four fixed tiers), show speed, reduced camera motion and screen shake. The game honors your system’s reduced-motion preference on first launch. Tasting choices live in local settings. Your exported save carries the collection and run progress.
 

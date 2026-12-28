@@ -173,6 +173,9 @@ export class SaveManager {
     try {
       await write;
       this.store.clearRescue();
+      // Navigation can take several ticks. Only the next page may write the
+      // replacement, including the synchronous rescue copy made at pagehide.
+      this.disable();
       return true;
     } catch {
       return false;
@@ -197,7 +200,7 @@ export class SaveManager {
     return null;
   }
 
-  /** Stops all writing, so a wipe cannot be undone by the save on page unload. */
+  /** A committed replacement or wipe must survive the outgoing page's last frame. */
   disable(): void {
     this.enabled = false;
   }

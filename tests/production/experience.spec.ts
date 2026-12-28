@@ -85,12 +85,20 @@ test('a restored Earth reaches the film and carries a chosen enamel and the albu
   await action('photo-exit').click();
   await action('credits').click();
   await page.getByRole('button', { name: '经典红' }).click();
+  // A slow navigation leaves the outgoing scene alive for several economy
+  // ticks. Its pagehide must not replace the new pot with a partly played one.
+  await page.route(page.url(), async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await route.continue();
+  }, { times: 1 });
   await action('restart').click();
-  await expect(action('start')).toHaveText('开锅', { timeout: 30000 });
+  await expect(action('start')).toBeVisible({ timeout: 30000 });
+  const opening = await action('start').textContent();
   await page.locator('.title-row').getByText('存档').click();
   const [ticket] = await Promise.all([page.waitForEvent('download'), page.getByText('下载文件').click()]);
   const fresh = parseSave(readFileSync(await ticket.path(), 'utf8'));
   if (!fresh.ok) throw new Error(fresh.error);
+  expect(opening).toBe('开锅');
   expect(fresh.state).toMatchObject({
     stage: 0, ended: false, flavors: 0, totalEarned: 0,
     legacy: { runs: 1, potSkin: 0, flavorAlbum: 12, found: state.legacy.found },

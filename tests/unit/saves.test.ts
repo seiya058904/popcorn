@@ -118,6 +118,10 @@ describe('saving as the page goes away', () => {
     expect(sim.state.legacy.runs).toBe(0);
     expect(store.readRescue()).not.toBeNull();
     fail = false;
+    await saves.save(T0);
+    const recovered = session(store);
+    await recovered.saves.load(T0);
+    expect(recovered.sim.state).toMatchObject({ popcorn: 42, ended: true });
     expect(await saves.restartRun()).toBe(true);
     expect(sim.state.legacy.runs).toBe(1);
     expect(store.readRescue()).toBeNull();
@@ -138,6 +142,24 @@ describe('saving as the page goes away', () => {
     const reopened = session(store);
     await reopened.saves.load();
     expect(reopened.sim.state.legacy).toMatchObject({ runs: 3, potSkin: 1 });
+  });
+
+  it.each(['restart', 'import'])('preserves the committed %s until a slow navigation finishes', async (kind) => {
+    const store = memoryStore();
+    const { sim, saves } = session({ ...dyingStore(store), write: (slot, value) => store.write(slot, value) });
+    if (kind === 'restart') {
+      sim.state.ended = true;
+      expect(await saves.restartRun()).toBe(true);
+    } else {
+      expect(await saves.importText(session(store).saves.exportText())).toBeNull();
+    }
+    const committed = await store.read('main');
+    sim.step(0.1);
+    expect(sim.state.totalEarned).toBeGreaterThan(0);
+    saves.saveForExit();
+    await saves.save();
+    expect(await store.read('main')).toBe(committed);
+    expect(store.readRescue()).toBeNull();
   });
 
   it('never reloads on a volatile store or carries a held cannon across saves', async () => {
