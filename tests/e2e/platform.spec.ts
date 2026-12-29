@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { parseSave, serializeSave } from '../../src/sim/save.ts';
+import { createState } from '../../src/sim/state.ts';
 import { STAGES } from '../../src/content/stages.ts';
 import type { Game } from '../../src/game.ts';
 import type { QaApi } from '../../src/debug/index.ts';
@@ -402,7 +405,7 @@ test('with both saves damaged the game explains itself and stays playable', asyn
   expect(await qa(page, (api) => api.game.sim.state.stats.clicks)).toBe(1);
 });
 
-test('transient IndexedDB read failure blocks overwrites across all save paths until retry recovers the original save', async ({ page }) => {
+test('transient IndexedDB read failure blocks overwrites across all save paths until retry recovers the original save', async ({ page, context }) => {
   await open(page);
   await earnAndBuy(page);
   await page.evaluate(() => {
@@ -434,6 +437,7 @@ test('transient IndexedDB read failure blocks overwrites across all save paths u
   await page.goto('/');
   await ready(page);
   await expect(page.getByRole('dialog', { name: '存档读取失败' })).toBeVisible();
+  await expect(page.locator('[data-action="confirm-overwrite"]')).toHaveCount(0);
   expect(await qa(page, ({ game }) => ({ owned: game.sim.state.owned[0], protected: game.saves.isWriteProtected }))).toEqual({
     owned: 0,
     protected: true,
@@ -458,12 +462,36 @@ test('transient IndexedDB read failure blocks overwrites across all save paths u
   });
   expect(duringProtected).toEqual({ protected: true, rescue: null });
 
-  // Retry from 存档管理: original save (5 pans) is restored and write protection is lifted.
+  // The temporary game owns the same lock as a healthy session.
+  const second = await context.newPage();
+  await second.goto('/');
+  await expect(second.locator('.boot-note')).toContainText('原来的标签页');
+  await second.close();
+  await page.bringToFront();
   await page.keyboard.press('Escape');
   await page.locator('.menu-item', { hasText: '存档管理' }).click();
   await expect(page.locator('.menu-sub')).toContainText('已暂停自动保存');
-  await page.locator('.dialog.menu [data-action="retry-save"]').click();
+  const action = (name: string) => page.locator(`.dialog.menu [data-action="${name}"]`);
+  const snapshot = () => qa(page, ({ game }) => game.sim.state);
+  const current = await snapshot();
+  await expect(action('wipe')).toBeDisabled();
+  await expect(action('import')).toBeDisabled();
+  await action('retry-save').click();
+  await expect(page.locator('.dialog.menu h2')).toHaveText('当前进度尚未保存');
+  await expect(action('restore-save')).toBeDisabled();
+  await action('keep-session').click();
+  await expect(action('wipe')).toBeDisabled();
+  expect(await snapshot()).toEqual(current);
+  await action('retry-save').click();
+  const [file] = await Promise.all([page.waitForEvent('download'), action('backup-session').click()]);
+  expect(file.suggestedFilename()).toBe('popcorn-session.txt');
+  const exported = parseSave(readFileSync(await file.path(), 'utf8'));
+  if (!exported.ok) throw Error('Invalid session export');
+  expect(exported.state).toEqual({ ...current, savedAt: exported.state.savedAt });
+  expect(await snapshot()).toEqual(current);
+  await action('restore-save').click();
   await expect(page.locator('.menu-status')).toContainText('存档已重新读取');
+  await expect(action('wipe')).toBeEnabled();
   expect(await qa(page, ({ game }) => ({ owned: game.sim.state.owned[0], protected: game.saves.isWriteProtected }))).toEqual({
     owned: 5,
     protected: false,
@@ -524,8 +552,11 @@ const blockDbOnDemand = (page: Page) =>
     }
   });
 
-test('a replacement committed while IndexedDB is blocked survives access returning on reload', async ({ page }) => {
+test('a known local replacement while IndexedDB is blocked survives access returning on reload', async ({ page }) => {
   await blockDbOnDemand(page);
+  await page.addInitScript(() => {
+    if (location.search.includes('blockDb')) localStorage.setItem('pop-popcorn:source', 'local');
+  });
   await open(page, 'play=1&blockDb');
   await earnAndBuy(page);
   expect(await qa(page, ({ game }) => game.saves.importText(game.saves.exportText()))).toBeNull();
@@ -550,10 +581,41 @@ test('a blocked primary database cannot fork a saved game into empty fallback sl
   expect(await qa(page, ({ game }) => game.sim.state.owned[0])).toBe(5);
 });
 
-test('saving falls back to localStorage, then to memory, when storage is blocked', async ({ page }) => {
+test('an unmarked, inaccessible database cannot be mistaken for an empty game', async ({ page }) => {
+  await blockDbOnDemand(page);
+  await open(page, 'play=1&blockDb');
+  expect(await qa(page, ({ game }) => game.saves.isWriteProtected)).toBe(true);
+  await earnAndBuy(page);
+  expect(await page.evaluate(() => localStorage.getItem('pop-popcorn:main'))).toBeNull();
+});
+
+test('unexpected IndexedDB records stay protected even when they read as undefined', async ({ page }) => {
+  await open(page);
+  await qa(page, ({ game }) => game.saves.disable());
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('pop-popcorn', 1);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const tx = request.result.transaction('saves', 'readwrite');
+      tx.objectStore('saves').put(undefined, 'main');
+      tx.oncomplete = () => { request.result.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+  }));
+  await page.goto('/');
+  await ready(page);
+  await expect(page.getByRole('dialog', { name: '存档读取失败' })).toBeVisible();
+  expect(await qa(page, ({ game }) => game.saves.wipe())).toBe(false);
+  await page.locator('[data-action="retry-save"]').click();
+  await expect(page.locator('[data-action="play-protected"]')).toBeEnabled();
+  expect(await qa(page, ({ game }) => game.saves.isWriteProtected)).toBe(true);
+});
+
+test('a known local save stays exportable when quota runs out', async ({ page }) => {
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(error.message));
   await page.addInitScript(() => {
+    if (!localStorage.getItem('pop-popcorn:source')) localStorage.setItem('pop-popcorn:source', 'local');
     Object.defineProperty(navigator, 'locks', { get() { throw new DOMException('blocked', 'SecurityError'); } });
     Object.defineProperty(window, 'indexedDB', {
       get() {
@@ -586,6 +648,50 @@ test('saving falls back to localStorage, then to memory, when storage is blocked
   await page.locator('[data-action="export"]').click();
   await expect(page.locator('.menu-text')).toHaveValue(/pop-popcorn-save/);
   expect(problems).toEqual([]);
+});
+
+test('a main-only read abort leaves writable slots, rescue and the current run untouched on hold and retry', async ({ page }) => {
+  await open(page);
+  await earnAndBuy(page);
+  await qa(page, ({ game }) => game.saves.disable());
+  const rescue = serializeSave({ ...createState(), popcorn: 33, savedAt: Date.now() });
+  await page.evaluate(text => localStorage.setItem('pop-popcorn:rescue', text), rescue);
+  await page.addInitScript(() => {
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      if (key === 'main') request.addEventListener('success', () => this.transaction.abort());
+      return request;
+    };
+    const tx = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args) {
+      if (args[1] === 'readwrite') performance.mark('save-mutation');
+      return tx.apply(this, args);
+    };
+  });
+  await page.goto('/');
+  await ready(page);
+  await page.locator('[data-action="play-protected"]').click();
+  await page.locator('[data-action="start"]').click();
+  await page.mouse.click(420, 400);
+  await page.keyboard.press('Escape');
+  await page.locator('.menu-item', { hasText: '存档管理' }).click();
+  const wipe = page.locator('[data-action="wipe"]');
+  await expect(wipe).toBeDisabled();
+  await expect(wipe).toContainText('无法清空');
+  const before = await qa(page, ({ game }) => game.sim.state);
+  expect(before.popcorn).toBeGreaterThan(33);
+  await wipe.hover();
+  await page.mouse.down();
+  await page.waitForTimeout(1300);
+  await page.mouse.up();
+  expect(await qa(page, ({ game }) => game.saves.wipe())).toBe(false);
+  await page.locator('.dialog.menu [data-action="retry-save"]').click();
+  await expect(page.locator('.menu-status')).toContainText('仍然无法读取');
+  await expect(wipe).toBeDisabled();
+  expect(await qa(page, ({ game }) => game.sim.state)).toEqual(before);
+  expect(await page.evaluate(() => localStorage.getItem('pop-popcorn:rescue'))).toBe(rescue);
+  expect(await page.evaluate(() => performance.getEntriesByName('save-mutation').length)).toBe(0);
 });
 
 test('a failed GPU readback still completes the three room reflections', async ({ page }) => {

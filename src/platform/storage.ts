@@ -41,7 +41,7 @@ export interface KeyValueStore {
   clearRescue(): void;
 }
 
-/** Storage can be blocked at any moment, and none of these calls may ever throw. */
+/** Exit writes are best effort. Reads must distinguish a blocked rescue from a missing one. */
 const browserRescue = {
   writeRescue(text: string): void {
     try {
@@ -51,11 +51,7 @@ const browserRescue = {
     }
   },
   readRescue(): string | null {
-    try {
-      return localStorage.getItem(RESCUE_KEY);
-    } catch {
-      return null;
-    }
+    return localStorage.getItem(RESCUE_KEY);
   },
   clearRescue(): void {
     try {
@@ -144,14 +140,27 @@ class IndexedDbStore implements KeyValueStore {
 
   async read(slot: SaveSlot): Promise<string | null> {
     const value = await this.run<unknown>('readonly', (store) => store.get(slot));
-    return typeof value === 'string' ? value : null;
+    if (typeof value === 'string') return value;
+    if (slot === 'settings') return null;
+    // get() also returns undefined for an existing record containing undefined.
+    if (value === undefined && await this.run('readonly', (store) => store.getKey(slot)) === undefined) return null;
+    throw new Error('Unexpected save record');
   }
 
   async write(slot: SaveSlot, text: string): Promise<void> {
     await this.run('readwrite', (store) => store.put(text, slot));
+    if (slot === 'main') {
+      try {
+        if (localStorage.getItem(SOURCE_KEY) === null) localStorage.setItem(SOURCE_KEY, 'db');
+      } catch {
+        // This is only a hint. The database transaction already committed.
+      }
+    }
   }
 
   async clearSaves(): Promise<void> {
+    // An old local copy must not resurface when the database becomes empty.
+    localStorage.setItem(SOURCE_KEY, 'db');
     // A late abort must roll back both deletes together. Settings stay in this store.
     await this.run('readwrite', (store) => {
       store.delete('backup');
@@ -232,9 +241,10 @@ export async function openStore(): Promise<KeyValueStore> {
   let legacyLocal = false;
   try {
     source = localStorage.getItem(SOURCE_KEY);
+    if (source !== null && source !== 'local' && source !== 'db') return new MemoryStore(true);
     legacyLocal = !source && ['main', 'backup'].some((slot) => localStorage.getItem(FALLBACK_PREFIX + slot) !== null);
   } catch {
-    // IndexedDB can still be available without localStorage.
+    return new MemoryStore(true);
   }
   if (source !== 'local') {
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -244,34 +254,21 @@ export async function openStore(): Promise<KeyValueStore> {
         // Before source tracking, both could exist. Keep IndexedDB's original
         // priority, but never prefer an empty database to a fallback save.
         if (!legacyLocal || await store.read('main') !== null || await store.read('backup') !== null) {
-          if (!source) {
-            try {
-              localStorage.setItem(SOURCE_KEY, 'db');
-            } catch {
-              // The database still works when the source hint is unavailable.
-            }
-          }
           return store;
         }
         break;
       } catch (error) {
         const blocked = error instanceof DOMException && error.name === 'SecurityError';
-        if (source === 'db' && !blocked && attempt === 0) {
+        if (!blocked && attempt === 0) {
           await new Promise<void>((resolve) => setTimeout(resolve, 120));
           continue;
         }
-        if (source === 'db') return new MemoryStore(true);
-        break;
+        // An absent source hint does not prove that a temporarily inaccessible database is empty.
+        return new MemoryStore(true);
       }
     }
   }
-  try {
-    localStorage.setItem(`${FALLBACK_PREFIX}probe`, '1');
-    localStorage.removeItem(`${FALLBACK_PREFIX}probe`);
-    return new LocalStorageStore();
-  } catch {
-    return new MemoryStore();
-  }
+  return new LocalStorageStore();
 }
 
 export function memoryStore(): KeyValueStore {

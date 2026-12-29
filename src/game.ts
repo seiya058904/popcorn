@@ -8,7 +8,7 @@ import { STAGES } from './content/stages.ts';
 import { EventBus } from './events/bus.ts';
 import type { GameEvents } from './events/game-events.ts';
 import { ImpactDirector } from './motion/impact.ts';
-import { SaveManager, type LoadOutcome } from './platform/saves.ts';
+import { SaveManager, type LoadOutcome, type RetryOutcome, type SaveConflict } from './platform/saves.ts';
 import { defaultSettings, loadSettings, saveSettings, type Settings } from './platform/settings.ts';
 import { memoryStore, openStore, type KeyValueStore } from './platform/storage.ts';
 import type { QualityTier } from './render/core/quality.ts';
@@ -25,7 +25,7 @@ import { feedback } from './ui/feedback.ts';
 import { FlyIn } from './ui/flyin.ts';
 import { Hud } from './ui/hud.ts';
 import { setMotion } from './ui/motion.ts';
-import { Menus } from './ui/menu.ts';
+import { Menus, retryMessage } from './ui/menu.ts';
 import { PhotoMode, photoFileName } from './ui/photo.ts';
 
 export interface GameOptions {
@@ -254,7 +254,8 @@ export class Game {
       importSave: (text) => this.saves.importText(text),
       wipeSave: () => this.saves.wipe(),
       isWriteProtected: () => this.saves.isWriteProtected,
-      retryLoadSave: () => this.retryLoadSave(),
+      canImport: () => this.saves.canImport,
+      retryLoadSave: (choice) => this.retryLoadSave(choice),
       reload: () => location.reload(),
       unlockAudio: () => this.audio.unlock(),
       enterPhoto: () => this.photo.enter(),
@@ -517,19 +518,21 @@ export class Game {
   }
 
   /** Re-attempts loading the saved game (including reopening the primary store if unavailable). */
-  async retryLoadSave(): Promise<LoadOutcome> {
-    let nextStore: KeyValueStore | undefined;
-    if (this.store.primaryUnavailable) {
-      const reopened = await openStore();
-      if (!reopened.primaryUnavailable) {
-        this.store = reopened;
-        nextStore = reopened;
-        this.wireSaveStatus();
-      }
+  async retryLoadSave(choice?: SaveConflict): Promise<RetryOutcome> {
+    const store = this.store.primaryUnavailable ? await openStore() : this.store;
+    const outcome = await this.saves.retryLoad(Date.now(), store, choice);
+    if (outcome.writeProtected && outcome.status !== 'corrupted') return outcome;
+    if (store !== this.store) {
+      this.store = store;
+      this.wireSaveStatus();
     }
-    const outcome = await this.saves.retryLoad(Date.now(), nextStore);
     this.currentOutcome = outcome;
-    if (!outcome.writeProtected || outcome.source !== 'new') {
+    if (outcome.writeProtected) {
+      this.updateSaveStatus();
+      return outcome;
+    }
+    if (outcome.source !== 'new') {
+      this.receipt = null;
       await this.syncPresentationToState();
     }
     this.updateSaveStatus();
@@ -537,7 +540,7 @@ export class Game {
     return outcome;
   }
 
-  /** Explicit user authorization to overwrite unconfirmed or damaged save slots. */
+  /** Explicit user authorization to replace confirmed damage. */
   authorizeOverwrite(): void {
     this.saves.authorizeOverwrite();
     this.updateSaveStatus();
@@ -553,16 +556,15 @@ export class Game {
         setBusy(true);
         setNote('正在重新读取存档…');
         const next = await this.retryLoadSave();
-        if (!next.writeProtected) {
+        setBusy(false);
+        if (next.status === 'conflict') {
+          this.hud.closeDialog();
+          this.menus.showSaveConflict(!this.attract, next);
+        } else if (!next.writeProtected) {
           this.hud.closeDialog();
           if (!this.attract) this.showNormalOutcomeNotice(next);
         } else {
-          setBusy(false);
-          setNote(
-            next.status === 'corrupted'
-              ? '已读取到存档，但数据已损坏且无可用备份。已继续暂停自动保存以防覆盖。'
-              : '仍然无法读取原存档，已继续暂停自动保存以保护原进度。',
-          );
+          this.showSaveProtectionDialog(next);
         }
       },
     };
@@ -582,16 +584,10 @@ export class Game {
       },
     };
 
-    if (outcome.status === 'read-failed') {
-      const body =
-        outcome.source !== 'new'
-          ? '主存档暂时无法读取，已临时载入备份供查看。在确认原存档前，已暂停自动保存以防覆盖。'
-          : '未能可靠读取已有存档，已暂停自动保存，原存档不会被覆盖。请重试读取，或确认后再开启新存档。';
-      const actions =
-        this.store.persistent === false
-          ? [retryAction, keepProtectedAction]
-          : [retryAction, keepProtectedAction, confirmOverwriteAction];
-      this.hud.showSaveIssue('存档读取失败', body, actions);
+    if (outcome.status !== 'corrupted') {
+      const body = outcome.status === 'incompatible' ? retryMessage(outcome)
+        : '无法确认原存档，已暂停自动保存和清空。可以重试，或暂时游玩并下载当前进度。';
+      this.hud.showSaveIssue('存档读取失败', body, [retryAction, keepProtectedAction]);
       return;
     }
 
@@ -622,7 +618,7 @@ export class Game {
     this.attract = false;
     this.world.attract = false;
     this.hud.setHidden(false);
-    if ((active.status === 'read-failed' || active.status === 'corrupted') && this.saves.isWriteProtected) {
+    if (active.writeProtected && this.saves.isWriteProtected) {
       if (!this.saveIssueShown && this.store.persistent !== false) {
         this.showSaveProtectionDialog(active);
       }
@@ -672,7 +668,7 @@ export class Game {
     this.world.attract = true;
     this.world.snapInset(this.titleInset);
     const waiting = this.menus.showTitle(this.uiRoot, this.hasProgress());
-    if ((outcome.status === 'read-failed' || outcome.status === 'corrupted') && this.saves.isWriteProtected) {
+    if (outcome.writeProtected && this.saves.isWriteProtected) {
       this.showSaveProtectionDialog(outcome);
     }
     await waiting;

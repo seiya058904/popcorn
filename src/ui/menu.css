@@ -354,6 +354,11 @@
   padding-inline: var(--s-2);
 }
 
+.dialog.menu .btn:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+
 @media (max-width: 400px) {
   .menu-actions {
     grid-template-columns: repeat(2, 1fr);

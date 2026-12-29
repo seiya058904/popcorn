@@ -522,6 +522,7 @@ export class Hud {
   }
 
   closeDialog(replay = false): void {
+    if (this.dialog.querySelector('.dialog-actions[aria-busy="true"]')) return;
     if (this.sheetOpen && this.dialog.classList.contains('is-credits')) this.onLeaveCredits?.(replay);
     this.refreshCollection = undefined;
     closeSheet(this.veil, this.dialog);

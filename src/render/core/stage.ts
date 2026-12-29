@@ -415,10 +415,11 @@ export class Stage {
     globals.uTime.value = -999;
     try {
       this.withRevealable(root, () => {
-        this.shadow.render(this.renderer, root, true);
-        this.renderer.setRenderTarget(this.preloadTarget);
-        this.renderer.render(root, this.camera);
-        this.renderer.setRenderTarget(null);
+        this.shadow.withWarmup(this.renderer, root, () => {
+          this.renderer.setRenderTarget(this.preloadTarget);
+          this.renderer.render(root, this.camera);
+          this.renderer.setRenderTarget(null);
+        });
         this.post.warmTargets();
       });
       root.userData.__preloaded = true;

@@ -1,7 +1,7 @@
 import { formatAmount } from '../content/format.ts';
 import { STAGES } from '../content/stages.ts';
 import { SHOW_SPEEDS, type QualityChoice, type Settings } from '../platform/settings.ts';
-import type { ImportError, LoadOutcome } from '../platform/saves.ts';
+import type { ImportError, LoadOutcome, RetryOutcome, SaveConflict } from '../platform/saves.ts';
 import { migrationResetsRun, parseSave } from '../sim/save.ts';
 import { el, setClass } from './dom.ts';
 import { feedback } from './feedback.ts';
@@ -21,8 +21,9 @@ export interface MenuHost {
   exportSave(): string;
   importSave(text: string): Promise<ImportError | null>;
   wipeSave(): Promise<boolean>;
-  isWriteProtected?(): boolean;
-  retryLoadSave?(): Promise<LoadOutcome>;
+  isWriteProtected(): boolean;
+  canImport(): boolean;
+  retryLoadSave(choice?: SaveConflict): Promise<RetryOutcome>;
   reload(): void;
   unlockAudio(): void;
   /** Hands the screen over to photo mode. */
@@ -54,8 +55,24 @@ const SAVE_WARNINGS = {
   ok: '',
   temporary: '关闭或刷新页面会丢失进度，请下载存档。',
   failed: '自动保存失败，请下载存档。',
-  protected: '旧存档尚未确认，已暂停自动保存以防覆盖。',
+  protected: '旧存档尚未确认，已暂停自动保存以防覆盖。离开前请下载存档。',
 };
+
+export function retryMessage(outcome: LoadOutcome): string {
+  if (outcome.status === 'incompatible') return '存档来自更新的版本，已暂停保存和清空。请使用新版游戏。';
+  if (outcome.status === 'corrupted') return '存档损坏且无可用备份，已保留当前进度。';
+  if (outcome.writeProtected) return '仍然无法读取原存档。当前进度已保留，旧存档仍处于保护状态。';
+  return outcome.status === 'empty' ? '已确认无旧存档，自动保存已恢复。' : '存档已重新读取，自动保存已恢复。';
+}
+
+function downloadSave(text: string, name: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  link.click();
+}
 
 /** Preview only. The import still validates the exact text again before writing. */
 function savePreview(text: string): string {
@@ -77,6 +94,7 @@ export class Menus {
   private readonly menuButton: HTMLButtonElement;
   private warning = '';
   private cancelWipe?: () => void;
+  private conflict?: SaveConflict;
   private playing = false;
   private locked = false;
   private heightAnimation: Animation | null = null;
@@ -213,6 +231,8 @@ export class Menus {
    * (going deeper) or the left (going back), while the card eases to its new height.
    */
   private page(direction: Direction, build: () => void): void {
+    this.conflict?.cancel();
+    this.conflict = undefined;
     this.cancelWipe?.();
     this.cancelWipe = undefined;
     const wasOpen = this.isOpen;
@@ -222,7 +242,7 @@ export class Menus {
     this.panel.replaceChildren();
     build();
     openSheet(this.veil, this.panel);
-    if (this.playing) this.host.setPaused(true);
+    if (this.playing && !wasOpen) this.host.setPaused(true);
     if (!wasOpen) return;
     feedback.select();
     if (motionPrefs.reduced) {
@@ -250,6 +270,8 @@ export class Menus {
 
   close(): void {
     if (this.locked) return;
+    this.conflict?.cancel();
+    this.conflict = undefined;
     this.cancelWipe?.();
     this.heightAnimation?.cancel();
     this.heightAnimation = null;
@@ -408,7 +430,62 @@ export class Menus {
     });
   }
 
-  showSaves(fromPause: boolean): void {
+  showSaveConflict(fromPause: boolean, choice: SaveConflict, changed = false): void {
+    this.page('push', () => {
+      this.conflict = choice;
+      this.head('当前进度尚未保存', null);
+      const format = ({ stage, totalEarned, popcorn }: SaveConflict['current']) =>
+        `${STAGES[stage]?.name ?? '月亮'} · 累计 ${formatAmount(totalEarned)} 粒 · 剩余 ${formatAmount(popcorn)} 粒`;
+      const source = choice.source === 'backup' ? '备份' : choice.source === 'rescue' ? '退出时的存档' : '原存档';
+      el('p', 'menu-sub', this.panel, `当前进度　${format(choice.current)}`);
+      el('p', 'menu-sub', this.panel, `${source}　${format(choice.stored)}`);
+      if (choice.migrated) el('p', 'menu-sub', this.panel, '旧版存档会从头开始，保留成就和图鉴。');
+      el('p', 'menu-sub', this.panel, '恢复会替换当前进度。保留当前进度可继续游玩，自动保存仍暂停。');
+      const note = el('p', 'menu-status', this.panel, changed ? '进度已变化，请重新核对并下载。' : '恢复前请先下载当前进度。');
+      note.setAttribute('role', 'status');
+      const row = el('div', 'dialog-actions', this.panel);
+      const keep = el('button', 'btn', row, '保留当前进度');
+      keep.dataset.action = 'keep-session';
+      pressable(keep, { action: () => this.showSaves(fromPause, '已保留当前进度。离开前请下载存档。') });
+      const download = el('button', 'btn is-quiet', row, '下载当前进度');
+      download.dataset.action = 'backup-session';
+      const restore = el('button', 'btn is-quiet is-danger', row, '已备份，确认恢复');
+      restore.dataset.action = 'restore-save';
+      restore.disabled = true;
+      pressable(download, {
+        action: () => {
+          restore.disabled = true;
+          const backup = choice.exportBackup();
+          if (!backup) {
+            note.textContent = '未能备份当前进度，请保留进度并重新读取。';
+            return false;
+          }
+          try {
+            downloadSave(backup, 'popcorn-session.txt');
+            note.textContent = '请确认已收到备份文件，再恢复存档。';
+            restore.disabled = false;
+          } catch {
+            note.textContent = '下载失败，请保留当前进度。';
+            return false;
+          }
+        },
+      });
+      pressable(restore, {
+        action: () => {
+          if (this.locked || restore.disabled || this.conflict !== choice) return false;
+          this.locked = keep.disabled = download.disabled = restore.disabled = true;
+          note.textContent = '正在核对存档…';
+          void this.host.retryLoadSave(choice).then((result) => {
+            this.locked = false;
+            if (result.status === 'conflict') this.showSaveConflict(fromPause, result, true);
+            else this.showSaves(fromPause, retryMessage(result));
+          });
+        },
+      });
+    });
+  }
+
+  showSaves(fromPause: boolean, message = ''): void {
     this.page('push', () => {
       this.head('存档管理', this.back(fromPause));
       this.saveNote('游戏会自动保存。下载存档可在其他浏览器继续。');
@@ -416,7 +493,7 @@ export class Menus {
       box.spellcheck = false;
       box.placeholder = '粘贴存档文本或选择文件，核对后点“导入”。';
       box.setAttribute('aria-label', '存档文本');
-      const status = el('p', 'menu-status', this.panel);
+      const status = el('p', 'menu-status', this.panel, message);
       status.setAttribute('role', 'status');
       let edit = 0;
       box.addEventListener('input', () => {
@@ -443,14 +520,7 @@ export class Menus {
           () => current === edit && say('存档已显示在上方，可以手动复制。'),
         );
       }).dataset.action = 'export';
-      add('下载文件', true, () => {
-        const url = URL.createObjectURL(new Blob([this.host.exportSave()], { type: 'text/plain' }));
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'popcorn-save.txt';
-        link.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 10000);
-      });
+      add('下载文件', true, () => downloadSave(this.host.exportSave(), 'popcorn-save.txt'));
       const picker = el('input', '', this.panel);
       picker.type = 'file';
       picker.accept = '.txt,text/plain';
@@ -491,19 +561,17 @@ export class Menus {
         });
       });
       importButton.dataset.action = 'import';
-      if (this.host.isWriteProtected?.() && this.host.retryLoadSave) {
+      if (this.host.isWriteProtected()) {
         const retryButton = add('重新读取', true, () => {
+          edit += 1;
           busy(true);
           say('正在重新读取存档…');
-          void this.host.retryLoadSave!().then((outcome) => {
+          void this.host.retryLoadSave().then((outcome) => {
             busy(false);
-            if (!outcome.writeProtected) {
-              retryButton.remove();
-              say(outcome.source === 'new' ? '已确认无旧存档，自动保存已恢复。' : '存档已重新读取，自动保存已恢复。');
-            } else {
-              say(outcome.status === 'corrupted' ? '存档已损坏且无可用备份，自动保存仍处于保护状态。' : '仍然无法读取原存档，已继续暂停自动保存以防覆盖。');
-              feedback.deny();
-            }
+            if (outcome.status === 'conflict') return this.showSaveConflict(fromPause, outcome);
+            if (!outcome.writeProtected) retryButton.remove();
+            else feedback.deny();
+            say(retryMessage(outcome));
           });
         });
         retryButton.dataset.action = 'retry-save';
@@ -516,11 +584,17 @@ export class Menus {
         this.locked = on;
         box.readOnly = on;
         for (const button of this.panel.querySelectorAll('button')) button.disabled = on;
+        importButton.disabled = on || !this.host.canImport();
+        const protectedSave = this.host.isWriteProtected();
+        wipe.disabled = on || protectedSave;
+        wipe.textContent = protectedSave ? '旧存档未确认，无法清空' : '按住清空存档';
         row.setAttribute('aria-busy', String(on));
       };
+      busy(false);
       this.cancelWipe = pressable(wipe, {
         holdMs: WIPE_HOLD_MS,
         action: () => {
+          if (this.locked || this.host.isWriteProtected()) return false;
           busy(true);
           feedback.heavy();
           void this.host.wipeSave().then((cleared) => {

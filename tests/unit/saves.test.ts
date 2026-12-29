@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
 import { STAGES } from '../../src/content/stages.ts';
 import { EventBus } from '../../src/events/bus.ts';
 import type { GameEvents } from '../../src/events/game-events.ts';
-import { SaveManager } from '../../src/platform/saves.ts';
+import { SaveManager, type RetryOutcome, type SaveConflict } from '../../src/platform/saves.ts';
 import { memoryStore, type KeyValueStore } from '../../src/platform/storage.ts';
 import { checksum, parseSave, serializeSave } from '../../src/sim/save.ts';
 import { createState } from '../../src/sim/state.ts';
@@ -36,6 +37,11 @@ function dyingStore(store: KeyValueStore): KeyValueStore {
 /** Memory backing with a persistent store's replacement and wipe semantics. */
 function diskStore(store: KeyValueStore): KeyValueStore {
   return { ...dyingStore(store), write: (slot, text) => store.write(slot, text) };
+}
+
+function conflict(outcome: RetryOutcome): SaveConflict {
+  if (outcome.status !== 'conflict') throw Error(`Expected a choice, got ${outcome.status}`);
+  return outcome;
 }
 
 describe('saving as the page goes away', () => {
@@ -123,7 +129,7 @@ describe('saving as the page goes away', () => {
   });
 
   it('can still finish an imported run with an impossible final stage', async () => {
-    const { sim, saves } = session(diskStore(memoryStore()));
+    const { sim, saves } = await startedSession(diskStore(memoryStore()));
     const broken = { ...createState(), stage: STAGES.length, totalEarned: 100 };
     expect(await saves.importText(serializeSave(broken))).toBeNull();
     expect(sim.state).toMatchObject({ stage: 0, ended: false, totalEarned: 100 });
@@ -313,7 +319,7 @@ describe('saving as the page goes away', () => {
     const fromRescue = session(flakyMain);
     expect(await fromRescue.saves.load(T0)).toMatchObject({
       status: 'read-failed',
-      source: 'main',
+      source: 'rescue',
       recovered: true,
       writeProtected: true,
     });
@@ -329,7 +335,7 @@ describe('saving as the page goes away', () => {
     const fresh = session(deadReads);
     expect(await fresh.saves.load(T0)).toMatchObject({
       status: 'read-failed',
-      source: 'new',
+      source: 'none',
       recovered: true,
       writeProtected: true,
     });
@@ -350,6 +356,188 @@ describe('saving as the page goes away', () => {
 });
 
 describe('save overwrite protection and fault injection', () => {
+  it('refuses a wipe before loading and after a read abort even when deletes would commit', async () => {
+    const disk = diskStore(memoryStore());
+    const text = serializeSave({ ...createState(), popcorn: 72 });
+    await disk.write('main', text);
+    await disk.write('backup', text);
+    disk.writeRescue(text);
+    const clear = vi.spyOn(disk, 'clearSaves');
+    const rescue = vi.spyOn(disk, 'clearRescue');
+    const { saves } = session({ ...disk, read: async () => { throw new Error('aborted'); } });
+    expect(await saves.wipe()).toBe(false);
+    await saves.load(T0);
+    expect(await saves.wipe()).toBe(false);
+    expect(clear).not.toHaveBeenCalled();
+    expect(rescue).not.toHaveBeenCalled();
+    expect([await disk.read('main'), await disk.read('backup'), disk.readRescue()]).toEqual([text, text, text]);
+  });
+
+  it.each(['backup', 'rescue'])('keeps temporary play through a failed retry even with a valid %s', async (slot) => {
+    const disk = diskStore(memoryStore());
+    const text = serializeSave({ ...createState(), savedAt: T0, popcorn: 17 });
+    if (slot === 'rescue') disk.writeRescue(text);
+    else await disk.write('backup', text);
+    const { sim, saves } = await startedSession({
+      ...disk,
+      read: key => key === 'main' ? Promise.reject(new Error('aborted')) : disk.read(key),
+    });
+    sim.state.popcorn = 81;
+    const before = serializeSave(sim.state);
+    const load = vi.spyOn(sim, 'load');
+    saves.authorizeOverwrite();
+    expect(await saves.importText(text)).toBe('storage');
+    expect(await saves.retryLoad(T0 + 90_000)).toMatchObject({ status: 'read-failed', writeProtected: true });
+    expect(load).not.toHaveBeenCalled();
+    expect(serializeSave(sim.state)).toBe(before);
+    expect(disk.readRescue()).toBe(slot === 'rescue' ? text : null);
+    expect(await disk.read('main')).toBeNull();
+  });
+
+  it('compares the entire protected session, invalidates cancelled choices and rechecks both sides', async () => {
+    const store = diskStore(memoryStore());
+    const state = { ...createState(), savedAt: T0, popcorn: 20 };
+    await store.write('main', serializeSave(state));
+    const { sim, saves } = await startedSession({ ...store, primaryUnavailable: true });
+    sim.state.legacy.found.push('egg-clock');
+    const initial = conflict(await saves.retryLoad(T0, store));
+    const unconfirmed = conflict(await saves.retryLoad(T0, store, initial)); // No export.
+    expect(initial.exportBackup()).toBeNull();
+    expect(parseSave(unconfirmed.exportBackup()!)).toMatchObject({ ok: true, state: { legacy: { found: ['egg-clock'] } } });
+    unconfirmed.cancel();
+    const cancelled = conflict(await saves.retryLoad(T0, store, unconfirmed));
+    expect(cancelled.exportBackup()).toBeTruthy();
+    sim.state.stats.pokes++;
+    const played = conflict(await saves.retryLoad(T0, store, cancelled));
+    expect(played.exportBackup()).toBeTruthy();
+    const other = serializeSave({ ...state, popcorn: 70 });
+    store.writeRescue(other);
+    const updated = conflict(await saves.retryLoad(T0, store, played));
+    expect(updated).toMatchObject({ source: 'rescue', stored: { popcorn: 70 } });
+    expect(sim.state.stats.pokes).toBe(1);
+    expect(saves.isWriteProtected).toBe(true);
+    expect(updated.exportBackup()).toBeTruthy();
+    const failed = { ...store, readRescue: () => { throw Error('blocked'); } };
+    const before = serializeSave(sim.state);
+    expect(await saves.retryLoad(T0, failed, updated)).toMatchObject({ status: 'read-failed', writeProtected: true });
+    expect(serializeSave(sim.state)).toBe(before);
+    expect(store.readRescue()).toBe(other);
+    const last = conflict(await saves.retryLoad(T0, store, updated));
+    expect(last.exportBackup()).toBeTruthy();
+    expect(await saves.retryLoad(T0, store, last)).toMatchObject({ status: 'loaded', source: 'rescue' });
+    expect(sim.state.popcorn).toBe(70);
+    expect(store.readRescue()).toBe(other);
+  });
+
+  it('applies the v4 backup conversion and offline earnings only once after the player restores', async () => {
+    const disk = diskStore(memoryStore());
+    const old = readFileSync(new URL('../fixtures/save-v4.txt', import.meta.url), 'utf8');
+    const parsed = parseSave(old);
+    if (!parsed.ok) throw Error('Invalid fixture');
+    const now = parsed.state.savedAt + 120_000;
+    await disk.write('main', 'damaged');
+    await disk.write('backup', old);
+    const { sim, saves } = await startedSession({ ...disk, primaryUnavailable: true }, now);
+    sim.step(0.1);
+    const pay = vi.spyOn(sim, 'applyOffline');
+    const choice = conflict(await saves.retryLoad(now, disk));
+    expect(choice.source).toBe('backup');
+    expect(pay).not.toHaveBeenCalled();
+    expect(parseSave(choice.exportBackup()!)).toMatchObject({ ok: true, state: { version: 5, stats: { playSeconds: 0.1 } } });
+    const outcome = await saves.retryLoad(now, disk, choice);
+    expect(outcome).toMatchObject({
+      status: 'recovered', upgraded: true, converted: { rungs: 23, refunded: 141617146375 }, offline: { seconds: 120 },
+    });
+    expect(sim.state.owned).toEqual(parsed.state.owned);
+    expect(await disk.read('main')).toBe('damaged');
+    expect(await disk.read('backup')).toBe(old);
+    await saves.retryLoad(now, disk, choice);
+    expect(pay).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['main', 'backup', 'rescue'] as const)('protects a newer %s even alongside an otherwise usable save', async (slot) => {
+    const disk = diskStore(memoryStore());
+    const future = serializeSave({ ...createState(), version: 6 });
+    const ordinary = serializeSave(createState());
+    await disk.write('main', slot === 'main' ? future : ordinary);
+    await disk.write('backup', slot === 'backup' ? future : ordinary);
+    if (slot === 'rescue') disk.writeRescue(future);
+    const { sim, saves } = await startedSession(disk);
+    sim.state.popcorn = 9;
+    saves.authorizeOverwrite();
+    expect(await saves.retryLoad(T0)).toMatchObject({ status: 'incompatible', writeProtected: true });
+    expect(await saves.wipe()).toBe(false);
+    expect(await saves.importText(ordinary)).toBe('storage');
+    saves.saveForExit();
+    await saves.save();
+    expect(sim.state.popcorn).toBe(9);
+    expect(slot === 'rescue' ? disk.readRescue() : await disk.read(slot)).toBe(future);
+  });
+
+  it('protects a future envelope even if its body format has changed', async () => {
+    const disk = diskStore(memoryStore());
+    await disk.write('main', JSON.stringify({ format: 'pop-popcorn-save', version: 6, body: {} }));
+    await disk.write('backup', serializeSave(createState()));
+    const { saves } = await startedSession(disk);
+    expect(saves.status).toBe('incompatible');
+    expect(await saves.wipe()).toBe(false);
+  });
+
+  it('does not re-create a game cleared by another tab after the restore preview', async () => {
+    const disk = diskStore(memoryStore());
+    await disk.write('main', serializeSave(createState()));
+    const { sim, saves } = await startedSession({ ...disk, primaryUnavailable: true });
+    sim.state.popcorn = 18;
+    const choice = conflict(await saves.retryLoad(T0, disk));
+    expect(choice.exportBackup()).toBeTruthy();
+    await disk.clearSaves();
+    expect(await saves.retryLoad(T0, disk, choice)).toMatchObject({ writeProtected: true });
+    saves.saveForExit();
+    await saves.save();
+    expect(sim.state.popcorn).toBe(18);
+    expect(await disk.read('main')).toBeNull();
+    expect(disk.readRescue()).toBeNull();
+  });
+
+  it('blocks restoration when the temporary progress cannot be exported intact', async () => {
+    const disk = diskStore(memoryStore());
+    await disk.write('main', serializeSave(createState()));
+    const { sim, saves } = await startedSession({ ...disk, primaryUnavailable: true });
+    sim.state.owned[0] = 100_000;
+    const choice = conflict(await saves.retryLoad(T0, disk));
+    expect(choice.exportBackup()).toBeNull();
+    expect(await saves.retryLoad(T0, disk, choice)).toMatchObject({ status: 'conflict', writeProtected: true });
+    expect(sim.state.owned[0]).toBe(100_000);
+  });
+
+  it('never considers a failed backup read or a volatile fallback proof of emptiness', async () => {
+    const disk = diskStore(memoryStore());
+    const { sim, saves } = await startedSession({ ...disk, primaryUnavailable: true });
+    sim.state.stats.clicks = 8;
+    const failed = { ...disk, read: async (slot: string) => {
+      if (slot === 'backup') throw new Error('denied');
+      return null;
+    } };
+    expect(await saves.retryLoad(T0, failed)).toMatchObject({ status: 'read-failed', writeProtected: true });
+    expect(await saves.retryLoad(T0, memoryStore())).toMatchObject({ status: 'read-failed', writeProtected: true });
+    expect(await saves.retryLoad(T0, disk)).toMatchObject({ status: 'empty', writeProtected: false });
+    expect(sim.state.stats.clicks).toBe(8);
+    await saves.save(T0);
+    expect(parseSave((await disk.read('main'))!)).toMatchObject({ ok: true, state: { stats: { clicks: 8 } } });
+  });
+
+  it('ignores stale retries after the tab gives up ownership, including in-flight reads', async () => {
+    const disk = diskStore(memoryStore());
+    await disk.write('main', serializeSave({ ...createState(), popcorn: 50 }));
+    const { sim, saves } = await startedSession({ ...disk, primaryUnavailable: true });
+    const retry = saves.retryLoad(T0, disk);
+    saves.disable();
+    expect(await retry).toMatchObject({ writeProtected: true });
+    expect(sim.state.popcorn).toBe(0);
+    expect(await saves.wipe()).toBe(false);
+    expect(saves.isWriteProtected).toBe(true);
+  });
+
   it('blocks all write paths before load() reliably confirms existing save state', async () => {
     const backing = memoryStore();
     const original = createState();
@@ -411,7 +599,7 @@ describe('save overwrite protection and fault injection', () => {
     const firstLoad = await saves.load(T0 + 10_000);
     expect(firstLoad).toMatchObject({
       status: 'read-failed',
-      source: 'new',
+      source: 'none',
       recovered: true,
       writeProtected: true,
     });
@@ -432,8 +620,15 @@ describe('save overwrite protection and fault injection', () => {
     expect(await backing.read('backup')).toBe(originalBackup);
     expect(backing.readRescue()).toBeNull();
 
-    // User retries loading: original save is recovered and write protection is lifted.
-    const retried = await saves.retryLoad(T0 + 40_000);
+    // Reading the candidate cannot discard the protected session, even when the disk total is higher.
+    const current = serializeSave(sim.state);
+    const choice = conflict(await saves.retryLoad(T0 + 40_000));
+    expect(serializeSave(sim.state)).toBe(current);
+    expect(saves.isWriteProtected).toBe(true);
+    expect(writeCalls).toBe(0);
+    expect(parseSave(choice.exportBackup()!)).toMatchObject({ ok: true, state: { popcorn: 5, ended: true } });
+    expect(serializeSave(sim.state)).toBe(current);
+    const retried = await saves.retryLoad(T0 + 40_000, undefined, choice);
     expect(retried).toMatchObject({
       status: 'loaded',
       source: 'main',
@@ -475,7 +670,7 @@ describe('save overwrite protection and fault injection', () => {
 
     const { sim, saves } = session(flakyMain);
     const outcome = await saves.load(T0 + 15_000);
-    expect(outcome).toMatchObject({ status: 'read-failed', source: 'main', writeProtected: true });
+    expect(outcome).toMatchObject({ status: 'read-failed', source: 'rescue', writeProtected: true });
     expect(sim.state.owned[0]).toBe(1);
 
     failMainRead = false;
@@ -537,7 +732,7 @@ describe('save overwrite protection and fault injection', () => {
     const brokenSession = session(diskStore(brokenBacking));
     expect(await brokenSession.saves.load(T0)).toMatchObject({
       status: 'corrupted',
-      source: 'new',
+      source: 'none',
       recovered: true,
       writeProtected: true,
     });

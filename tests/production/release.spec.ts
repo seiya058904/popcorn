@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { parseSave } from '../../src/sim/save.ts';
+import { parseSave, serializeSave } from '../../src/sim/save.ts';
+import { createState } from '../../src/sim/state.ts';
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -45,7 +46,7 @@ test('a player can start, pop, buy, and come back to the same game', async ({ pa
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('console', (message) => {
-    if (message.type() === 'error') problems.push(message.text());
+    if (message.type() === 'error' || /mismatch between texture format and sampler type/i.test(message.text())) problems.push(message.text());
   });
   page.on('requestfailed', (request) => problems.push(`failed: ${request.url()}`));
 
@@ -79,6 +80,50 @@ test('a player can start, pop, buy, and come back to the same game', async ({ pa
   await press(duplicate, duplicate.locator('[data-action="start"]'));
   await expect(duplicate.locator('[data-unit="0"] .ticket-owned')).toHaveText('1');
   expect(problems).toEqual([]);
+});
+
+test('the title protects offline gains and a failed final read never consumes the exit copy', async ({ page }) => {
+  const main = serializeSave({ ...createState(), popcorn: 600, totalEarned: 600, savedAt: Date.now() });
+  const rescue = serializeSave({ ...createState(), popcorn: 90, totalEarned: 90, savedAt: Date.now() - 90_000 });
+  await page.addInitScript(({ main, rescue }) => {
+    localStorage.setItem('pop-popcorn:source', 'local');
+    localStorage.setItem('pop-popcorn:main', main);
+    localStorage.setItem('pop-popcorn:backup', main);
+    localStorage.setItem('pop-popcorn:rescue', rescue);
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      if (key === 'pop-popcorn:main' && !sessionStorage.allowRead) throw new DOMException('blocked', 'SecurityError');
+      return get.call(this, key);
+    };
+  }, { main, rescue });
+  const action = (name: string) => page.locator(`.is-open [data-action="${name}"]`);
+  await page.goto('./');
+  await expect(page.getByRole('dialog', { name: '存档读取失败' })).toBeVisible();
+  await page.evaluate(() => { sessionStorage.allowRead = 'yes'; });
+  await action('retry-save').click();
+  await expect(action('restore-save')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.menu-veil')).toBeHidden();
+  await page.locator('.title-row').getByText('存档').click();
+  await expect(action('wipe')).toBeDisabled();
+  await action('retry-save').click();
+  const [file] = await Promise.all([page.waitForEvent('download'), action('backup-session').click()]);
+  const copy = parseSave(readFileSync(await file.path(), 'utf8'));
+  if (!copy.ok) throw Error('Invalid temporary save');
+  expect(copy.state.stats.offlineCollected).toBeGreaterThan(0);
+  expect(copy.state.popcorn).toBeLessThan(600);
+  await page.evaluate(() => { sessionStorage.allowRead = ''; });
+  await action('restore-save').click();
+  await expect(page.locator('.menu-status')).toContainText('仍然无法读取');
+  await expect(action('wipe')).toBeDisabled();
+  const [again] = await Promise.all([page.waitForEvent('download'), page.getByText('下载文件').click()]);
+  const kept = parseSave(readFileSync(await again.path(), 'utf8'));
+  if (!kept.ok) throw Error('Invalid retained session');
+  expect(kept.state).toEqual({ ...copy.state, savedAt: kept.state.savedAt });
+  expect(await page.evaluate(() => {
+    sessionStorage.allowRead = 'yes';
+    return ['main', 'backup', 'rescue'].map(slot => localStorage.getItem('pop-popcorn:' + slot));
+  })).toEqual([main, main, rescue]);
 });
 
 test('a downloaded file previews before import and restores the run in another profile', async ({ page, browser }) => {

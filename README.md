@@ -147,6 +147,7 @@ The interface is in Simplified Chinese. On a phone, tap or hold the scene to pop
 ## 💾 Saves and Settings
 
 - The game saves every 30 seconds during play and when you leave. It uses IndexedDB where available. A run saved in `localStorage` stays there when database access returns. If the browser temporarily blocks the database used for an existing run, the game warns you that new progress is temporary. Download a copy before leaving.
+- If the game cannot verify your save, it pauses saving and disables clearing. Choose **重新读取** to retry. If you played in the meantime, **保留当前进度** keeps that session open with saving paused. To switch back, choose **下载当前进度**, check that you received the file, then choose **已备份，确认恢复**.
 - On browsers with Web Locks, only one tab at a time can use the same save. To switch tabs, close the original and reload the other one.
 - A backup copy is kept, and a damaged save is restored from it. Download a file or copy the text from the save menu. To restore it, select the file or paste the text, check the preview, then choose **导入**. Imports and restarts keep the current run if the browser cannot commit the new save. Once saved, the replacement is protected while the page reloads, even on a slow connection.
 - Time away earns a capped share of normal production, including time spent in a background tab before closing it. Moving the system clock backward earns nothing.

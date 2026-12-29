@@ -167,9 +167,10 @@ export function parseSave(text: string): LoadResult {
   } catch {
     return { ok: false, error: 'not-json' };
   }
-  if (!isObject(envelope) || envelope.format !== FORMAT || typeof envelope.body !== 'string') {
-    return { ok: false, error: 'wrong-format' };
-  }
+  if (!isObject(envelope) || envelope.format !== FORMAT) return { ok: false, error: 'wrong-format' };
+  // A future format may no longer use a string body or this version's checksum.
+  if (typeof envelope.version === 'number' && envelope.version > SAVE_VERSION) return { ok: false, error: 'future-version' };
+  if (typeof envelope.body !== 'string') return { ok: false, error: 'wrong-format' };
   if (envelope.sum !== checksum(envelope.body)) return { ok: false, error: 'bad-checksum' };
   let raw: unknown;
   try {

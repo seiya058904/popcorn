@@ -96,6 +96,21 @@ export class ShadowPass {
     for (const [mesh, material] of originals) mesh.material = material;
   }
 
+  /** Before the first live frame only the warmup target has a comparison texture on the GPU. */
+  withWarmup(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, draw: () => void): void {
+    this.render(renderer, scene, true);
+    const map = globals.uShadowMap.value;
+    const depth = globals.uShadowDepth.value;
+    try {
+      globals.uShadowMap.value = this.warmupTarget.depthTexture;
+      globals.uShadowDepth.value = this.warmupTarget.texture;
+      draw();
+    } finally {
+      globals.uShadowMap.value = map;
+      globals.uShadowDepth.value = depth;
+    }
+  }
+
   render(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, warmup = false): void {
     if (!this.target) return;
     const r = this.radius;
