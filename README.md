@@ -4,237 +4,163 @@
   </a>
 </p>
 
-<h1 align="center">🍿 POP! THE POPCORN GOT OUT OF HAND</h1>
-
+<h1 align="center">POP! The Popcorn Got Out of Hand</h1>
 <p align="center"><sub>砰！爆米花失控了</sub></p>
 
 <p align="center">
-  <strong>One kernel. Fifteen machines. Until the moon goes pop.</strong>
+  <strong>One kernel. Fifteen machines. Until the moon goes pop.</strong><br />
+  A 3D toy-miniature incremental game for the browser — outgrowing the stove, the kitchen, the cinema, and the town until the whole planet is popcorn.
 </p>
 
 <p align="center">
-  A 3D toy-miniature incremental game for the browser.<br />
-  Pop a kernel on the stove, buy ever larger machines, and watch the heap burst out of<br />
-  the kitchen, the cinema and the town until the whole planet is popcorn.
+  <a href="https://seiya058904.github.io/popcorn/"><strong>Play in your browser</strong></a>
+  &nbsp;·&nbsp; <a href="#the-five-scenes">Five scenes</a>
+  &nbsp;·&nbsp; <a href="#how-it-plays">How it plays</a>
+  &nbsp;·&nbsp; <a href="#controls">Controls</a>
+  &nbsp;·&nbsp; <a href="#saves">Saves</a>
+  &nbsp;·&nbsp; <a href="#run-locally">Run locally</a>
 </p>
 
-<p align="center">
-  <a href="https://seiya058904.github.io/popcorn/"><strong>▶ Play in Your Browser</strong></a>
-  &nbsp;·&nbsp;
-  <a href="#the-five-scenes">🌍 Five Scenes</a>
-  &nbsp;·&nbsp;
-  <a href="#how-it-plays">🎮 How It Plays</a>
-  &nbsp;·&nbsp;
-  <a href="#controls">⌨️ Controls</a>
-  &nbsp;·&nbsp;
-  <a href="#run-locally">⚙️ Run Locally</a>
-</p>
+<p align="center"><sub>15 machines · 5 scenes · 36 upgrades · 12 flavors · 78 pairs · 46 achievements · 20 hidden things · three.js 0.187 / WebGL 2</sub></p>
 
-<p align="center">
-  <sub>15 MACHINES &nbsp;·&nbsp; 5 SCENES &nbsp;·&nbsp; 36 UPGRADES &nbsp;·&nbsp; 12 FLAVORS &nbsp;·&nbsp; 46 ACHIEVEMENTS &nbsp;·&nbsp; 20 HIDDEN THINGS &nbsp;·&nbsp; 78 FLAVOR PAIRS</sub>
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Play-Browser-e2383f?style=flat-square&labelColor=2a1420" alt="Play in the browser" />
-  <img src="https://img.shields.io/badge/three.js-0.187-ffc93f?style=flat-square&labelColor=2a1420" alt="three.js 0.187" />
-  <img src="https://img.shields.io/badge/WebGL-2-5fd6b2?style=flat-square&labelColor=2a1420" alt="WebGL 2" />
-  <img src="https://img.shields.io/badge/TypeScript-7-7cc4ff?style=flat-square&labelColor=2a1420" alt="TypeScript 7" />
-  <img src="https://img.shields.io/badge/Vite-8-c9b6ff?style=flat-square&labelColor=2a1420" alt="Vite 8" />
-</p>
-
-<p align="center">
-  <sub>Captured in the game · <a href="docs/PREMIERE.md">Compare all five scenes</a> · <a href="docs/media/readme-cover.svg">Illustrated poster</a></sub>
-</p>
+<p align="center"><sub>All images captured in the live game · <a href="docs/PREMIERE.md">Compare all five scenes</a> · <a href="docs/media/readme-cover.svg">Illustrated poster</a></sub></p>
 
 ---
 
-> **The first click pops one kernel. The last one pops the moon.**
->
-> On the stove, your chef is trying to catch a stray flake. A few minutes later, the whole stove fits on the kitchen counter. Every time the popcorn breaks loose you find another world around the last one. See if you can find the little postbird in all five.
+The first click pops one kernel; the last pops the moon. On the stove, your chef chases a stray flake. Minutes later, that whole stove fits on the kitchen counter—and every breakout reveals a larger world wrapped around the last. Look for the little postbird in all five scenes.
 
 <a id="the-five-scenes"></a>
-## 🌍 The Five Scenes
+## Five scenes
 
 <table>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/media/premiere/stove.jpg" alt="The stove: a heap of popcorn rising out of the pot, with saucepans, a toaster and a microwave on the burners" />
-      <h3>🔥 01 · The Stove</h3>
-      <p><sub>SAUCEPAN · POP-UP TOASTER · MICROWAVE</sub></p>
-      <p>A toy chef catches a runaway flake with a spoon. Look for the butter curls, the checked towel and the blue flames under the pot.</p>
+      <p><strong>01 · The Stove</strong><br /><sub>Saucepan · Pop-up toaster · Microwave</sub><br />A toy chef catches a runaway flake with a spoon beside butter curls, a checked towel, and blue flames under the pot.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/media/premiere/kitchen.jpg" alt="The kitchen: popcorn carts, a stand mixer and a cannon around a bowl on the table, with the fridge and window behind" />
-      <h3>🥣 02 · The Kitchen</h3>
-      <p><sub>POPCORN CART · STAND MIXER · POPCORN CANNON</sub></p>
-      <p>The stove fits on the counter now. A ginger kitten blinks on its cushion beside a turning stand of teacups. Try the fridge door.</p>
+      <p><strong>02 · The Kitchen</strong><br /><sub>Popcorn cart · Stand mixer · Popcorn cannon</sub><br />The stove fits on the counter now. A ginger kitten blinks beside turning teacups—try the fridge door.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/media/premiere/cinema.jpg" alt="The cinema: a heap of popcorn in front of the stage and screen, rows of toy audience members, and popcorn machines in the aisles" />
-      <h3>🎬 03 · The Cinema</h3>
-      <p><sub>CINEMA MACHINE · THEATRE ORGAN · POPCORN TRUCK</sub></p>
-      <p>Behind the striped carts, the projector turns and a little moon smiles down on the audience. Watch for a wave in the front rows.</p>
+      <p><strong>03 · The Cinema</strong><br /><sub>Cinema machine · Theatre organ · Popcorn truck</sub><br />Behind the striped carts, the projector turns and a little moon smiles down on the audience.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/media/premiere/town.jpg" alt="A sunset behind the clock tower, airships and the little train circling the town square" />
-      <h3>🏙️ 04 · The Town</h3>
-      <p><sub>CARAMEL FACTORY · POPCORN TRAIN · POPCORN AIRSHIP</sub></p>
-      <p>A train rounds the fountain as the bell tower chimes. Beyond the tracks, gondolas swing on the Ferris wheel and ducks follow a little sailboat.</p>
+      <p><strong>04 · The Town</strong><br /><sub>Caramel factory · Popcorn train · Popcorn airship</sub><br />A train rounds the fountain as the bell tower chimes; gondolas swing beyond the tracks and ducks follow a sailboat.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img src="docs/media/premiere/earth.jpg" alt="The Earth: continents, oceans and clouds, with volcano ovens, factories and a train on the planet and popcorn piling up around a crater" />
-      <h3>🌍 05 · The Earth</h3>
-      <p><sub>VOLCANO OVEN · POPCORN TYPHOON · ORBITAL SPOTLIGHT</sub></p>
-      <p>Volcanoes and factories follow the curve of the globe. A satellite catches the light, a storm gathers and tiny footprints cross the moon.</p>
+      <p><strong>05 · The Earth</strong><br /><sub>Volcano oven · Popcorn typhoon · Orbital spotlight</sub><br />Volcanoes and factories curve around the globe while a satellite catches the light and tiny footprints cross the moon.</p>
     </td>
     <td width="50%" valign="top">
       <img src="docs/media/premiere/breakout.jpg" alt="A breakout: the camera climbing out of the cinema, motion-blurred, as the town appears around it" />
-      <h3>💥 Breakouts</h3>
-      <p><sub>STRAIN · SILENCE · BLAST · CLIMB OUT</sub></p>
-      <p>When the pot cracks, the music drops away. Follow one flake through the blast to see the whole set sitting inside a larger one.</p>
+      <p><strong>Breakouts</strong><br /><sub>Strain · Silence · Blast · Climb out</sub><br />When the pot cracks, music drops away—follow one flake through the blast into the next world.</p>
     </td>
   </tr>
 </table>
 
 <a id="how-it-plays"></a>
-## 🎮 How It Plays
+## How it plays
 
-**Pop and build.** Tap once for a single pop or hold to keep going. Every machine has its own working cycle. Watch the mixer raise its head, a parcel leave the caramel factory or a little dog drive the train.
-
-**Pick the next purchase.** Switch between one, ten, a hundred, the next milestone (升档) and the maximum you can afford. 升档 starts a new machine with a single purchase. The ticket shows the price and the increase in steady production, including links to other machines. The first five milestones, at 10, 25, 50, 75 and 100, change the machine’s finish or moving parts. Every 50 after that doubles its output again. Four upgrade rows cover craft, the production line, special moves and scenery.
+- **Pop and build.** Tap once or hold to keep popping. Every machine runs its own working cycle—watch the mixer raise its head, a parcel leave the caramel factory, or a little dog drive the train.
+- **Milestones and upgrades.** Buy 1, 10, 100, next milestone (**升档**), or max affordable. Tickets display exact marginal production including cross-machine links. Milestones at 10, 25, 50, 75, and 100 change finishes or moving parts; every 50 after doubles output.
+- **Timing and rhythm.** Hold `Space` or the pressure gauge and release in the green zone to fire the cannon. Catch hopping orange kernels for frenzy, trigger golden kernels, and build click streaks (12, 24, 48, 96). Poke any glowing machine for an extra cycle.
+- **Mixes, secrets, and photo mode.** Pair any two of 12 flavors (including plain, 78 pairs total) and 10 decorations without losing bonuses. Find four interactive hidden items per scene (including the courier postbird). Press `P` to freeze the economy, frame a shot, and export a PNG; preview unlocked machine finishes in the revolving studio.
+- **New pot bonuses.** After the credits, replay the ending or restart with an unlocked pot color and `+25%` permanent production bonus while keeping both albums and all achievements.
 
 ![Fifteen working miniatures, from the enamel saucepan to the orbital spotlight](docs/media/premiere/machines.jpg)
-
-**Time the cannon.** Hold <kbd>Space</kbd> or the pressure gauge and release in the green zone. An upgrade rewards a streak of perfect shots. Catch a hopping orange kernel for a frenzy. Another upgrade lets a hand pop produce a golden kernel that bursts into a gold-leaf flake.
-
-**Build a rhythm.** Every twelfth click in a run sends up a burst. At 24, 48 and 96 the colors and notes step up. Point at a working machine to see it glow, then poke it for an extra cycle.
-
-**Serve a mix.** Buy twelve flavors and ten decorations. The tasting card lets you pair any two tastes you’ve collected, including plain popcorn. That makes 78 pairs on a full card. Changing the look is free and keeps every production bonus. A new flavor purchase goes straight into the bowl.
-
-**Find the postbird.** Each scene hides four things that respond when you tap them. One is a wind-up courier with a letter for your album. Collect the letter to unlock a close-up of the bird at that stop. The other hidden things range from a cinema projector to the moon.
-
-**Take a picture.** Press <kbd>P</kbd> or use the pause menu. The economy stops. Choose a view or frame it yourself, focus, adjust the exposure, try a color treatment and save a PNG. The studio puts each machine you own on a revolving stage. Preview its finishes without spending anything.
-
-**After the credits.** Go back to Earth, replay the ending or choose an unlocked pot color for your next run. Starting another pot adds 25 percentage points to the permanent production bonus. Both albums and all achievements carry over.
 
 <p align="center">
   <img src="docs/media/premiere/eggs.jpg" width="49%" alt="A hidden thing found: the kitchen fridge door swings open and popcorn spills out, with its line in a speech bubble" />
   <img src="docs/media/premiere/golden.jpg" width="49%" alt="A golden kernel bursting over the pot in a ring of gold" />
   <br />
-  <sub>A HIDDEN THING FOUND · A GOLDEN KERNEL</sub>
+  <sub>A hidden interaction (kitchen fridge) · A golden kernel bursting over the pot</sub>
 </p>
 
 <a id="controls"></a>
-## ⌨️ Controls
+## Controls
 
 | Input | Action |
-|---|---|
-| Click the pot, bowl or heap | Pop kernels |
-| Hold the mouse button | Keep popping |
-| Point at a machine, then click | Poke it |
-| Click something that looks out of place | It might be one of the hidden things |
-| Hold <kbd>Space</kbd> or the pressure gauge, release in the green zone | Fire the cannon |
-| Click the bouncing orange kernel | Start a frenzy |
-| <kbd>Esc</kbd> | Pause, settings and saves |
-| <kbd>P</kbd> | Open photo mode. Drag to turn, scroll to zoom, right-drag or <kbd>Shift</kbd>-drag to pan and tap to focus. <kbd>H</kbd> hides the controls and <kbd>Esc</kbd> leaves. |
+| --- | --- |
+| Click / hold pot, bowl, or heap | Pop kernels |
+| Click a highlighted machine | Poke it for an extra cycle |
+| Hold `Space` or pressure gauge | Charge cannon; release in the green zone |
+| Click bouncing orange kernel | Start a frenzy |
+| `Esc` | Pause, settings, and saves |
+| `P` | Photo mode (drag to turn, scroll to zoom, right/`Shift`-drag to pan, tap to focus, `H` hide UI, `Esc` exit) |
 
-The interface is in Simplified Chinese. On a phone, tap or hold the scene to pop. The shop folds into a button at the bottom of the screen. It moves aside for a new machine and remembers where you were browsing. Hold the pressure gauge to charge the cannon. You can play in portrait or landscape.
+The interface is in Simplified Chinese. On phones, tap/hold to pop, open the collapsible shop button at the bottom, and play in portrait or landscape.
 
-## 💾 Saves and Settings
+<a id="saves"></a>
+## Saves & settings
 
-- The game saves every 30 seconds during play and when you leave. It uses IndexedDB where available. A run saved in `localStorage` stays there when database access returns. If the browser temporarily blocks the database used for an existing run, the game warns you that new progress is temporary. Download a copy before leaving.
-- If the game cannot verify your save, it pauses saving and disables clearing. Choose **重新读取** to retry. If you played in the meantime, **保留当前进度** keeps that session open with saving paused. To switch back, choose **下载当前进度**, check that you received the file, then choose **已备份，确认恢复**.
-- On browsers with Web Locks, only one tab at a time can use the same save. To switch tabs, close the original and reload the other one.
-- A backup copy is kept, and a damaged save is restored from it. Download a file or copy the text from the save menu. To restore it, select the file or paste the text, check the preview, then choose **导入**. Imports and restarts keep the current run if the browser cannot commit the new save. Once saved, the replacement is protected while the page reloads, even on a slow connection.
-- Time away earns a capped share of normal production, including time spent in a background tab before closing it. Moving the system clock backward earns nothing.
-- Settings include master, music, effects and interface volume, haptic feedback (on devices that vibrate), graphics quality (automatic or four fixed tiers), show speed, reduced camera motion and screen shake. The game honors your system’s reduced-motion preference on first launch. Tasting choices live in local settings. Your exported save carries the collection and run progress.
+- Saves run every 30 seconds and on exit using IndexedDB (keeping existing `localStorage` runs intact if already stored there). If database access is temporarily blocked, a warning flags progress as temporary so you can download a backup.
+- If a save cannot be verified, writing pauses and clearing disables. Choose **重新读取** to retry, **保留当前进度** to stay unsaved, or **下载当前进度 → 已备份，确认恢复**.
+- Where Web Locks are supported, one tab owns a save at a time.
+- One backup copy is retained for automatic recovery; export files or copy save text anytime. Imports and restarts preserve the current run if committing fails.
+- Offline progress earns a capped share (including background tabs before closing); moving the system clock backward earns nothing.
+- Settings cover master/music/SFX/UI volume, haptics, graphics quality (auto + 4 fixed tiers), show speed, reduced camera motion, and screen shake, honoring system reduced-motion on first launch.
 
 <a id="run-locally"></a>
-## ⚙️ Run Locally
+## Run locally
 
-You need [Node.js 24](https://nodejs.org/) and a current desktop browser with WebGL 2 and hardware acceleration.
+Requires [Node.js 24](https://nodejs.org/) and a modern desktop browser with WebGL 2 and hardware acceleration.
 
 ```bash
 npm ci
 npm run build
-npm run preview      # then open the address it prints, normally http://localhost:4173/
+npm run preview      # typically http://localhost:4173/
 ```
 
-`npm run dev` runs a development server with hot reload. `npm run build` writes a static site to `dist/` with relative paths, so it can be served from any folder of any static web server, over HTTP or HTTPS (browsers do not load modules from `file://`).
-
-| Command | Purpose |
-|---|---|
-| `npm run check` | Type checks and unit tests |
-| `npm run e2e` | End-to-end tests in Chromium and Firefox, plus Chrome and Edge when installed |
-| `npm run e2e:prod` | Build, then test the production site |
-| `npm run balance` | Economy simulation, written to `docs/BALANCE.md` |
-| `npm run budget` | Peak draw calls and triangle counts including the final shot. Add `-- --buffers --stills` to record buffer sizes and sample frames |
-| `npm run audio` | Loudness, clipping and mix checks, including an offline render of the real mixer (needs `ffmpeg`) |
-| `npm run shots` | Capture scenes. Add `-- --verify --canvas-only --isolated` for exact repeat checks in fresh browsers |
-| `npm run turntable` | Four close-ups per machine. Add `-- --owned=100 --rear` to inspect the upgraded backs or `-- --cycle` to follow working parts |
-| `npm run playthrough` | Play with a bot. Add `-- --to-credits --minutes=180` |
-| `npm run soak` | Track memory in real time. `--max-load` holds a full scene under sustained play |
-| `node tools/perf.ts` | Measure frame and GPU times using `--max-load`, `--capped`, `--gpu`, `--cold-breakout`, `--cpu-throttle=4` |
-| `node tools/first-visit.ts` | A first visit to the production build on a throttled connection |
-| `node tools/gallery.ts` | Capture the title and five live scenes from a local production build with matched saves |
-| `node tools/readme-media.ts --out=artifacts/story` | Capture the breakout, fridge and golden kernel with the QA clock |
-| `node tools/reel.ts --mode=machines --out=artifacts/show` | Record the live canvas and stereo game audio. Also accepts `--mode=portraits` or `--mode=breakout`. Requires FFmpeg. |
-| `node tools/arrivals.ts --shop --size=1440x900,390x844,844x390` | Buy every machine through the shop, check HDR values and capture three frames per entrance |
-| `node tools/first-visit.ts --stage=3 --breakout` | Restore a nearly full town through the production entry point, then check that play reaches Earth |
-| `node tools/perf.ts --stage=4 --capped --max-load --full-heap --gpu --pulse` | Compare frame intervals, GPU times and timer stalls observed in a separate process |
-
-Install the test browsers with `npx playwright install chromium firefox`. Use fresh output directories for captures.
+Use `npm run dev` for hot reload. `dist/` uses relative paths and must be served over HTTP/HTTPS (modules do not load from `file://`).
 
 <details>
-<summary><strong>🛠️ Under the Hood</strong></summary>
+<summary><strong>Under the hood, QA scripts &amp; verification</strong></summary>
 
-- **Models and motion.** TypeScript builds the toys, scenery, stickers and materials. Each rig reads its poses from a small texture. Moving parts trigger the kernels, parcels and notes you see and hear.
-- **Popcorn.** One instanced mesh draws ten varieties of near-camera kernels as they open. Airborne pieces tumble, land, skid and send ripples across a heightfield carpeted with instanced flakes. Golden ones check the camera before each launch.
-- **Light.** Three.js and WebGL 2 handle enamel, metals, soft shadows, ambient occlusion, glossy floors and refractive glass at higher quality settings. Room probes, tilt shift and a brief burst of motion blur tie the sets together.
-- **Sound.** A worker synthesizes the sound bank. A Web Audio mixer places the machines in stereo and layers a different instrumental part over the score in each set.
-- **Performance.** Shader preparation and GPU preloads overlap scene assembly, revealing hidden finale and machine meshes up front. High and ultra tiers use an in-pass depth pre-pass and shared half-resolution post buffers, materials share noise calculations, and surface ripples update only affected spans of the heap. See the [1.0.2 measurements and test conditions](docs/polish-metrics.json), [premiere report](docs/PREMIERE.md) and [earlier audit](docs/PERFORMANCE_AUDIT.md).
-- **Simulation.** The economy runs in `src/sim` at ten steps per second. The same rules drive [the balance study](docs/BALANCE.md), including a player who earns popcorn without tapping the scene.
+- **Models & popcorn:** TypeScript builds toys, scenery, stickers, and pose textures. One instanced mesh draws ten popping varieties; airborne kernels ripple an instanced heightfield flake carpet.
+- **Light & sound:** Three.js WebGL 2 renders enamel, metals, soft shadows, AO, glossy floors, refractive glass, tilt shift, and brief motion blur. A worker synthesizes the sound bank; Web Audio mixes stereo machine sounds and per-set music layers.
+- **Simulation & performance:** `src/sim` ticks at 10 Hz (`docs/BALANCE.md`). Shader prep and GPU preloads overlap assembly; high/ultra use in-pass depth pre-passes and shared half-res post buffers. See [1.0.2 metrics](docs/polish-metrics.json), [premiere report](docs/PREMIERE.md), [performance audit](docs/PERFORMANCE_AUDIT.md), [execution plan](docs/EXECUTION_PLAN.md), and [flagship study](docs/FLAGSHIP.md).
 
 ```text
-src/sim, src/content, src/events   Game rules and data, with no browser dependencies
-src/render                         Scenes, machines, materials, popcorn and post-processing
+src/sim, src/content, src/events   Game rules and data (no browser deps)
+src/render                         Scenes, machines, materials, popcorn, post-processing
 src/audio                          Procedural sound and music
-src/ui, src/platform               Interface, saves and settings
-src/debug                          QA tools, removed from production builds
-tools, tests                       Verification tooling and tests
-docs                               Design, plan, balance report and credits
+src/ui, src/platform               Interface, saves, and settings
+src/debug                          QA tools (stripped from production builds)
+tools, tests, docs                 Verification tooling, tests, design/credits
 ```
+
+| Command | Purpose |
+| --- | --- |
+| `npm run check` | Type checks and unit tests |
+| `npm run e2e` / `npm run e2e:prod` | End-to-end tests in Chromium/Firefox (and Chrome/Edge when installed); set `E2E_BASE_URL` and `E2E_BUILD_SHA` to check a deployment |
+| `npm run balance` | Economy simulation written to `docs/BALANCE.md` |
+| `npm run budget` | Peak draw calls and triangle counts (`-- --buffers --stills` for buffer/frame dumps) |
+| `npm run audio` | Loudness, clipping, and offline mix checks (requires `ffmpeg`) |
+| `npm run shots` / `npm run turntable` | Scene captures and per-machine close-ups |
+| `npm run playthrough` / `npm run soak` | Bot playthroughs (`-- --to-credits --minutes=180`) and sustained memory checks (`--max-load`) |
+| `node tools/perf.ts` | Frame/GPU timing (`--max-load`, `--capped`, `--gpu`, `--cold-breakout`, `--cpu-throttle=4`) |
+| `node tools/first-visit.ts` / `gallery.ts` / `readme-media.ts` / `reel.ts` / `arrivals.ts` | Throttled first-visit, scene gallery, README media, stereo canvas capture (FFmpeg), and shop entrance checks |
+
+Install Playwright browsers with `npx playwright install chromium firefox`, and direct captures into fresh output directories. GitHub Actions checks types, runs unit tests, and builds before deploying to GitHub Pages (Markdown-only pushes are excluded).
 
 </details>
 
-## 🧪 Verification
+## Known limitations
 
-- Unit tests cover prices, production forecasts, offline earnings, migrations, damaged saves, 3D geometry, machine timing, story beats and sound cues.
-- The browser suite exercises Chromium, Chrome and Firefox. It taps all 20 hidden things on screen, rotates a touch viewport and runs the model studio.
-- Production tests use regular controls, including a version 4 save import, a two-flavor mix, a studio PNG, a return from the credits and a chosen pot color that survives a fresh start. Set `E2E_BASE_URL` to the site URL with a trailing slash and `E2E_BUILD_SHA` to the expected commit to test a deployment with `npm run e2e`.
-- GitHub Actions checks types, runs the unit tests and builds before deploying to GitHub Pages. The [release report](docs/PREMIERE.md) accompanies the [measurements](docs/premiere-metrics.json). See also the [execution plan](docs/EXECUTION_PLAN.md) and [previous render study](docs/FLAGSHIP.md).
-
-## ⚠️ Known Limitations
-
-- Measurements come from one Windows desktop with an RX 7900 XT. Touch tests used emulated viewports. Physical phones, integrated graphics, Safari and Edge still need independent testing.
-- Some runs still have long frames, especially on a cold start or at full 4K load. Automatic quality adjusts resolution and detail, then tries to recover when there is headroom.
-- Fine shadow grain is visible up close. Planetary snow and clouds can show slight steps at 1080p.
-- Simulations cover several strategies. Players will progress at their own pace.
+- Measurements come from one Windows desktop (RX 7900 XT) with emulated touch viewports; physical phones, integrated graphics, Safari, and Edge remain untested.
+- Occasional long frames can still appear on cold starts or full 4K load while auto quality adapts.
+- Fine shadow grain is visible up close; planetary snow and clouds can show slight steps at 1080p.
 - Simplified Chinese is the only in-game language.
 
-## 🎨 Credits and License
+## Credits & license
 
-All models, textures, shaders, music and sound effects are generated by the game's own code. The game uses [three.js](https://threejs.org) (MIT), and subsets of [ZCOOL KuaiLe](https://github.com/googlefonts/zcool-kuaile) and [Fredoka](https://github.com/hafontia/Fredoka-One) (SIL Open Font License 1.1). Their license texts ship in every build. See [docs/CREDITS.md](docs/CREDITS.md).
+Models, textures, shaders, music, and sound effects are generated by project code. Uses [three.js](https://threejs.org) (MIT) and subsets of [ZCOOL KuaiLe](https://github.com/googlefonts/zcool-kuaile) and [Fredoka](https://github.com/hafontia/Fredoka-One) (SIL OFL 1.1). See [docs/CREDITS.md](docs/CREDITS.md).
 
-The original code, art, audio, writing and branding are © seiya058904, all rights reserved. See [LICENSE](LICENSE). Third-party components keep their own licenses.
-
----
-
-<p align="center">
-  <strong>Click once. Then let it pop.</strong><br />
-  <sub>砰！爆米花失控了</sub>
-</p>
+Original code, art, audio, writing, and branding are © seiya058904, all rights reserved ([LICENSE](LICENSE)). Third-party components keep their own licenses.
