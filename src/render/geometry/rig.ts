@@ -156,7 +156,7 @@ export class PartRig {
     if (typeof stage.addZProxy === 'function' && end > 0 && ((geometry.getIndex()?.count ?? 0) / 3) * capacity >= 45_000) {
       this.zPre = this.instanced(geometry, this.materials.zPre);
       this.zPre.instanceMatrix = this.body.instanceMatrix;
-      stage.addZProxy(this.zPre);
+      stage.addZProxy(this.zPre, this.materials.body);
       parent.add(this.zPre);
     } else {
       this.zPre = null;

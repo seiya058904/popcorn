@@ -87,7 +87,10 @@ export class Biquad {
 
 export function normalizePeak(samples: Float32Array, peak: number): Float32Array {
   let max = 0;
-  for (const sample of samples) max = Math.max(max, Math.abs(sample));
+  for (let i = 0; i < samples.length; i += 1) {
+    const a = Math.abs(samples[i]!);
+    if (a > max) max = a;
+  }
   if (max > 0) {
     const gain = peak / max;
     for (let i = 0; i < samples.length; i += 1) samples[i]! *= gain;
@@ -98,12 +101,19 @@ export function normalizePeak(samples: Float32Array, peak: number): Float32Array
 /** Scales to a target RMS, then soft-limits so peaks stay safe. */
 export function normalizeRms(samples: Float32Array, rms: number, ceiling = 0.92): Float32Array {
   let energy = 0;
-  for (const sample of samples) energy += sample * sample;
+  for (let i = 0; i < samples.length; i += 1) {
+    const sample = samples[i]!;
+    energy += sample * sample;
+  }
   const current = Math.sqrt(energy / Math.max(1, samples.length));
   const gain = current > 0 ? rms / current : 1;
+  const knee = ceiling * 0.7;
+  const headroom = ceiling * 0.3;
+  const invHeadroom = 1 / headroom;
   for (let i = 0; i < samples.length; i += 1) {
     const x = samples[i]! * gain;
-    samples[i] = Math.abs(x) < ceiling * 0.7 ? x : Math.sign(x) * (ceiling * 0.7 + ceiling * 0.3 * Math.tanh((Math.abs(x) - ceiling * 0.7) / (ceiling * 0.3)));
+    const abs = Math.abs(x);
+    samples[i] = abs < knee ? x : Math.sign(x) * (knee + headroom * Math.tanh((abs - knee) * invHeadroom));
   }
   return samples;
 }
@@ -152,23 +162,55 @@ export function synthPop(variation: number, sampleRate = SAMPLE_RATE): Float32Ar
   const first = rng.range(0.006, 0.012);
   const last = first + rng.range(0.011, 0.031);
   const thud = rng.range(164, 234);
+  const invSr = 1 / sampleRate;
+  const tauInvSr = (2 * Math.PI) * invSr;
+  const sweepStep = Math.exp(-invSr / 0.0075);
+  const bodyStep = Math.exp(-invSr / bodyDecay);
+  const clickStep = Math.exp(-invSr / 0.0016);
+  const airStep = Math.exp(-invSr / 0.024);
+  const ventStep = Math.exp(-invSr / 0.029);
+  const puffEnvStep = Math.exp(-invSr / 0.022);
+  const puffFreqStep = Math.exp(-85 * invSr);
+  const firstIdx = Math.round(first * sampleRate);
+  const lastIdx = Math.round(last * sampleRate);
+  const split1Up = Math.exp(invSr / 0.0026);
+  const split1Down = 1 / split1Up;
+  const split2Up = Math.exp(invSr / 0.003);
+  const split2Down = 1 / split2Up;
+  let split1 = Math.exp(-first / 0.0026);
+  let split2 = 0.74 * Math.exp(-last / 0.003);
+  let sweepEnv = 1;
+  let bodyEnv = 1;
+  let clickEnv = 1;
+  let airEnv = 1;
+  let ventEnv = 1;
+  let puffEnv = 1;
+  let puffFreqEnv = 1;
   let phase = 0;
   for (let i = 0; i < out.length; i += 1) {
-    const t = i / sampleRate;
-    const frequency = base * (1 + (sweep - 1) * Math.exp(-t / 0.0075));
-    phase += (2 * Math.PI * frequency) / sampleRate;
-    const attack = Math.min(1, t / 0.0006);
-    const body = Math.sin(phase + 0.35 * Math.sin(phase * 2)) * Math.exp(-t / bodyDecay) * attack;
+    const t = i * invSr;
+    const frequency = base * (1 + (sweep - 1) * sweepEnv);
+    phase += tauInvSr * frequency;
+    const attack = t < 0.0006 ? t / 0.0006 : 1;
+    const body = Math.sin(phase + 0.35 * Math.sin(phase * 2)) * bodyEnv * attack;
     const noise = rng.next() * 2 - 1;
-    const click = clickHigh.high(noise) * Math.exp(-t / 0.0016) * attack;
-    const air = airLow.low(airHigh.high(noise)) * Math.exp(-t / 0.024) * attack;
+    const click = clickHigh.high(noise) * clickEnv * attack;
+    const air = airLow.low(airHigh.high(noise)) * airEnv * attack;
     // Two brittle folds part just after the pop. The lower pressure wave keeps
     // its weight when the combo sends the first transient up an octave.
-    const split = Math.exp(-Math.abs(t - first) / 0.0026) + 0.74 * Math.exp(-Math.abs(t - last) / 0.003);
-    const hull = shell.run(noise) * split * 1.65;
-    const vent = bodyNoise.run(noise) * Math.exp(-t / 0.029) * attack;
-    const puff = Math.sin(2 * Math.PI * (thud * t + 0.57 * (1 - Math.exp(-85 * t)))) * Math.exp(-t / 0.022) * attack;
+    const hull = shell.run(noise) * (split1 + split2) * 1.65;
+    const vent = bodyNoise.run(noise) * ventEnv * attack;
+    const puff = Math.sin(2 * Math.PI * (thud * t + 0.57 * (1 - puffFreqEnv))) * puffEnv * attack;
     out[i] = Math.tanh((body * 0.53 + puff * 0.38 + (hull + vent * 3.2 + click * 0.42 + air * 0.56) * texture) * 1.54);
+    sweepEnv *= sweepStep;
+    bodyEnv *= bodyStep;
+    clickEnv *= clickStep;
+    airEnv *= airStep;
+    ventEnv *= ventStep;
+    puffEnv *= puffEnvStep;
+    puffFreqEnv *= puffFreqStep;
+    split1 *= i < firstIdx ? split1Up : split1Down;
+    split2 *= i < lastIdx ? split2Up : split2Down;
   }
   const tail = Math.floor(0.012 * sampleRate);
   for (let i = 0; i < tail; i += 1) out[out.length - 1 - i]! *= i / tail;
@@ -184,17 +226,40 @@ export function synthSpace(space: AcousticSpace, channel: number, sampleRate: nu
   const rng = new Rng(7000 + channel * 13 + Math.round(space.decay * 100));
   const tau = space.decay / 6.91;
   const start = Math.floor(space.preDelay * sampleRate);
+  const invSr = 1 / sampleRate;
+  const negTwoPiInvSr = (-2 * Math.PI) * invSr;
+  const envStep = Math.exp(-invSr / tau);
+  const cutStep = Math.exp(-invSr / (tau * 0.7));
+  const cutSpan = space.brightHz - space.darkHz;
+  const darkHz = space.darkHz;
+  const attackSamples = 0.004 * sampleRate;
+  const invAttack = 1 / attackSamples;
+  let env = 1;
+  let cutDecay = 1;
+  let coeff = 1 - Math.exp(negTwoPiInvSr * (darkHz + cutSpan));
   let low = 0;
   for (let i = start; i < out.length; i += 1) {
-    const t = (i - start) / sampleRate;
-    const cutoff = space.darkHz + (space.brightHz - space.darkHz) * Math.exp(-t / (tau * 0.7));
-    low += (1 - Math.exp((-2 * Math.PI * cutoff) / sampleRate)) * (rng.next() * 2 - 1 - low);
-    out[i] = low * Math.exp(-t / tau) * Math.min(1, t / 0.004);
+    const n = i - start;
+    // The cutoff glides on a 45-340ms time constant; refreshing every 8 samples (<0.2ms) keeps
+    // filter response within <1e-5 while avoiding ~900k Math.exp() calls per room.
+    if ((n & 7) === 0) {
+      coeff = 1 - Math.exp(negTwoPiInvSr * (darkHz + cutSpan * cutDecay));
+    }
+    low += coeff * (rng.next() * 2 - 1 - low);
+    const attack = n < attackSamples ? n * invAttack : 1;
+    out[i] = low * env * attack;
+    env *= envStep;
+    cutDecay *= cutStep;
   }
   space.echoes.forEach(([delay, level], index) => {
     // The two ears hear each reflection at slightly different moments.
     const at = Math.floor((delay * (channel === 0 ? 1 : 1.07) + index * 0.0003) * sampleRate);
-    for (let i = 0; i < 24 && at + i < out.length; i += 1) out[at + i]! += level * Math.exp(-i / 6) * (i % 2 === 0 ? 1 : -0.6);
+    let echoEnv = 1;
+    const echoStep = Math.exp(-1 / 6);
+    for (let i = 0; i < 24 && at + i < out.length; i += 1) {
+      out[at + i]! += level * echoEnv * (i % 2 === 0 ? 1 : -0.6);
+      echoEnv *= echoStep;
+    }
   });
   return normalizePeak(out, 0.8);
 }
@@ -205,11 +270,16 @@ export function synthCrackle(variation: number, sampleRate = SAMPLE_RATE): Float
   const out = new Float32Array(Math.floor(0.08 * sampleRate));
   const band = new OnePole(rng.range(900, 1500), sampleRate);
   const lowPass = new OnePole(rng.range(3500, 4800), sampleRate);
+  const invSr = 1 / sampleRate;
+  const envStep = Math.exp(-invSr / 0.011);
+  const attackSamples = 0.0004 * sampleRate;
+  const invAttack = 1 / attackSamples;
+  let env = 1;
   for (let i = 0; i < out.length; i += 1) {
-    const t = i / sampleRate;
     const noise = rng.next() * 2 - 1;
-    const env = Math.min(1, t / 0.0004) * Math.exp(-t / 0.011);
-    out[i] = lowPass.low(band.high(noise)) * env;
+    const attack = i < attackSamples ? i * invAttack : 1;
+    out[i] = lowPass.low(band.high(noise)) * attack * env;
+    env *= envStep;
   }
   return normalizePeak(out, 0.6);
 }

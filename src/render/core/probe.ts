@@ -261,8 +261,15 @@ export function bindEnvironment(
       );
     }
   }
-  globals.uEnvA.value = a?.texture ?? null;
-  globals.uEnvB.value = b?.texture ?? null;
-  globals.uEnvMix.value = mix;
+  if (ready && mix >= 0.998) {
+    // Avoid fetching both cubemaps when the blend has reached the second capture.
+    globals.uEnvA.value = b.texture;
+    globals.uEnvB.value = b.texture;
+    globals.uEnvMix.value = 0;
+  } else {
+    globals.uEnvA.value = a?.texture ?? null;
+    globals.uEnvB.value = b?.texture ?? null;
+    globals.uEnvMix.value = mix <= 0.002 ? 0 : mix;
+  }
   globals.uEnvOn.value = ready ? on : 0;
 }

@@ -33,6 +33,12 @@ interface LoopVoice {
   gain: GainNode;
 }
 
+type WorkerMessage =
+  | { kind: 'pop'; index: number; samples: Float32Array }
+  | { kind: 'crackle'; index: number; samples: Float32Array }
+  | { kind: 'bank'; name: string; samples: Float32Array }
+  | { kind: 'space'; index: number; sampleRate: number; left: Float32Array; right: Float32Array };
+
 /** Created lazily on the first gesture, as browsers require. */
 export class AudioEngine {
   readonly levels: AudioLevels = { master: 0.85, music: 0.6, effects: 0.9, ui: 0.7 };
@@ -40,8 +46,15 @@ export class AudioEngine {
   private readonly uiClock = new Map<string, number>();
   private context: BaseAudioContext | null = null;
   private graph: MixGraph | null = null;
-  private pops: AudioBuffer[] = [];
-  private crackles: AudioBuffer[] = [];
+  private worker: Worker | null = null;
+  private workerFailed = false;
+  private pops: Array<AudioBuffer | undefined> = [];
+  private crackles: Array<AudioBuffer | undefined> = [];
+  private readonly rawPops: Array<Float32Array | undefined> = [];
+  private readonly rawCrackles: Array<Float32Array | undefined> = [];
+  private readonly pendingBank: Array<{ name: string; samples: Float32Array }> = [];
+  private readonly pendingSpaces = new Map<number, { sampleRate: number; left: Float32Array; right: Float32Array }>();
+  private drainScheduled = false;
   private readonly bank = new Map<string, AudioBuffer>();
   private voices: Voice[] = [];
   private readonly tracks = new Map<string, { bed: LoopVoice; lead: LoopVoice; started: number; beat: number }>();
@@ -59,6 +72,24 @@ export class AudioEngine {
   private lastPop = -1;
   private ducked = false;
 
+  /** Starts off-thread PCM synthesis before the first gesture (Workers need no gesture). */
+  prefetch(): void {
+    if (this.worker || this.workerFailed || typeof Worker === 'undefined') return;
+    try {
+      const worker = new Worker(new URL('./bank.worker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (event: MessageEvent<WorkerMessage>) => this.onWorkerMessage(event.data);
+      worker.onerror = (event) => {
+        this.workerFailed = true;
+        this.worker = null;
+        console.warn('Sound bank failed to load', event.message);
+        if (this.graph && !this.graph.hasSpace(this.wantedSpace)) this.graph.setSpace(this.wantedSpace, 0.05, true);
+      };
+      this.worker = worker;
+    } catch {
+      this.workerFailed = true;
+    }
+  }
+
   unlock(): void {
     if (this.context) {
       this.resume();
@@ -75,13 +106,99 @@ export class AudioEngine {
     this.context = context;
     this.graph = new MixGraph(context);
     this.applyLevels();
-    this.graph.setSpace(this.wantedSpace, 0.01);
-    this.prepareNextSpace();
+    if (sounds) {
+      this.graph.setSpace(this.wantedSpace, 0.01, true);
+      this.pops = Array.from({ length: POP_VARIATIONS }, (_, i) => this.toBuffer(synthPop(i)));
+      this.crackles = Array.from({ length: CRACKLE_VARIATIONS }, (_, i) => this.toBuffer(synthCrackle(i)));
+      for (const [name, samples] of sounds) this.addSound(name, samples);
+      return;
+    }
 
-    this.pops = Array.from({ length: POP_VARIATIONS }, (_, i) => this.toBuffer(synthPop(i)));
-    this.crackles = Array.from({ length: CRACKLE_VARIATIONS }, (_, i) => this.toBuffer(synthCrackle(i)));
-    if (sounds) for (const [name, samples] of sounds) this.addSound(name, samples);
-    else this.loadBank();
+    this.prefetch();
+    // Install any pops/crackles already synthesized while the title was up.
+    for (let i = 0; i < POP_VARIATIONS; i += 1) {
+      const raw = this.rawPops[i];
+      if (raw) {
+        this.pops[i] = this.toBuffer(raw);
+        this.rawPops[i] = undefined;
+      }
+    }
+    for (let i = 0; i < CRACKLE_VARIATIONS; i += 1) {
+      const raw = this.rawCrackles[i];
+      if (raw) {
+        this.crackles[i] = this.toBuffer(raw);
+        this.rawCrackles[i] = undefined;
+      }
+    }
+    if (this.worker) {
+      this.graph.setSpace(this.wantedSpace, 0.01, false);
+      this.worker.postMessage({ type: 'init', sampleRate: context.sampleRate, space: this.wantedSpace });
+    } else {
+      this.graph.setSpace(this.wantedSpace, 0.01, true);
+      this.pops = Array.from({ length: POP_VARIATIONS }, (_, i) => this.toBuffer(synthPop(i)));
+      this.crackles = Array.from({ length: CRACKLE_VARIATIONS }, (_, i) => this.toBuffer(synthCrackle(i)));
+    }
+    this.flushPendingSpaces();
+    this.scheduleDrain();
+  }
+
+  private onWorkerMessage(msg: WorkerMessage): void {
+    if (msg.kind === 'pop') {
+      if (this.context) this.pops[msg.index] = this.toBuffer(msg.samples);
+      else this.rawPops[msg.index] = msg.samples;
+      return;
+    }
+    if (msg.kind === 'crackle') {
+      if (this.context) this.crackles[msg.index] = this.toBuffer(msg.samples);
+      else this.rawCrackles[msg.index] = msg.samples;
+      return;
+    }
+    if (msg.kind === 'space') {
+      // Only build the ConvolverNode immediately for the active room; partitioning a 2-3.4s IR
+      // runs synchronous FFT setup on the main thread, so stash future rooms until entered.
+      if (this.context && this.graph && msg.index === this.wantedSpace && msg.sampleRate === this.context.sampleRate) {
+        this.graph.installSpace(msg.index, msg.left, msg.right);
+      } else {
+        this.pendingSpaces.set(msg.index, { sampleRate: msg.sampleRate, left: msg.left, right: msg.right });
+      }
+      return;
+    }
+    // Urgent UI & breakout cues install immediately; larger music/bed stems pace across frames.
+    if (this.context && (msg.name.startsWith('ui-') || msg.name === 'buy' || msg.name === 'shovel')) {
+      this.addSound(msg.name, msg.samples);
+      return;
+    }
+    this.pendingBank.push({ name: msg.name, samples: msg.samples });
+    if (this.context) this.scheduleDrain();
+  }
+
+  private flushPendingSpaces(): void {
+    if (!this.context || !this.graph) return;
+    const data = this.pendingSpaces.get(this.wantedSpace);
+    if (data && data.sampleRate === this.context.sampleRate) {
+      this.graph.installSpace(this.wantedSpace, data.left, data.right);
+      this.pendingSpaces.delete(this.wantedSpace);
+    }
+  }
+
+  private scheduleDrain(): void {
+    if (this.drainScheduled || this.pendingBank.length === 0 || !this.context) return;
+    this.drainScheduled = true;
+    const pump = (): void => {
+      this.drainScheduled = false;
+      if (!this.context || this.pendingBank.length === 0) return;
+      const start = performance.now();
+      let count = 0;
+      while (this.pendingBank.length > 0 && count < 4) {
+        const next = this.pendingBank.shift()!;
+        this.addSound(next.name, next.samples);
+        count += 1;
+        if (next.samples.length > 200_000 || performance.now() - start >= 1.5) break;
+      }
+      if (this.pendingBank.length > 0) this.scheduleDrain();
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(pump);
+    else setTimeout(pump, 16);
   }
 
   private resume(): void {
@@ -93,12 +210,6 @@ export class AudioEngine {
     const buffer = this.context!.createBuffer(1, samples.length, SAMPLE_RATE);
     buffer.getChannelData(0).set(samples);
     return buffer;
-  }
-
-  private loadBank(): void {
-    const worker = new Worker(new URL('./bank.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (event: MessageEvent<{ name: string; samples: Float32Array }>) => this.addSound(event.data.name, event.data.samples);
-    worker.onerror = (event) => console.warn('Sound bank failed to load', event.message);
   }
 
   private addSound(name: string, samples: Float32Array): void {
@@ -132,13 +243,15 @@ export class AudioEngine {
     this.wantedSpace = spaceForStage(stage);
     this.ambience = (this.context?.currentTime ?? 0) + this.rng.range(7, 15);
     this.duet = new Duet();
-    this.graph?.setSpace(this.wantedSpace);
-    this.prepareNextSpace();
-  }
-
-  private prepareNextSpace(): void {
+    if (!this.graph || !this.context) return;
+    this.flushPendingSpaces();
+    if (!this.graph.setSpace(this.wantedSpace, 0.5, !this.worker)) {
+      this.worker?.postMessage({ type: 'space', index: this.wantedSpace, sampleRate: this.context.sampleRate });
+    }
     const next = this.wantedSpace + 1;
-    if (next < SPACES.length) setTimeout(() => this.graph?.prepareSpace(next), 1500);
+    if (next < SPACES.length && !this.graph.hasSpace(next) && !this.pendingSpaces.has(next)) {
+      this.worker?.postMessage({ type: 'space', index: next, sampleRate: this.context.sampleRate });
+    }
   }
 
   // Music -----------------------------------------------------------------------------
@@ -254,19 +367,29 @@ export class AudioEngine {
   }
 
   pop(combo: number, pan = 0): void {
-    if (this.pops.length === 0) return;
+    if (!this.context || !this.graph) return;
     let index = this.rng.int(0, POP_VARIATIONS);
     if (index === this.lastPop) index = (index + 1) % POP_VARIATIONS;
     this.lastPop = index;
+    // If a synthetic click arrives before the worker finishes the first 1ms pop, synth just that one.
+    let buffer = this.pops[index];
+    if (!buffer) {
+      buffer = this.pops.find((b) => b !== undefined);
+      if (!buffer) {
+        buffer = this.toBuffer(synthPop(index));
+        this.pops[index] = buffer;
+      }
+    }
     const rate = popRate(combo) * this.rng.range(0.964, 1.041);
-    this.graph!.duckBed(this.clickDuck);
-    this.play(this.pops[index]!, rate, this.rng.range(0.74, 0.92), false, this.graph!.lane(pan));
+    this.graph.duckBed(this.clickDuck);
+    this.play(buffer, rate, this.rng.range(0.74, 0.92), false, this.graph.lane(pan));
   }
 
   crackle(pan = 0): void {
-    if (this.crackles.length === 0) return;
-    const buffer = this.crackles[this.rng.int(0, CRACKLE_VARIATIONS)]!;
-    this.play(buffer, this.rng.range(0.85, 1.25), this.rng.range(0.14, 0.26), true, this.graph!.lane(pan));
+    if (!this.context || !this.graph) return;
+    const buffer = this.crackles[this.rng.int(0, CRACKLE_VARIATIONS)] ?? this.crackles.find((b) => b !== undefined);
+    if (!buffer) return;
+    this.play(buffer, this.rng.range(0.85, 1.25), this.rng.range(0.14, 0.26), true, this.graph.lane(pan));
   }
 
   effect(name: string, level: ImpactLevel = 'small', rate = 1, pan = 0): void {

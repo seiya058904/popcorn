@@ -64,6 +64,8 @@ export class MixGraph {
   private readonly bed = new Map<BedLayer, BedVoice>();
   private readonly spaces = new Map<number, Space>();
   private activeSpace = -1;
+  private wantedSpace = -1;
+  private pendingFade = 0.5;
 
   constructor(context: BaseAudioContext) {
     this.context = context;
@@ -175,13 +177,15 @@ export class MixGraph {
     gain.setTargetAtTime(1, time + 0.035, 0.16);
   }
 
-  /** Building a room is the slow part, so the game does it ahead of time, one room per idle moment. */
-  prepareSpace(index: number): void {
-    if (this.spaces.has(index) || !SPACES[index]) return;
+  hasSpace(index: number): boolean {
+    return this.spaces.has(index);
+  }
+
+  /** Attaches a room impulse response synthesized off-thread, avoiding main-thread DSP stalls. */
+  installSpace(index: number, left: Float32Array, right: Float32Array): void {
+    const space = SPACES[index];
+    if (this.spaces.has(index) || !space) return;
     const context = this.context;
-    const space = SPACES[index]!;
-    const left = synthSpace(space, 0, context.sampleRate);
-    const right = synthSpace(space, 1, context.sampleRate);
     const buffer = context.createBuffer(2, left.length, context.sampleRate);
     buffer.copyToChannel(left as Float32Array<ArrayBuffer>, 0);
     buffer.copyToChannel(right as Float32Array<ArrayBuffer>, 1);
@@ -193,13 +197,36 @@ export class MixGraph {
     output.gain.value = space.send;
     this.roomSend.connect(input).connect(convolver).connect(output).connect(this.world);
     this.spaces.set(index, { input });
+    if (this.wantedSpace === index && this.activeSpace !== index) {
+      this.activateSpace(index, this.pendingFade);
+    }
   }
 
-  setSpace(index: number, fade = 0.5): void {
-    this.prepareSpace(index);
-    if (index === this.activeSpace) return;
+  /** Synchronous room synthesis, kept for offline renders and fallback if a worker fails. */
+  prepareSpace(index: number): void {
+    if (this.spaces.has(index) || !SPACES[index]) return;
+    const context = this.context;
+    const space = SPACES[index]!;
+    const left = synthSpace(space, 0, context.sampleRate);
+    const right = synthSpace(space, 1, context.sampleRate);
+    this.installSpace(index, left, right);
+  }
+
+  private activateSpace(index: number, fade: number): void {
     this.activeSpace = index;
     const now = this.context.currentTime;
     for (const [key, space] of this.spaces) space.input.gain.setTargetAtTime(key === index ? 1 : 0, now, fade);
+  }
+
+  setSpace(index: number, fade = 0.5, sync = true): boolean {
+    this.wantedSpace = index;
+    this.pendingFade = fade;
+    if (!this.spaces.has(index)) {
+      if (!sync) return false;
+      this.prepareSpace(index);
+    }
+    if (index === this.activeSpace || !this.spaces.has(index)) return true;
+    this.activateSpace(index, fade);
+    return true;
   }
 }

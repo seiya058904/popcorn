@@ -81,6 +81,25 @@ export class ShadowPass {
     this.limits.delete(mesh);
   }
 
+  /** Pre-compiles a single dummy object with its depth material into the warmup shadow target. */
+  compileDepth(renderer: THREE.WebGLRenderer, object: THREE.Mesh, depthMaterial: THREE.Material, scene: THREE.Scene): void {
+    if (!this.target) return;
+    const saved = object.material;
+    const savedLayer = object.layers.mask;
+    object.material = depthMaterial;
+    object.layers.enable(SHADOW_LAYER);
+    this.camera.layers.set(SHADOW_LAYER);
+    const previous = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(this.warmupTarget);
+      renderer.compile(object, this.camera, scene);
+    } finally {
+      object.material = saved;
+      object.layers.mask = savedLayer;
+      renderer.setRenderTarget(previous);
+    }
+  }
+
   /** Asks for the depth programs of every caster under `root`, as they will be drawn. */
   compile(renderer: THREE.WebGLRenderer, root: THREE.Object3D, scene: THREE.Scene): void {
     if (!this.target) return;
@@ -91,6 +110,8 @@ export class ShadowPass {
       originals.push([node as THREE.Mesh, (node as THREE.Mesh).material]);
       (node as THREE.Mesh).material = depth;
     });
+    if (originals.length === 0) return;
+    this.camera.layers.set(SHADOW_LAYER);
     renderer.setRenderTarget(this.warmupTarget);
     renderer.compile(root, this.camera, scene);
     for (const [mesh, material] of originals) mesh.material = material;
@@ -113,6 +134,30 @@ export class ShadowPass {
 
   render(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, warmup = false): void {
     if (!this.target) return;
+    const meshes = this.savedMeshes;
+    const mats = this.savedMats;
+    let count = 0;
+    if (warmup) {
+      // Only swap casters inside the warmed subtree; skip shadow warmup entirely for non-casters.
+      scene.traverse((node) => {
+        const depth = this.casters.get(node as THREE.Mesh);
+        if (!depth) return;
+        const mesh = node as THREE.Mesh;
+        meshes[count] = mesh;
+        mats[count] = mesh.material;
+        mesh.material = depth;
+        count += 1;
+      });
+      if (count === 0) return;
+    } else {
+      for (const [mesh, depth] of this.casters) {
+        meshes[count] = mesh;
+        mats[count] = mesh.material;
+        mesh.material = depth;
+        count += 1;
+      }
+    }
+
     const r = this.radius;
     const cam = this.camera;
     cam.left = -r;
@@ -140,19 +185,21 @@ export class ShadowPass {
       .multiply(cam.projectionMatrix)
       .multiply(cam.matrixWorldInverse);
 
-    const meshes = this.savedMeshes;
-    const mats = this.savedMats;
-    let count = 0;
-    for (const [mesh, depth] of this.casters) {
-      meshes[count] = mesh;
-      mats[count] = mesh.material;
-      mesh.material = depth;
-      count += 1;
-    }
     // Preserve the live color range. A machine's inactive upgrades can shorten it too.
-    for (const [mesh, limit] of this.limits) {
-      limit.body = mesh.geometry.drawRange.count;
-      mesh.geometry.drawRange.count = Math.min(limit.body, limit.depth);
+    if (warmup) {
+      for (let i = 0; i < count; i += 1) {
+        const mesh = meshes[i]!;
+        const limit = this.limits.get(mesh);
+        if (limit) {
+          limit.body = mesh.geometry.drawRange.count;
+          mesh.geometry.drawRange.count = Math.min(limit.body, limit.depth);
+        }
+      }
+    } else {
+      for (const [mesh, limit] of this.limits) {
+        limit.body = mesh.geometry.drawRange.count;
+        mesh.geometry.drawRange.count = Math.min(limit.body, limit.depth);
+      }
     }
     // Warmup only needs shader and buffer setup. Real frames and probes use the tier's full map.
     renderer.setRenderTarget(warmup ? this.warmupTarget : this.target);
@@ -161,7 +208,15 @@ export class ShadowPass {
     const alpha = renderer.getClearAlpha();
     renderer.setClearColor(white, 1);
     renderer.render(scene, cam);
-    for (const [mesh, limit] of this.limits) mesh.geometry.drawRange.count = limit.body;
+    if (warmup) {
+      for (let i = 0; i < count; i += 1) {
+        const mesh = meshes[i]!;
+        const limit = this.limits.get(mesh);
+        if (limit) mesh.geometry.drawRange.count = limit.body;
+      }
+    } else {
+      for (const [mesh, limit] of this.limits) mesh.geometry.drawRange.count = limit.body;
+    }
     renderer.setClearColor(savedClear, alpha);
     for (let i = 0; i < count; i += 1) {
       meshes[i]!.material = mats[i]!;

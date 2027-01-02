@@ -125,18 +125,18 @@ const halfColorFragment = /* glsl */ `
 uniform sampler2D tSource;
 varying vec2 vUv;
 void main() {
-  gl_FragColor = texture2D(tSource, vUv);
+  gl_FragColor = textureLod(tSource, vUv, 0.0);
 }
 `;
 
 /**
  * Ground-truth-style ambient occlusion (after Jimenez et al. 2016, as in XeGTAO): in a few
  * vertical slices through the view, the highest horizon on each side of the pixel is found and
- * the visible arc between them is integrated against the surface normal. Worked out at half size;
- * the composite brings it back up to full size without bleeding across silhouettes.
+ * the visible arc between them is integrated against the surface normal. Worked out at half size
+ * directly from pre-linearized tHalfDepth (4x smaller than 4K D32, zero depth divisions).
  */
 const aoFragment = /* glsl */ `
-${depthHelpers}
+${halfDepthHelpers}
 uniform float uRadius;
 uniform vec2 uPixel;
 varying vec2 vUv;
@@ -159,6 +159,7 @@ void main() {
   // A different slice angle and step offset in every pixel of a small tile; the blur evens it out.
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float jitter = fract(noise * 5.3 + 0.37);
+  float invFadeSpan = 1.0 / (0.62 * uRadius);
   float visibility = 0.0;
   for (int slice = 0; slice < SLICES; slice++) {
     float phi = (float(slice) + noise) * (PI / float(SLICES));
@@ -173,16 +174,17 @@ void main() {
     // Until something rises above it, the horizon on each side is the surface itself.
     float low0 = cos(n + HALF_PI), low1 = cos(n - HALF_PI);
     float h0 = low0, h1 = low1;
+    vec2 stepPixel = omega * uPixel;
     for (int s = 0; s < STEPS; s++) {
-      float t = (float(s) + jitter) / float(STEPS);
+      float t = (float(s) + jitter) * (1.0 / float(STEPS));
       // Steps bunch up near the pixel, where contact shadows live.
-      vec2 offset = omega * (t * t * pxRadius + 1.0) * uPixel;
+      vec2 offset = stepPixel * (t * t * pxRadius + 1.0);
       vec3 d0 = viewPosition(vUv + offset) - P;
       vec3 d1 = viewPosition(vUv - offset) - P;
       float l0 = length(d0), l1 = length(d1);
       // Far-off geometry fades back to the open horizon instead of darkening everything.
-      float w0 = clamp((uRadius - l0) / (0.62 * uRadius), 0.0, 1.0);
-      float w1 = clamp((uRadius - l1) / (0.62 * uRadius), 0.0, 1.0);
+      float w0 = clamp((uRadius - l0) * invFadeSpan, 0.0, 1.0);
+      float w1 = clamp((uRadius - l1) * invFadeSpan, 0.0, 1.0);
       h0 = max(h0, mix(low0, dot(d0, V) / max(l0, 1e-4), w0));
       h1 = max(h1, mix(low1, dot(d1, V) / max(l1, 1e-4), w1));
     }
@@ -193,7 +195,8 @@ void main() {
     float arc1 = (cosN + 2.0 * a1 * sinN - cos(2.0 * a1 - n)) * 0.25;
     visibility += mix(projectedLength, 1.0, 0.05) * (arc0 + arc1);
   }
-  float ao = pow(clamp(visibility / float(SLICES), 0.0, 1.0), 1.5);
+  float v = clamp(visibility * (1.0 / float(SLICES)), 0.0, 1.0);
+  float ao = v * sqrt(v);
   gl_FragColor = vec4(vec3(ao), 1.0);
 }
 `;
@@ -222,16 +225,21 @@ ${halfDepthHelpers}
 uniform sampler2D tSource;
 uniform vec2 uDirection;
 varying vec2 vUv;
+const float DEPTH_SCALE_LOG2 = -9.0 * 1.44269504;
 void main() {
   float z = linearDepth(vUv);
   if (z > uNearFar.y * 0.95) { gl_FragColor = vec4(1.0); return; }
   float sum = textureLod(tSource, vUv, 0.0).r, weight = 1.0;
-  for (int i = -3; i <= 3; i++) {
-    if (i == 0) continue;
-    vec2 uv = vUv + uDirection * float(i);
-    float w = exp(-abs(linearDepth(uv) - z) * 9.0) * (1.0 - abs(float(i)) / 4.5);
-    sum += textureLod(tSource, uv, 0.0).r * w;
-    weight += w;
+  for (int i = 1; i <= 3; i++) {
+    float fi = float(i);
+    vec2 off = uDirection * fi;
+    float sp = 1.0 - fi * (1.0 / 4.5);
+    vec2 uvP = vUv + off;
+    vec2 uvN = vUv - off;
+    float wP = exp2(abs(linearDepth(uvP) - z) * DEPTH_SCALE_LOG2) * sp;
+    float wN = exp2(abs(linearDepth(uvN) - z) * DEPTH_SCALE_LOG2) * sp;
+    sum += textureLod(tSource, uvP, 0.0).r * wP + textureLod(tSource, uvN, 0.0).r * wN;
+    weight += wP + wN;
   }
   gl_FragColor = vec4(vec3(sum / weight), 1.0);
 }
@@ -422,23 +430,37 @@ uniform vec3 uShadowTint, uHighlightTint, uFlashColor, uAoTint, uEdgeGlow;
 uniform vec4 uShock;
 varying vec2 vUv;
 
-// Occlusion is worked out at half size. Of the four nearest half-size texels, those at this
-// pixel's own depth count most, so a dark rim never spills across a silhouette.
+// Occlusion is worked out at half size. On smooth interiors all four nearest depths match z,
+// so a single hardware bilinear fetch suffices; near silhouettes, full 4-tap bilateral weights
+// prevent dark rims from bleeding across edges.
 float aoAt(vec2 uv, float z) {
+  vec2 invSize = 1.0 / uAoSize;
   vec2 t = uv * uAoSize - 0.5;
   vec2 base = floor(t);
   vec2 f = t - base;
-  float invScale = -1.0 / (z * 0.03);
-  float sum = 0.0, weight = 0.0;
-  for (int i = 0; i < 4; i++) {
-    vec2 o = vec2(float(i & 1), float(i >> 1));
-    vec2 tuv = (base + o + 0.5) / uAoSize;
-    vec2 b = mix(1.0 - f, f, o);
-    float w = b.x * b.y * exp(abs(textureLod(tHalfDepth, tuv, 0.0).r - z) * invScale) + 1e-4;
-    sum += textureLod(tAo, tuv, 0.0).r * w;
-    weight += w;
+  vec2 uv00 = (base + 0.5) * invSize;
+  vec4 zs = vec4(
+    textureLod(tHalfDepth, uv00, 0.0).r,
+    textureLod(tHalfDepth, uv00 + vec2(invSize.x, 0.0), 0.0).r,
+    textureLod(tHalfDepth, uv00 + vec2(0.0, invSize.y), 0.0).r,
+    textureLod(tHalfDepth, uv00 + invSize, 0.0).r
+  );
+  vec4 dz = abs(zs - z);
+  float result = 1.0;
+  if (max(max(dz.x, dz.y), max(dz.z, dz.w)) < z * 0.004) {
+    result = textureLod(tAo, uv, 0.0).r;
+  } else {
+    vec4 aos = vec4(
+      textureLod(tAo, uv00, 0.0).r,
+      textureLod(tAo, uv00 + vec2(invSize.x, 0.0), 0.0).r,
+      textureLod(tAo, uv00 + vec2(0.0, invSize.y), 0.0).r,
+      textureLod(tAo, uv00 + invSize, 0.0).r
+    );
+    vec4 bw = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    vec4 w = bw * exp2(dz * (-1.44269504 / (z * 0.03))) + 1e-4;
+    result = dot(aos, w) / dot(w, vec4(1.0));
   }
-  return sum / weight;
+  return result;
 }
 
 // Khronos neutral tone mapping keeps candy colors true and only rolls off highlights.
@@ -462,29 +484,30 @@ vec3 toSrgb(vec3 c) {
   return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }
 
-// Contrast-adaptive sharpening (after AMD's CAS): crisper edges, held back where the neighbors
-// already differ a lot, so nothing rings. It works on a compressed copy of the HDR values, or
-// bright highlights would swamp it.
+// Contrast-adaptive sharpening (after AMD's CAS): scalar luma weight cuts 2/3 of per-channel ALU
+// while preserving edge crispness and avoiding ringing on HDR highlights.
 vec3 casSharpen(vec3 c, vec2 uv) {
-  vec3 n = texture2D(tColor, uv + vec2(0.0, uScenePixel.y)).rgb;
-  vec3 s = texture2D(tColor, uv - vec2(0.0, uScenePixel.y)).rgb;
-  vec3 e = texture2D(tColor, uv + vec2(uScenePixel.x, 0.0)).rgb;
-  vec3 w = texture2D(tColor, uv - vec2(uScenePixel.x, 0.0)).rgb;
-  c = c / (1.0 + c);
-  n = n / (1.0 + n);
-  s = s / (1.0 + s);
-  e = e / (1.0 + e);
-  w = w / (1.0 + w);
-  vec3 mn = min(c, min(min(n, s), min(e, w)));
-  vec3 mx = max(c, max(max(n, s), max(e, w)));
-  vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
-  vec3 weight = -amp / mix(8.0, 5.0, uSharpen);
+  vec3 n = textureLod(tColor, uv + vec2(0.0, uScenePixel.y), 0.0).rgb;
+  vec3 s = textureLod(tColor, uv - vec2(0.0, uScenePixel.y), 0.0).rgb;
+  vec3 e = textureLod(tColor, uv + vec2(uScenePixel.x, 0.0), 0.0).rgb;
+  vec3 w = textureLod(tColor, uv - vec2(uScenePixel.x, 0.0), 0.0).rgb;
+  c /= 1.0 + c;
+  n /= 1.0 + n;
+  s /= 1.0 + s;
+  e /= 1.0 + e;
+  w /= 1.0 + w;
+  const vec3 L = vec3(0.25, 0.5, 0.25);
+  float lc = dot(c, L), ln = dot(n, L), ls = dot(s, L), le = dot(e, L), lw = dot(w, L);
+  float mn = min(lc, min(min(ln, ls), min(le, lw)));
+  float mx = max(lc, max(max(ln, ls), max(le, lw)));
+  float amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
+  float weight = -amp / mix(8.0, 5.0, uSharpen);
   vec3 t = clamp((c + (n + s + e + w) * weight) / (1.0 + 4.0 * weight), 0.0, 0.998);
   return t / (1.0 - t);
 }
 
 vec3 sampleScene(vec2 uv) {
-  vec4 scene = texture2D(tColor, uv);
+  vec4 scene = textureLod(tColor, uv, 0.0);
   vec3 col = scene.rgb;
   if (uHasBlur > 0.5) {
     // Full-resolution depth decides the mix, so in-focus silhouettes stay crisp.
@@ -492,7 +515,7 @@ vec3 sampleScene(vec2 uv) {
     // Alpha above 1 marks refracting glass. What it shows no longer lines up with the depth
     // buffer, so it has done its own focus blur already.
     float glass = clamp(scene.a - 1.0, 0.0, 1.0);
-    col = mix(col, texture2D(tBlur, uv).rgb, smoothstep(0.02, 0.4, coc) * (1.0 - glass));
+    col = mix(col, textureLod(tBlur, uv, 0.0).rgb, smoothstep(0.02, 0.4, coc) * (1.0 - glass));
   }
   return col;
 }
@@ -505,7 +528,7 @@ void main() {
     float ring = exp(-pow((r - uShock.z) * 9.0, 2.0));
     uv -= normalize(d + 1e-5) / vec2(uAspect, 1.0) * ring * uShock.w;
   }
-  vec4 baseScene = texture2D(tColor, uv);
+  vec4 baseScene = textureLod(tColor, uv, 0.0);
   float baseZ = (uHasBlur > 0.5 || uHasAo > 0.5 || uMotion > 0.0) ? linearDepth(uv) : 0.0;
   vec3 col;
   if (uMotion > 0.0 && baseScene.a < 2.5) {
@@ -528,7 +551,7 @@ void main() {
     float coc = uHasBlur > 0.5 ? cocAt(baseZ, uv) : 0.0;
     if (uHasBlur > 0.5 && coc > 0.02) {
       float glass = clamp(baseScene.a - 1.0, 0.0, 1.0);
-      if (glass < 0.999) col = mix(col, texture2D(tBlur, uv).rgb, smoothstep(0.02, 0.4, coc) * (1.0 - glass));
+      if (glass < 0.999) col = mix(col, textureLod(tBlur, uv, 0.0).rgb, smoothstep(0.02, 0.4, coc) * (1.0 - glass));
     }
     if (uSharpen > 0.0) {
       // Only what is in focus: sharpening the blur would bring back the edges it took away.
@@ -538,22 +561,22 @@ void main() {
   }
   if (uHasReflect > 0.5 && baseScene.a < 0.995) {
     // Only polished floor pixels carry reflection alpha (< 1); skip 5-tap blur on non-reflective pixels.
-    vec4 mirror = texture2D(tReflect, uv) * 0.28;
-    mirror += texture2D(tReflect, uv + uMirrorPixel * vec2(1.6, 0.7)) * 0.18;
-    mirror += texture2D(tReflect, uv + uMirrorPixel * vec2(-1.6, -0.7)) * 0.18;
-    mirror += texture2D(tReflect, uv + uMirrorPixel * vec2(0.7, -2.4)) * 0.18;
-    mirror += texture2D(tReflect, uv + uMirrorPixel * vec2(-0.7, 2.4)) * 0.18;
+    vec4 mirror = textureLod(tReflect, uv, 0.0) * 0.28;
+    mirror += textureLod(tReflect, uv + uMirrorPixel * vec2(1.6, 0.7), 0.0) * 0.18;
+    mirror += textureLod(tReflect, uv + uMirrorPixel * vec2(-1.6, -0.7), 0.0) * 0.18;
+    mirror += textureLod(tReflect, uv + uMirrorPixel * vec2(0.7, -2.4), 0.0) * 0.18;
+    mirror += textureLod(tReflect, uv + uMirrorPixel * vec2(-0.7, 2.4), 0.0) * 0.18;
     col = col * (1.0 - mirror.a) + mirror.rgb;
   }
   if (uHasAo > 0.5 && baseZ <= uNearFar.y * 0.95) {
     float ao = mix(1.0, aoAt(uv, baseZ), uAoStrength);
     col *= mix(uAoTint * 2.2, vec3(1.0), ao);
   }
-  vec3 glow = texture2D(tBloom, uv).rgb;
+  vec3 glow = textureLod(tBloom, uv, 0.0).rgb;
   col += glow * uBloom;
   // Halation: on film, light spreading through the emulsion leaves a warm red fringe round bright things.
   if (uHalation > 0.0) col += vec3(1.0, 0.32, 0.12) * dot(glow, vec3(0.3, 0.59, 0.11)) * uHalation;
-  if (uShaftStrength > 0.0) col += texture2D(tShafts, uv).rgb * uShaftStrength;
+  if (uShaftStrength > 0.0) col += textureLod(tShafts, uv, 0.0).rgb * uShaftStrength;
   col *= uExposure;
   col = neutral(col);
 
@@ -569,7 +592,7 @@ void main() {
   col = mix(col, uFlashColor, uFlash);
 
   col = toSrgb(max(col, vec3(0.0)));
-  float n = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 91.0, vec2(12.9898, 78.233))) * 43758.5453);
+  float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy + fract(uTime) * 91.0, vec2(0.06711056, 0.00583715))));
   col += (n - 0.5) * uGrain;
   gl_FragColor = vec4(col, 1.0);
 }
@@ -698,7 +721,7 @@ export class PostPipeline {
     const previous = renderer.getRenderTarget();
     const passes = [this.prefilterMat, this.downMat, this.upMat];
     if (quality.ambientOcclusion || quality.depthOfField || quality.reflections) passes.push(this.halfDepthMat);
-    if (quality.depthOfField || quality.shafts) passes.push(this.halfColorMat);
+    if (quality.depthOfField || quality.shafts || quality.reflections) passes.push(this.halfColorMat);
     if (quality.ambientOcclusion) passes.push(this.aoMat, this.aoBlurMat);
     if (quality.depthOfField) passes.push(this.dofMat);
     if (quality.reflections) passes.push(this.reflectMat);
@@ -808,7 +831,7 @@ export class PostPipeline {
     if (hasAo || hasBlur || hasReflect) {
       this.draw(this.halfDepthMat, this.halfDepth);
     }
-    const useHalfColor = hasBlur || hasShafts;
+    const useHalfColor = hasBlur || hasShafts || hasReflect;
     if (useHalfColor) {
       this.halfColorMat.uniforms.tSource!.value = color;
       this.draw(this.halfColorMat, this.halfColor);
@@ -839,7 +862,7 @@ export class PostPipeline {
     }
 
     if (hasReflect) {
-      this.reflectMat.uniforms.tColor!.value = color;
+      this.reflectMat.uniforms.tColor!.value = this.halfColor.texture;
       this.reflectMat.uniforms.uRange!.value = p.reflectionRange;
       this.reflectMat.uniforms.uUp!.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse);
       this.draw(this.reflectMat, this.mirror);

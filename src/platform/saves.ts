@@ -236,10 +236,15 @@ export class SaveManager {
       return { ...failedRead, status: 'incompatible' };
     }
 
-    const picked = exit?.ok && (!primary?.ok || exit.state.savedAt >= primary.state.savedAt)
+    const newestBackup = spare?.ok ? { source: 'backup' as const, save: spare } : null;
+    // On confirmed main corruption/absence (!unreadable), compare backup vs rescue by savedAt so
+    // a stale exit copy never rolls back a newer valid backup. On unreadable main, keep rescue
+    // as the read-only fallback preview while the session remains write-protected.
+    const newestPrimary = primary?.ok ? { source: 'main' as const, save: primary } : unreadable ? null : newestBackup;
+    const picked = exit?.ok && (!newestPrimary || exit.state.savedAt >= newestPrimary.save.state.savedAt)
       ? { source: 'rescue' as const, save: exit }
       : primary?.ok ? { source: 'main' as const, save: primary }
-      : spare?.ok ? { source: 'backup' as const, save: spare } : null;
+      : newestBackup;
     if (unreadable) return { ...failedRead, ...picked };
     if (!picked) {
       if (main !== null || backup !== null || rescue !== null) return { ...failedRead, status: 'corrupted' };
@@ -358,10 +363,12 @@ export class SaveManager {
     if (!this.enabled || this.replacing || this.store.persistent === false) return false;
     if (this.writeProtected && !(authorized && this.canImport)) return false;
     this.replacing = true;
-    next.savedAt = Date.now();
-    const write = this.writing.then(() => this.store.write('main', serializeSave(next)));
-    this.writing = write.catch(() => undefined);
     try {
+      await this.writing;
+      if (!this.enabled || (this.writeProtected && !(authorized && this.canImport))) return false;
+      next.savedAt = Date.now();
+      const write = this.store.write('main', serializeSave(next));
+      this.writing = write.catch(() => undefined);
       await write;
       this.store.clearRescue();
       // Navigation can take several ticks. Only the next page may write the

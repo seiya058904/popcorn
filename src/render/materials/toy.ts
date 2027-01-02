@@ -102,21 +102,24 @@ vec2 alongSurface(vec3 q, float level) {
 #define WATER_SPILL 2.2
 
 // Surface relief painted per pixel. Returns height; tone scales the paint.
-float surfacePattern(float id, vec3 q, float level, inout float tone, inout float finest, inout float fleck) {
+// fq is length(fwidth(q)); octaves that feed only sub-pixel relief skip cleanly when faded to zero.
+float surfacePattern(float id, vec3 q, float level, float fq, inout float tone, inout float finest, inout float fleck) {
   // Choose coordinates first. Inlining the eight corner hashes at every
   // individual paint recipe makes the driver compile dozens of copies.
   vec3 aPos = q, bPos = q;
   float thirdScale = 0.0;
   int layers = 0;
   if (id < 1.5) { aPos *= vec3(2.0, 70.0, 70.0); layers = 1; }
-  else if (id < 2.5) { aPos *= 20.0; bPos *= 46.0; layers = 2; }
+  else if (id < 2.5) {
+    aPos *= 20.0; bPos *= 46.0; layers = fq * 46.0 < 0.42 ? 2 : 0;
+  }
   else if (id < 3.5) { aPos *= vec3(1.6, 0.5, 1.6); bPos *= vec3(50.0, 3.0, 50.0); layers = 2; }
   else if (id < 4.5) { aPos *= 18.0; bPos *= 30.0; layers = 2; }
   else if (id == 6.0) { aPos *= 54.0; layers = 1; }
-  else if (id == 7.0) { aPos *= 2.4; bPos *= 9.0; thirdScale = 34.0; layers = 3; }
+  else if (id == 7.0) { aPos *= 2.4; bPos *= 9.0; thirdScale = 34.0; layers = fq * 34.0 < 0.42 ? 3 : 2; }
   else if (id == 11.0) { aPos *= 13.0; bPos *= 2.5; thirdScale = 6.0; layers = 3; }
   else if (id == 12.0) { aPos *= 44.0; bPos *= 5.0; thirdScale = 9.0; layers = 3; }
-  else if (id == 13.0) { aPos *= vec3(56.0, 9.0, 56.0); bPos *= 3.0; thirdScale = 56.0; layers = 3; }
+  else if (id == 13.0) { aPos *= vec3(56.0, 9.0, 56.0); bPos *= 3.0; thirdScale = 56.0; layers = fq * 56.0 < 0.42 ? 3 : 2; }
   else if (id == 14.0) { aPos *= 35.0; bPos = q * 60.0 + 7.0; thirdScale = 3.0; layers = 3; }
   float n0 = layers > 0 ? noise3d(aPos) : 0.0;
   float n1 = layers > 1 ? noise3d(bPos) : 0.0;
@@ -201,7 +204,7 @@ float surfacePattern(float id, vec3 q, float level, inout float tone, inout floa
     finest = 30.0;
     fleck = smoothstep(0.78, 0.9, n0) * 0.24 + smoothstep(0.74, 0.88, n1) * 0.14;
     tone = 0.96 + n2 * 0.08;
-    h = noise3d(q * 30.0) * 0.2;
+    h = fq * 30.0 < 0.42 ? noise3d(q * 30.0) * 0.2 : 0.0;
   } else { // water, laid flat around the model's origin: rings, a slow swell and light dancing through it
     vec2 p = q.xz;
     float r = length(p);
@@ -265,13 +268,14 @@ void main() {
   float code = vMat.z;
   if (code > 0.5) {
     float id = floor(code);
-    float scale = pow(2.0, fract(code) * 6.0 - 3.0);
+    float scale = exp2(fract(code) * 6.0 - 3.0);
     vec3 q = vLocal * scale;
+    float fq = length(fwidth(q));
     float tone = 1.0, finest = 40.0, fleck = 0.0;
-    float h = surfacePattern(id, q, step(0.7, abs(N.y)), tone, finest, fleck);
+    float h = surfacePattern(id, q, step(0.7, abs(N.y)), fq, tone, finest, fleck);
     // Relief finer than a pixel would only shimmer, so it fades out with distance. It is gone well
     // before half a cycle per pixel, or glossy paint in strong sun glitters with it.
-    float visible = 1.0 - smoothstep(0.1, 0.42, length(fwidth(q)) * finest);
+    float visible = 1.0 - smoothstep(0.1, 0.42, fq * finest);
     albedo *= mix(1.0, tone, max(visible, 0.45));
     albedo = mix(albedo, vec3(0.86, 0.9, 0.95), sat(fleck) * visible);
     float relief = id < 1.5 ? 0.0012
@@ -300,9 +304,10 @@ void main() {
   float shadow = emissive >= 0.99 ? 1.0 : sunShadow(vWorld, N);
   vec3 col = surfaceLight(albedo, N, V, vWorld, gloss, ao, shadow, metal, coat);
   float ndv = sat(dot(N, V));
+  float omv = 1.0 - ndv;
   if (velvet > 0.0) {
     // Pile catches light at grazing angles and swallows it face on.
-    float graze = pow(1.0 - ndv, 2.2);
+    float graze = pow(omv, 2.2);
     vec3 fiber = mix(albedo, vec3(1.0), 0.3);
     vec3 around = ambientLight(N) + uSunColor * sat(dot(N, uSunDir) * 0.5 + 0.5) * mix(0.35, 1.0, shadow) * 0.6;
     col = col * mix(1.0, 0.72, velvet * (1.0 - graze)) + fiber * around * graze * velvet * 0.85;
@@ -314,16 +319,18 @@ void main() {
     col += albedo * uSunColor * vec3(1.0, 0.62, 0.5) * edgeGlow * soft * 0.22 * mix(0.5, 1.0, shadow);
   }
   // A thin highlight along every bevel, which is what makes small parts look machined.
-  vec3 R = reflect(-V, N);
-  if (edge > 0.002) col += (envRadiance(R, 0.3) + uSunColor * 0.35) * edge * mix(0.03, 0.2, max(gloss, metal)) * mix(0.4, 1.0, ao);
+  if (edge > 0.002) {
+    vec3 R = reflect(-V, N);
+    col += (envRadiance(R, 0.3) + uSunColor * 0.35) * edge * mix(0.03, 0.2, max(gloss, metal)) * mix(0.4, 1.0, ao);
+  }
   col = mix(col, albedo * (1.0 + emissive * 1.6), sat(emissive));
   // A lit tube is white-hot along its middle; its color lives in the glow around it.
   if (neon > 0.5) col += mix(albedo, vec3(1.0), 0.75) * pow(ndv, 2.5) * sat(emissive) * 1.4;
   #ifdef USE_PART_RIG
     // The machine under the pointer: a warm rim of light, and the whole of it a touch brighter.
-    if (vHover > 0.001) col = col * (1.0 + 0.06 * vHover) + vec3(1.0, 0.7, 0.36) * pow(1.0 - ndv, 2.4) * vHover * 0.6;
+    if (vHover > 0.001) col = col * (1.0 + 0.06 * vHover) + vec3(1.0, 0.7, 0.36) * pow(omv, 2.4) * vHover * 0.6;
   #endif
-  float mirror = coat * smoothstep(0.75, 0.97, N.y) * (0.22 + 0.78 * pow(1.0 - ndv, 3.0));
+  float mirror = coat > 0.0 ? coat * smoothstep(0.75, 0.97, N.y) * (0.22 + 0.78 * omv * omv * omv) : 0.0;
   // Alpha carries how much screen-space reflection this pixel wants.
   gl_FragColor = vec4(applyFog(col, dist), 1.0 - mirror);
 }

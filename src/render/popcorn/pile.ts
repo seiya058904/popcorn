@@ -65,6 +65,7 @@ export class Pile {
   private readonly minX: number;
   private readonly minZ: number;
   private readonly texels: Float32Array;
+  private readonly halfTexels: Uint16Array;
   private readonly floors: Float32Array;
   private readonly wobble: Float32Array;
   private readonly radii: Float64Array;
@@ -104,6 +105,7 @@ export class Pile {
     this.minZ = shape.centerZ - shape.size / 2;
     const cells = res * res;
     this.texels = new Float32Array(cells * 4);
+    this.halfTexels = new Uint16Array(cells * 4);
     this.floors = new Float32Array(cells);
     this.wobble = new Float32Array(cells);
     this.radii = new Float64Array(cells);
@@ -120,8 +122,7 @@ export class Pile {
 
     const k = shape.k;
 
-    this.texture = new THREE.DataTexture(this.texels, res, res, THREE.RGBAFormat, THREE.FloatType);
-    this.texture.internalFormat = 'RGBA16F';
+    this.texture = new THREE.DataTexture(this.halfTexels, res, res, THREE.RGBAFormat, THREE.HalfFloatType);
     this.texture.minFilter = THREE.LinearFilter;
     this.texture.magFilter = THREE.LinearFilter;
     this.texture.wrapS = THREE.ClampToEdgeWrapping;
@@ -174,7 +175,9 @@ export class Pile {
         const z = this.minZ + j * this.cell;
         const c = i + j * res;
         this.floors[c] = shape.floor(x, z);
-        this.texels[c * 4 + 2] = this.floors[c]!;
+        const floor = this.floors[c]!;
+        this.texels[c * 4 + 2] = floor;
+        this.halfTexels[c * 4 + 2] = THREE.DataUtils.toHalfFloat(floor);
         this.clear[c] = shape.clearance(x, z);
         this.radii[c] = Math.hypot(x - shape.centerX, z - shape.centerZ);
         const angle = Math.atan2(z - shape.centerZ, x - shape.centerX);
@@ -258,7 +261,7 @@ export class Pile {
     // Depth-only pre-pass eliminates multi-layer flake self-overdraw on high/ultra tiers.
     const zMesh = new THREE.Mesh(geometry, this.surfaceZMaterial);
     zMesh.frustumCulled = false;
-    stage.addZProxy?.(zMesh);
+    stage.addZProxy?.(zMesh, this.surfaceMaterial);
     this.surface.add(zMesh);
 
     const bounds = new Uint16Array(total * 4);
@@ -533,7 +536,11 @@ export class Pile {
           texels[o] = floor;
           texels[o + 1] = 0;
           const above = Math.min(1, Math.max(0, (floor - wall - wallGap) / wallFade));
-          texels[o + 3] = Math.max(clear[c]!, above);
+          const alpha = Math.max(clear[c]!, above);
+          texels[o + 3] = alpha;
+          this.halfTexels[o] = THREE.DataUtils.toHalfFloat(floor);
+          this.halfTexels[o + 1] = 0;
+          this.halfTexels[o + 3] = THREE.DataUtils.toHalfFloat(alpha);
         }
       }
     }
@@ -556,7 +563,8 @@ export class Pile {
 
   /** Only covered cells can show a ripple. Waves can travel through uncovered cells too. */
   private writeRipples(): void {
-    const { texels, fills, floors, bump, velocity, clear, changed, res } = this;
+    const { texels, halfTexels, fills, floors, bump, velocity, clear, changed, res } = this;
+    const toHalf = THREE.DataUtils.toHalfFloat;
     const k = this.shape.k;
     const wall = this.shape.wallHeight;
     const wallGap = 0.04 * k;
@@ -569,10 +577,15 @@ export class Pile {
         if (fills[c]! <= floors[c]!) continue;
         const o = c * 4;
         const height = fills[c]! + bump[c]!;
-        texels[o] = height;
-        texels[o + 1] = Math.min(0.5, (Math.abs(velocity[c]!) / k) * 0.5);
+        const vel = Math.min(0.5, (Math.abs(velocity[c]!) / k) * 0.5);
         const above = Math.min(1, Math.max(0, (height - wall - wallGap) / wallFade));
-        texels[o + 3] = Math.max(clear[c]!, above);
+        const alpha = Math.max(clear[c]!, above);
+        texels[o] = height;
+        texels[o + 1] = vel;
+        texels[o + 3] = alpha;
+        halfTexels[o] = toHalf(height);
+        halfTexels[o + 1] = toHalf(vel);
+        halfTexels[o + 3] = toHalf(alpha);
       }
       changed[row] = changed[row + 1] = 0;
     }

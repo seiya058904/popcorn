@@ -177,6 +177,32 @@ interface Transition {
 
 const logLerp = (a: number, b: number, t: number): number => Math.exp(lerp(Math.log(a), Math.log(b), t));
 
+/** Estimates newly-uploaded GPU buffer bytes for a leaf object, counting shared geometries once. */
+function collectUploadLeaves(root: THREE.Object3D): Array<{ node: THREE.Object3D; bytes: number }> {
+  root.updateMatrixWorld(true);
+  const seen = new Set<THREE.BufferGeometry>();
+  const leaves: Array<{ node: THREE.Object3D; bytes: number }> = [];
+  root.traverse((node) => {
+    const renderable = node as THREE.Mesh;
+    if (!renderable.isMesh && !(node as THREE.Points).isPoints && !(node as THREE.Line).isLine) return;
+    let bytes = 0;
+    const geometry = renderable.geometry;
+    if (geometry && !seen.has(geometry)) {
+      seen.add(geometry);
+      if (geometry.index) bytes += geometry.index.array.byteLength;
+      for (const attr of Object.values(geometry.attributes)) {
+        if ('array' in attr && attr.array) bytes += (attr.array as ArrayBufferView).byteLength;
+      }
+    }
+    if (node instanceof THREE.InstancedMesh) {
+      bytes += node.instanceMatrix.array.byteLength;
+      if (node.instanceColor) bytes += node.instanceColor.array.byteLength;
+    }
+    leaves.push({ node, bytes });
+  });
+  return leaves;
+}
+
 export class World {
   readonly root = new THREE.Group();
   /** Retiring a scene or running out of visible pieces must never strand income. */
@@ -204,7 +230,7 @@ export class World {
     runtime: SceneRuntime;
     steps: Generator<void, void, void>;
     phase: 'build' | 'compile' | 'upload' | 'probe';
-    pending: THREE.Object3D[];
+    pending: Array<{ node: THREE.Object3D; bytes: number }>;
     /** The reflection capture, once everything is on the GPU. */
     probe: Generator<void, void, void> | null;
     longestStepMs: number;
@@ -474,19 +500,30 @@ export class World {
       } else if (job.phase === 'compile') {
         // The driver compiles in parallel; drawing before it is done would block.
         if (!this.stage.programsReady()) return;
-        job.pending = [...job.runtime.root.children];
+        job.pending = collectUploadLeaves(job.runtime.root);
         job.phase = 'upload';
       } else if (job.phase === 'upload') {
-        const piece = job.pending.shift();
-        if (piece) this.stage.preload(piece);
+        // Upload individual leaf renderables under both time and byte budgets so a 25-60 MiB
+        // static set never dumps all vertex/index buffers into a single frame.
+        const maxBytes = uploadLimit > 1 ? 6 * 1024 * 1024 : 3 * 1024 * 1024;
+        let uploadedBytes = 0;
+        let uploadedCount = 0;
+        while (job.pending.length > 0) {
+          const next = job.pending[0]!;
+          if (uploadedCount > 0 && (uploadedBytes + next.bytes > maxBytes || performance.now() - start >= budgetMs)) {
+            break;
+          }
+          job.pending.shift();
+          this.stage.preload(next.node);
+          uploadedBytes += next.bytes;
+          uploadedCount += 1;
+        }
         if (job.pending.length === 0) {
+          job.runtime.root.userData.__preloaded = true;
           job.probe = job.runtime.captureProbe(false);
           job.phase = 'probe';
         }
-        // Normally one per frame. While the source is straining, use the remaining time
-        // to upload a few pieces so the cut is less likely to upload the whole scene at once.
-        uploadLimit -= 1;
-        if (uploadLimit === 0 || job.phase === 'probe') return;
+        return;
       } else {
         // One face of the reflection capture per frame: each is a full draw of the set.
         if (this.bootProbe) return; // The cube camera and its scratch target are shared.
@@ -507,7 +544,7 @@ export class World {
       releaseSharedShapes();
     }
     if (job.phase === 'upload') {
-      for (const piece of job.pending) this.stage.preload(piece);
+      for (const piece of job.pending) this.stage.preload(piece.node);
       job.runtime.root.userData.__preloaded = true;
     } else if (job.phase !== 'probe') {
       this.stage.preload(job.runtime.root);

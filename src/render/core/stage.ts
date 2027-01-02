@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { setKitDetail } from '../geometry/kit.ts';
-import { glassUniforms, toyMaterials } from '../materials/toy.ts';
+import { createPileMaterials, createPileUniforms, pieceMaterials } from '../materials/popcorn.ts';
+import { glassUniforms, rigToyMaterials, toyMaterials, type ToyMaterials } from '../materials/toy.ts';
 import { GLASS_LAYER, globals } from './globals.ts';
 import { prepareProbe } from './probe.ts';
 import { PostPipeline } from './pipeline.ts';
@@ -55,10 +56,16 @@ export class Stage {
   /** Same pixel format as the scene target, so warmed-up shaders are the ones really used. */
   private readonly preloadTarget = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
   private readonly glass: GlassPiece[] = [];
+  private readonly glassNodes = new Set<THREE.Object3D>();
   /** Lightweight depth-only proxies drawn before heavy opaque passes on high/ultra tiers. */
-  private readonly zProxies: Array<{ mesh: THREE.Mesh; distant?: boolean }> = [];
+  private readonly zProxies: Array<{ mesh: THREE.Mesh; paired?: THREE.Material }> = [];
   /** Back-face ink shells; drawn after opaque bodies when Z-prepass is active so Early-Z culls them. */
   private readonly outlines: THREE.Mesh[] = [];
+  /** Retained dummy materials & textures that pin shared compiled WebGLPrograms across transitions. */
+  private readonly prewarmOwned: Array<{ dispose(): void }> = [];
+  private prewarmRig: ToyMaterials | null = null;
+  private prewarmPile: ReturnType<typeof createPileMaterials> | null = null;
+  private readonly rendererName: string;
   /** A scene generator has no CPU work to do before its bake shaders link. */
   waitingForBake = false;
 
@@ -88,18 +95,102 @@ export class Stage {
     this.post = new PostPipeline(this.renderer, this.quality);
     this.shadow.setSize(this.quality.shadowSize, this.quality.softShadows);
     this.resize();
-    // The enamel, cloth and wood shader is shared by every set and independent
-    // of quality. Submit it before opening IndexedDB, building menus or painting
-    // signs. compile() needs the mesh type, but uploads no vertex buffers.
-    const geometry = new THREE.BufferGeometry();
-    // Match the Kit attributes that participate in Three's program key.
-    for (const name of ['position', 'normal', 'color']) {
-      geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(0), 3));
+    // Read renderer identity before queueing shader compiles so gpuName() never stalls on GPU IPC.
+    const gl = this.renderer.getContext();
+    const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    this.rendererName = debugInfo ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)) : 'unknown';
+    // Submit quality-independent shared shaders right after context creation so parallel
+    // shader compilation overlaps with IndexedDB, fonts, menus and CPU scene construction.
+    this.precompileCore();
+  }
+
+  /** Creates a zero-vertex BufferGeometry with the attribute names participating in program keys. */
+  private dummyGeometry(attrs: ReadonlyArray<readonly [string, number]>, instanced = false): THREE.BufferGeometry {
+    const geometry = instanced ? new THREE.InstancedBufferGeometry() : new THREE.BufferGeometry();
+    for (const [name, size] of attrs) {
+      geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(0), size));
     }
-    const material = toyMaterials().body;
-    this.renderer.setRenderTarget(this.preloadTarget);
-    this.renderer.compile(new THREE.Mesh(geometry, material), this.camera, this.scene);
-    this.renderer.setRenderTarget(null);
+    return geometry;
+  }
+
+  private precompileCore(): void {
+    const { renderer, camera, scene, shadow, preloadTarget } = this;
+    const toy = toyMaterials();
+    const dummyTex = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+    const rig = rigToyMaterials(dummyTex);
+    const pieces = pieceMaterials();
+    const pile = createPileMaterials(createPileUniforms());
+    this.prewarmRig = rig;
+    this.prewarmPile = pile;
+    this.prewarmOwned.push(dummyTex, ...Object.values(rig), ...Object.values(pile));
+
+    const kitGeo = this.dummyGeometry([['position', 3], ['normal', 3], ['color', 3]]);
+    const plain = new THREE.Mesh(kitGeo, toy.body);
+    const rigInst = new THREE.InstancedMesh(kitGeo, rig.body, 1);
+    const pieceGeo = this.dummyGeometry([['position', 3]]);
+    const pieceInst = new THREE.InstancedMesh(pieceGeo, pieces.piece, 1);
+    const surfaceGeo = this.dummyGeometry([['position', 3]], true);
+    const surfaceMesh = new THREE.Mesh(surfaceGeo, pile.surface);
+    const heapGeo = this.dummyGeometry([['position', 3]]);
+    const heapMesh = new THREE.Mesh(heapGeo, pile.heap);
+
+    const compileOn = (mesh: THREE.Mesh, mat: THREE.Material): void => {
+      mesh.material = mat;
+      renderer.compile(mesh, camera, scene);
+    };
+
+    try {
+      renderer.setRenderTarget(preloadTarget);
+      // Pre-submit only the universal heavy shaders used by every scene so ANGLE's
+      // synchronous GLSL->HLSL front-end stays short while DXBC links overlap with boot.
+      compileOn(plain, toy.body);
+      compileOn(plain, toy.outline);
+      compileOn(rigInst, rig.body);
+      compileOn(rigInst, rig.outline);
+      compileOn(pieceInst, pieces.piece);
+      compileOn(surfaceMesh, pile.surface);
+      compileOn(heapMesh, pile.heap);
+      shadow.compileDepth(renderer, plain, toy.depth, scene);
+      shadow.compileDepth(renderer, rigInst, rig.depth, scene);
+      shadow.compileDepth(renderer, pieceInst, pieces.pieceDepth, scene);
+      shadow.compileDepth(renderer, heapMesh, pile.heapDepth, scene);
+    } finally {
+      renderer.setRenderTarget(null);
+      for (const obj of [rigInst, pieceInst]) obj.dispose();
+      for (const geo of [kitGeo, pieceGeo, surfaceGeo, heapGeo]) geo.dispose();
+    }
+  }
+
+  /** Submits quality-dependent shader variants (Z-prepass, refracting glass) after setQuality(). */
+  private precompileTierVariants(): void {
+    const { renderer, camera, scene, preloadTarget, prewarmRig: rig, prewarmPile: pile } = this;
+    if (!rig || !pile) return;
+    const toy = toyMaterials();
+    const kitGeo = this.dummyGeometry([['position', 3], ['normal', 3], ['color', 3]]);
+    const plain = new THREE.Mesh(kitGeo, toy.zPre);
+    const rigInst = new THREE.InstancedMesh(kitGeo, rig.zPre, 1);
+    const surfaceGeo = this.dummyGeometry([['position', 3]], true);
+    const surfaceMesh = new THREE.Mesh(surfaceGeo, pile.surfaceZ);
+    const previous = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(preloadTarget);
+      if (this.useZPrepass) {
+        renderer.compile(plain, camera, scene);
+        renderer.compile(rigInst, camera, scene);
+        renderer.compile(surfaceMesh, camera, scene);
+      }
+      if (this.quality.refraction) {
+        plain.material = toy.glassBody;
+        renderer.compile(plain, camera, scene);
+        plain.material = toy.glassSurface;
+        renderer.compile(plain, camera, scene);
+      }
+    } finally {
+      renderer.setRenderTarget(previous);
+      rigInst.dispose();
+      kitGeo.dispose();
+      surfaceGeo.dispose();
+    }
   }
 
   setQuality(tier: QualityTier): void {
@@ -118,11 +209,13 @@ export class Stage {
     return this.quality.tier === 'high' || this.quality.tier === 'ultra';
   }
 
-  addZProxy(mesh: THREE.Mesh): void {
+  addZProxy(mesh: THREE.Mesh, paired?: THREE.Material): void {
     mesh.renderOrder = -2;
-    mesh.visible = this.useZPrepass;
+    const active = this.useZPrepass;
+    mesh.visible = active;
     mesh.userData.zPre = true;
-    this.zProxies.push({ mesh });
+    if (paired) paired.depthWrite = !active;
+    this.zProxies.push({ mesh, paired });
   }
 
   addOutline(mesh: THREE.Mesh): void {
@@ -137,6 +230,7 @@ export class Stage {
       while (node && node !== root) node = node.parent;
       if (node === root) {
         entry.mesh.visible = false;
+        if (entry.paired) entry.paired.depthWrite = true;
         this.zProxies.splice(i, 1);
       }
     }
@@ -144,7 +238,10 @@ export class Stage {
 
   private syncZPrepass(): void {
     const active = this.useZPrepass;
-    for (const entry of this.zProxies) entry.mesh.visible = active;
+    for (const entry of this.zProxies) {
+      entry.mesh.visible = active;
+      if (entry.paired) entry.paired.depthWrite = !active;
+    }
     for (const outline of this.outlines) outline.renderOrder = active ? 0.5 : 0;
   }
 
@@ -237,6 +334,9 @@ export class Stage {
     piece.body.layers.set(GLASS_LAYER);
     piece.surface.layers.set(GLASS_LAYER);
     this.glass.push(piece);
+    this.glassNodes.add(piece.simple);
+    this.glassNodes.add(piece.body);
+    this.glassNodes.add(piece.surface);
   }
 
   /** Everything under `root` has become scenery in the distance. */
@@ -266,7 +366,13 @@ export class Stage {
       if (node instanceof THREE.InstancedMesh) node.dispose();
     });
     for (let i = this.glass.length - 1; i >= 0; i--) {
-      if (nodes.has(this.glass[i]!.simple)) this.glass.splice(i, 1);
+      const piece = this.glass[i]!;
+      if (nodes.has(piece.simple)) {
+        this.glassNodes.delete(piece.simple);
+        this.glassNodes.delete(piece.body);
+        this.glassNodes.delete(piece.surface);
+        this.glass.splice(i, 1);
+      }
     }
     for (let i = this.zProxies.length - 1; i >= 0; i--) {
       if (nodes.has(this.zProxies[i]!.mesh)) this.zProxies.splice(i, 1);
@@ -335,6 +441,7 @@ export class Stage {
 
   requestEffects(): void {
     this.post.requestCompile(this.preloadTarget);
+    this.precompileTierVariants();
   }
 
   requestProbe(): void {
@@ -349,12 +456,7 @@ export class Stage {
     const culled: THREE.Object3D[] = [];
     const hidden: THREE.Object3D[] = [];
     const zeroInstanced: THREE.InstancedMesh[] = [];
-    const glassNodes = new Set<THREE.Object3D>();
-    for (const piece of this.glass) {
-      glassNodes.add(piece.simple);
-      glassNodes.add(piece.body);
-      glassNodes.add(piece.surface);
-    }
+    const glassNodes = this.glassNodes;
     root.traverse((node) => {
       if (node.frustumCulled) {
         node.frustumCulled = false;
@@ -429,12 +531,12 @@ export class Stage {
   }
 
   gpuName(): string {
-    const gl = this.renderer.getContext();
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : 'unknown';
+    return this.rendererName;
   }
 
   dispose(): void {
+    for (const item of this.prewarmOwned) item.dispose();
+    this.prewarmOwned.length = 0;
     this.renderer.dispose();
   }
 }

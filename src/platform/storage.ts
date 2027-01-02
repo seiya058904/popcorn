@@ -160,12 +160,26 @@ class IndexedDbStore implements KeyValueStore {
 
   async clearSaves(): Promise<void> {
     // An old local copy must not resurface when the database becomes empty.
-    localStorage.setItem(SOURCE_KEY, 'db');
-    // A late abort must roll back both deletes together. Settings stay in this store.
-    await this.run('readwrite', (store) => {
-      store.delete('backup');
-      return store.delete('main');
-    });
+    const previous = localStorage.getItem(SOURCE_KEY);
+    const updateSource = previous !== 'db';
+    if (updateSource) localStorage.setItem(SOURCE_KEY, 'db');
+    try {
+      // A late abort must roll back both deletes together. Settings stay in this store.
+      await this.run('readwrite', (store) => {
+        store.delete('backup');
+        return store.delete('main');
+      });
+    } catch (error) {
+      if (updateSource) {
+        try {
+          if (previous === null) localStorage.removeItem(SOURCE_KEY);
+          else localStorage.setItem(SOURCE_KEY, previous);
+        } catch {
+          // Best-effort rollback if localStorage cannot be restored.
+        }
+      }
+      throw error;
+    }
   }
 }
 
@@ -192,7 +206,7 @@ class LocalStorageStore implements KeyValueStore {
   }
 
   async clearSaves(): Promise<void> {
-    localStorage.setItem(SOURCE_KEY, 'local');
+    if (localStorage.getItem(SOURCE_KEY) !== 'local') localStorage.setItem(SOURCE_KEY, 'local');
     localStorage.removeItem(FALLBACK_PREFIX + 'backup');
     localStorage.removeItem(FALLBACK_PREFIX + 'main');
   }

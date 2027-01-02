@@ -765,4 +765,106 @@ describe('save overwrite protection and fault injection', () => {
     expect(recovered).toMatchObject({ status: 'loaded', source: 'main', writeProtected: false });
     expect(sim.state.owned[0]).toBe(11);
   });
+
+  it('prefers a newer valid backup over a stale rescue when main is corrupted or absent', async () => {
+    const backing = memoryStore();
+    const newerBackup = createState();
+    newerBackup.popcorn = 8888;
+    newerBackup.owned[0] = 20;
+    newerBackup.savedAt = T0 + 60_000;
+    const staleRescue = createState();
+    staleRescue.popcorn = 123;
+    staleRescue.owned[0] = 2;
+    staleRescue.savedAt = T0;
+
+    // 1. Corrupted main + newer backup + stale rescue -> recover backup, never roll back to rescue.
+    await backing.write('main', '{"corrupt');
+    await backing.write('backup', serializeSave(newerBackup));
+    backing.writeRescue(serializeSave(staleRescue));
+    const corruptedCase = session(diskStore(backing));
+    expect(await corruptedCase.saves.load(T0 + 60_000)).toMatchObject({
+      status: 'recovered',
+      source: 'backup',
+      recovered: true,
+      writeProtected: false,
+    });
+    expect(corruptedCase.sim.state.owned[0]).toBe(20);
+
+    // 2. Missing main + newer rescue + older backup -> still prefer the newer rescue.
+    const rescueWinsBacking = memoryStore();
+    const olderBackup = { ...createState(), owned: [5, ...createState().owned.slice(1)], savedAt: T0 };
+    const newerRescue = { ...createState(), owned: [25, ...createState().owned.slice(1)], savedAt: T0 + 60_000 };
+    await rescueWinsBacking.write('backup', serializeSave(olderBackup));
+    rescueWinsBacking.writeRescue(serializeSave(newerRescue));
+    const rescueCase = session(diskStore(rescueWinsBacking));
+    expect(await rescueCase.saves.load(T0 + 60_000)).toMatchObject({
+      status: 'loaded',
+      source: 'rescue',
+      recovered: false,
+      writeProtected: false,
+    });
+    expect(rescueCase.sim.state.owned[0]).toBe(25);
+  });
+
+  it('aborts replaceForReload cleanly if the session is disabled while a prior write is in flight', async () => {
+    const backing = memoryStore();
+    let releaseFirstWrite!: () => void;
+    let markFirstWriteStarted!: () => void;
+    const firstWriteStarted = new Promise<void>((resolve) => {
+      markFirstWriteStarted = resolve;
+    });
+    let mainWrites = 0;
+    const slowStore: KeyValueStore = {
+      ...diskStore(backing),
+      write: (slot, text) => {
+        if (slot === 'main') {
+          mainWrites += 1;
+          if (mainWrites === 1) {
+            markFirstWriteStarted();
+            return new Promise<void>((resolve) => {
+              releaseFirstWrite = () => {
+                void backing.write(slot, text).then(resolve);
+              };
+            });
+          }
+        }
+        return backing.write(slot, text);
+      },
+    };
+    const { sim, saves } = await startedSession(slowStore);
+    sim.state.popcorn = 77;
+    const firstSave = saves.save(T0);
+    await firstWriteStarted;
+    const replacement = serializeSave({ ...createState(), popcorn: 999, savedAt: T0 + 5000 });
+    const importPromise = saves.importText(replacement);
+    // Outgoing page disables the session before the queued autosave finishes.
+    saves.disable();
+    releaseFirstWrite();
+    await firstSave;
+    expect(await importPromise).toBe('storage');
+    expect(mainWrites).toBe(1);
+    expect(parseSave((await backing.read('main'))!)).toMatchObject({ ok: true, state: { popcorn: 77 } });
+  });
+
+  it('recovers and upgrades the legacy v4 fixture cleanly even when main is corrupted and rescue is stale', async () => {
+    const v4Text = readFileSync('tests/fixtures/save-v4.txt', 'utf8');
+    const backing = memoryStore();
+    await backing.write('main', 'truncated');
+    await backing.write('backup', v4Text);
+    const olderRescue = { ...createState(), popcorn: 10, savedAt: 1 };
+    backing.writeRescue(serializeSave(olderRescue));
+    const { sim, saves } = session(diskStore(backing));
+    const outcome = await saves.load(1_795_613_205_958);
+    expect(outcome).toMatchObject({
+      status: 'recovered',
+      source: 'backup',
+      recovered: true,
+      upgraded: true,
+      migrated: false,
+      writeProtected: false,
+    });
+    expect(outcome.converted).not.toBeNull();
+    expect(sim.state.stage).toBe(3);
+    expect(sim.state.owned[0]).toBe(121);
+  });
 });

@@ -745,3 +745,47 @@ test('a browser without WebGL 2 gets a clear message instead of a blank page', a
   await expect(page.locator('#boot .boot-retry')).toBeHidden();
   expect(crashes).toEqual([]);
 });
+
+test('a corrupted main save recovers a newer backup instead of rolling back to an older rescue copy', async ({ page }) => {
+  await open(page);
+  await earnAndBuy(page);
+  await qa(page, ({ game }) => game.saves.disable());
+  const now = Date.now();
+  const newerBackup = serializeSave({ ...createState(), popcorn: 5555, totalEarned: 5555, owned: [9, ...createState().owned.slice(1)], savedAt: now });
+  const staleRescue = serializeSave({ ...createState(), popcorn: 12, totalEarned: 12, owned: [1, ...createState().owned.slice(1)], savedAt: now - 60_000 });
+  await page.evaluate(async ({ backup, rescue }) => {
+    localStorage.setItem('pop-popcorn:rescue', rescue);
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('pop-popcorn', 1);
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const tx = req.result.transaction('saves', 'readwrite');
+        tx.objectStore('saves').put('{"corrupt', 'main');
+        tx.objectStore('saves').put(backup, 'backup');
+        tx.oncomplete = () => { req.result.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+    });
+  }, { backup: newerBackup, rescue: staleRescue });
+  await page.goto('/?play=1');
+  await ready(page);
+  expect(await qa(page, ({ game }) => ({ owned0: game.sim.state.owned[0], writeProtected: game.saves.isWriteProtected }))).toEqual({
+    owned0: 9,
+    writeProtected: false,
+  });
+});
+
+test('wiping an IndexedDB save still succeeds when localStorage is full and source is already db', async ({ page }) => {
+  await open(page);
+  await earnAndBuy(page);
+  expect(await page.evaluate(() => localStorage.getItem('pop-popcorn:source'))).toBe('db');
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    };
+  });
+  expect(await qa(page, ({ game }) => game.saves.wipe())).toBe(true);
+  await page.reload();
+  await ready(page);
+  expect(await qa(page, ({ game }) => game.sim.state.owned[0])).toBe(0);
+});

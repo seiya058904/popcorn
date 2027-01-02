@@ -48,6 +48,8 @@
     0 0 0 0.3rem #ffdf9c,
     0 0 0 0.7rem #58111f,
     var(--e2);
+  /* Own compositor layer so rolling digits and blinking bulbs never repaint the full viewport. */
+  will-change: transform;
 }
 
 .marquee::before,
@@ -62,6 +64,7 @@
     radial-gradient(circle, #fff3c4 0 0.24rem, rgb(255 214 120 / 45%) 0.3rem, transparent 0.5rem) 0 100% / 2.5rem 100% repeat-x;
   background-size: 2.5rem 1.1rem;
   background-position: 0 0, 0 100%;
+  will-change: opacity;
 }
 
 .marquee::after {
@@ -200,6 +203,7 @@
 .frenzy.is-on {
   opacity: 1;
   animation: frenzy-beat 0.42s ease-in-out infinite alternate;
+  will-change: transform, opacity;
 }
 
 @keyframes frenzy-beat {
@@ -215,6 +219,7 @@
 .hopper-call.is-on {
   opacity: 1;
   animation: nudge 0.5s ease-in-out infinite alternate;
+  will-change: transform, opacity;
 }
 
 .hint {
@@ -265,6 +270,7 @@
   margin-left: -31rem;
   padding: var(--s-3) var(--s-5) var(--s-3);
   border-radius: var(--r-l);
+  will-change: transform;
 }
 
 .stagebar-label {
@@ -365,6 +371,9 @@
     var(--e2);
   pointer-events: auto;
   overflow: hidden;
+  /* Own layer & style/layout boundary so 10 Hz ticket refreshes never invalidate the full HUD. */
+  contain: layout style;
+  will-change: transform;
 }
 
 .shop-head {
@@ -757,6 +766,7 @@
   height: 0.4rem;
   border-radius: var(--r-pill);
   background: var(--paper-line);
+  overflow: hidden;
 }
 
 /* Nothing to wait for: affordable and locked tickets show no progress line. */
@@ -768,11 +778,11 @@
 .ticket-progress i {
   display: block;
   height: 100%;
-  /* The fill owns its round ends. Its width never exceeds the track, so it
-     needs neither a second rounded clip nor a squashed border radius. */
-  width: 0;
-  border-radius: inherit;
+  width: 100%;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
   background: linear-gradient(90deg, var(--butter-deep), var(--accent));
+  will-change: transform;
 }
 
 /* The icon sits in a little well, like a picture on the ticket. */
@@ -1261,6 +1271,7 @@
   color: #fff6dc;
   text-shadow: 0 0.22rem 0 #8a3322, 0 0 0.9rem rgb(255 170 70 / 80%);
   opacity: 0;
+  contain: layout style;
   will-change: transform, opacity;
 }
 
@@ -1278,6 +1289,7 @@
   flex-direction: column;
   gap: var(--s-2);
   width: 38rem;
+  will-change: transform;
 }
 
 /*

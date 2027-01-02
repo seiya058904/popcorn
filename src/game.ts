@@ -521,7 +521,10 @@ export class Game {
   async retryLoadSave(choice?: SaveConflict): Promise<RetryOutcome> {
     const store = this.store.primaryUnavailable ? await openStore() : this.store;
     const outcome = await this.saves.retryLoad(Date.now(), store, choice);
-    if (outcome.writeProtected && outcome.status !== 'corrupted') return outcome;
+    if (outcome.writeProtected && outcome.status !== 'corrupted') {
+      if (outcome.status !== 'conflict') this.currentOutcome = outcome;
+      return outcome;
+    }
     if (store !== this.store) {
       this.store = store;
       this.wireSaveStatus();
@@ -668,6 +671,7 @@ export class Game {
     this.world.attract = true;
     this.world.snapInset(this.titleInset);
     const waiting = this.menus.showTitle(this.uiRoot, this.hasProgress());
+    if (!this.capture) this.audio.prefetch();
     if (outcome.writeProtected && this.saves.isWriteProtected) {
       this.showSaveProtectionDialog(outcome);
     }

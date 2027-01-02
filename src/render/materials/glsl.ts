@@ -109,8 +109,8 @@ const vec2 PCF_DISK[11] = vec2[11](
 
 float sunShadow(vec3 worldPos, vec3 N) {
   float slope = 1.0 - sat(dot(N, uSunDir));
-  vec4 c = uShadowMatrix * vec4(worldPos + N * uShadowOffset * (2.3 + 5.5 * slope), 1.0);
-  vec3 p = c.xyz / c.w;
+  // Orthographic shadow matrix has w = 1, skipping per-pixel perspective division.
+  vec3 p = (uShadowMatrix * vec4(worldPos + N * uShadowOffset * (2.3 + 5.5 * slope), 1.0)).xyz;
   if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) return 1.0;
   float z = p.z - 0.0006;
   // Interleaved Gradient Noise per-pixel rotation trades stair-steps and hatching for fine grain.
@@ -272,7 +272,7 @@ vec3 lampDiffuse(vec3 P, vec3 N) {
   for (int i = 0; i < uLampCount; i++) {
     vec3 L = uLampPos[i].xyz - P;
     float d2 = dot(L, L);
-    float fall = sat(1.0 - d2 * uLampPos[i].w);
+    float fall = 1.0 - d2 * uLampPos[i].w;
     if (fall <= 0.0) continue;
     sum += uLampColor[i] * (fall * fall) * sat(dot(N, L * inversesqrt(d2 + 1e-4)) * 0.7 + 0.3);
   }
@@ -282,15 +282,20 @@ vec3 lampDiffuse(vec3 P, vec3 N) {
 vec3 lampSheen(vec3 P, vec3 N, vec3 V, float rough) {
   vec3 sum = vec3(0.0);
   float a = max(rough * rough, 0.012);
+  float a2 = a * a;
+  float a2m1 = a2 - 1.0;
+  float ndv = dot(N, V);
   for (int i = 0; i < uLampCount; i++) {
     vec3 L = uLampPos[i].xyz - P;
     float d2 = dot(L, L);
-    float fall = sat(1.0 - d2 * uLampPos[i].w);
+    float fall = 1.0 - d2 * uLampPos[i].w;
     if (fall <= 0.0) continue;
     L *= inversesqrt(d2 + 1e-4);
     float ndl = dot(N, L);
     if (ndl <= 0.0) continue;
-    sum += uLampColor[i] * (fall * fall) * ndl * min(ggx(sat(dot(N, normalize(L + V))), a) * 0.25, 6.0);
+    float ndh = sat((ndl + ndv) * inversesqrt(max(2.0 + 2.0 * dot(L, V), 1e-5)));
+    float d = ndh * ndh * a2m1 + 1.0;
+    sum += uLampColor[i] * (fall * fall) * ndl * min((a2 / (PI * d * d + 1e-5)) * 0.25, 6.0);
   }
   return sum;
 }
@@ -300,16 +305,23 @@ void lampLight(vec3 P, vec3 N, vec3 V, float rough, out vec3 diffuse, out vec3 s
   diffuse = vec3(0.0);
   sheen = vec3(0.0);
   float a = max(rough * rough, 0.012);
+  float a2 = a * a;
+  float a2m1 = a2 - 1.0;
+  float ndv = dot(N, V);
   for (int i = 0; i < uLampCount; i++) {
     vec3 L = uLampPos[i].xyz - P;
     float d2 = dot(L, L);
-    float fall = sat(1.0 - d2 * uLampPos[i].w);
+    float fall = 1.0 - d2 * uLampPos[i].w;
     if (fall <= 0.0) continue;
     L *= inversesqrt(d2 + 1e-4);
     float ndl = dot(N, L);
     vec3 light = uLampColor[i] * (fall * fall);
     diffuse += light * sat(ndl * 0.7 + 0.3);
-    if (ndl > 0.0) sheen += light * ndl * min(ggx(sat(dot(N, normalize(L + V))), a) * 0.25, 6.0);
+    if (ndl > 0.0) {
+      float ndh = sat((ndl + ndv) * inversesqrt(max(2.0 + 2.0 * dot(L, V), 1e-5)));
+      float d = ndh * ndh * a2m1 + 1.0;
+      sheen += light * ndl * min((a2 / (PI * d * d + 1e-5)) * 0.25, 6.0);
+    }
   }
 }
 `;
@@ -333,7 +345,8 @@ vec3 surfaceLight(vec3 albedo, vec3 N, vec3 V, vec3 P, float gloss, float ao, fl
 
   float nVar = normalVariance(N);
   float baseRough = mix(0.6, 0.07, gloss);
-  float rough = sqrt(sat(baseRough * baseRough + nVar));
+  float rough2 = sat(baseRough * baseRough + nVar);
+  float rough = sqrt(rough2);
   vec3 lampSpill, lampGloss;
   lampLight(P, N, V, rough, lampSpill, lampGloss);
   vec3 hemi = ambientLight(N);
@@ -341,28 +354,31 @@ vec3 surfaceLight(vec3 albedo, vec3 N, vec3 V, vec3 P, float gloss, float ao, fl
   col *= mix(0.55, 1.0, ao);
 
   float ndv = sat(dot(N, V));
-  float fresnel = pow(1.0 - ndv, 5.0);
+  float omv = 1.0 - ndv;
+  float omv2 = omv * omv;
+  float fresnel = omv2 * omv2 * omv;
   vec3 F0 = mix(vec3(0.03 + 0.1 * gloss), albedo, metal);
   vec3 F = F0 + (vec3(1.0) - F0) * fresnel * mix(0.35, 1.0, gloss);
   vec3 R = reflect(-V, N);
   float occlusion = mix(0.35, 1.0, ao);
-  float boxes = studioSoft(R, mix(0.05, 0.42, rough)) * mix(0.3, 1.0, shadow);
+  float shadowVis = mix(0.3, 1.0, shadow);
+  float boxes = studioSoft(R, mix(0.05, 0.42, rough)) * shadowVis;
   // Rough surfaces gather their reflection from nearer the normal, as three's PMREM sampling does.
-  vec3 Rr = normalize(mix(R, N, rough * rough * rough * rough));
+  vec3 Rr = normalize(mix(R, N, rough2 * rough2));
   col += (envRadiance(Rr, rough) * mix(0.55, 1.0, gloss) + sun * boxes * 1.25) * F * occlusion;
   // Bare metal never falls to pure black: a room always has something for it to reflect.
   col += albedo * metal * (hemi * 0.9 + sun * 0.09) * occlusion;
   if (coat > 0.0) {
     float coatF = 0.04 + 0.96 * fresnel;
-    col += (envRadiance(R, sqrt(sat(0.0025 + nVar))) + sun * studioSoft(R, 0.05) * mix(0.3, 1.0, shadow)) * coatF * coat * occlusion;
+    col += (envRadiance(R, sqrt(sat(0.0025 + nVar))) + sun * studioSoft(R, 0.05) * shadowVis) * coatF * coat * occlusion;
   }
 
   vec3 H = normalize(uSunDir + V);
-  float a = max(rough * rough, 0.012);
+  float a = max(rough2, 0.012);
   col += sun * F * min(ggx(sat(dot(N, H)), a) * 0.25, 7.0) * sat(ndl) * shadow;
   col += lampGloss * F * 2.0;
 
-  float rim = pow(1.0 - ndv, 3.0) * sat(dot(N, uRimDir) * 0.8 + 0.35);
+  float rim = omv2 * omv * sat(dot(N, uRimDir) * 0.8 + 0.35);
   col += uRimColor * rim * mix(0.45, 1.0, ao) * 0.75;
   return col;
 }

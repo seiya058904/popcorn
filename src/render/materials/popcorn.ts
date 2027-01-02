@@ -189,11 +189,15 @@ vec3 popcornShadeFull(vec3 N, vec3 V, vec3 P, float crease, float core, float po
   base *= mix(vec3(0.52, 0.32, 0.21), vec3(1.0), ao);
 
   // Light comes through thin puffs, and through the wings most of all when the sun is behind them.
-  float back = pow(sat(dot(V, -uSunDir)), 3.0);
-  float through = pow(sat(dot(V, -uSunDir + N * 0.45) * 0.5 + 0.5), 3.0);
+  float backBase = sat(dot(V, -uSunDir));
+  float back = backBase * backBase * backBase;
+  float throughBase = sat(dot(V, -uSunDir + N * 0.45) * 0.5 + 0.5);
+  float through = throughBase * throughBase * throughBase;
   base += mix(shade, cream, 0.42) * (through * 0.26 + thin * (0.13 + back * 0.91)) * (1.0 - core) * mix(0.42, 1.0, shadow) * (0.45 + 0.55 * ao);
 
   float ndv = sat(dot(N, V));
+  float omv = 1.0 - ndv;
+  float omv2 = omv * omv;
   vec3 H = normalize(uSunDir + V);
   // Caramel, chocolate and gold are glazed: a tight, wet highlight instead of a starchy sheen.
   float glaze = smoothstep(0.8, 0.95, sheenAmount);
@@ -201,14 +205,14 @@ vec3 popcornShadeFull(vec3 N, vec3 V, vec3 P, float crease, float core, float po
   base = mix(base, base * shade * 1.2, glaze * 0.45);
   float sheen = pow(sat(dot(N, H)), mix(22.0, 60.0, glaze));
   base += cream * smoothstep(0.18, 0.85, sheen) * mix(sheenAmount, 1.62, glaze) * shadow * (1.0 - crevice) * ao;
-  float rim = pow(1.0 - ndv, 3.0) * sat(dot(N, uRimDir) * 0.8 + 0.4);
+  float rim = omv2 * omv * sat(dot(N, uRimDir) * 0.8 + 0.4);
   base += uRimColor * rim * 0.6 * ao;
   base *= (uSunColor * 0.5 + 0.38) * mix(0.66, 1.0, pool);
   base += cream * lampDiffuse(P, N) * 0.42 * ao;
   if (glaze > 0.0) {
     // The coat reflects the room and the studio lights over whatever color is underneath.
     vec3 R = reflect(-V, N);
-    float coatF = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+    float coatF = 0.04 + 0.96 * omv2 * omv2 * omv;
     base += (envRadiance(R, 0.12) + uSunColor * studioSoft(R, 0.06)) * coatF * glaze * 1.3 * mix(0.45, 1.0, shadow) * mix(0.3, 1.0, ao);
   }
   if (uFrenzy > 0.0) {
@@ -427,7 +431,10 @@ void main() {
   float reveal = smoothstep(0.0, 0.1 * uPieceK, depth);
   float jiggle = h.g;
   float scale = iPlace.w * reveal * h.a * (1.0 + jiggle * 0.5) * (1.0 - smoothstep(2.0, 2.6, cliff));
-  vec4 q = normalize(iQuat + vec4(jiggle * sin(iPlace.x * 31.0 + uTime * 26.0) * 0.7, 0.0, jiggle * cos(iPlace.y * 29.0 + uTime * 23.0) * 0.7, 0.0));
+  // Resting flakes (jiggle == 0) already carry unit-length iQuat; skip sin/cos/normalize on millions of vertices.
+  vec4 q = jiggle > 0.0001
+    ? normalize(iQuat + vec4(jiggle * sin(iPlace.x * 31.0 + uTime * 26.0) * 0.7, 0.0, jiggle * cos(iPlace.y * 29.0 + uTime * 23.0) * 0.7, 0.0))
+    : iQuat;
   int shape = int(iShape + 0.5);
   vec3 p = rotateQ(q, flakeRow(shape, 0) * scale);
   vec3 wp = vec3(iPlace.x, h.r + iPlace.z + jiggle * 0.05 * uPieceK, iPlace.y) + p;
@@ -462,7 +469,9 @@ void main() {
   float reveal = smoothstep(0.0, 0.1 * uPieceK, depth);
   float jiggle = h.g;
   float scale = iPlace.w * reveal * h.a * (1.0 + jiggle * 0.5) * (1.0 - smoothstep(2.0, 2.6, cliff));
-  vec4 q = normalize(iQuat + vec4(jiggle * sin(iPlace.x * 31.0 + uTime * 26.0) * 0.7, 0.0, jiggle * cos(iPlace.y * 29.0 + uTime * 23.0) * 0.7, 0.0));
+  vec4 q = jiggle > 0.0001
+    ? normalize(iQuat + vec4(jiggle * sin(iPlace.x * 31.0 + uTime * 26.0) * 0.7, 0.0, jiggle * cos(iPlace.y * 29.0 + uTime * 23.0) * 0.7, 0.0))
+    : iQuat;
   int shape = int(iShape + 0.5);
   vec3 p = rotateQ(q, flakeRow(shape, 0) * scale);
   vec3 wp = vec3(iPlace.x, h.r + iPlace.z + jiggle * 0.05 * uPieceK, iPlace.y) + p;

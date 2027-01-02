@@ -82,39 +82,130 @@ export interface MusicStems {
   lead: Float32Array;
 }
 
-/** Adds into a looping buffer, so tails wrap around to the start of the track. */
-function addVoice(buffer: Float32Array, startSeconds: number, seconds: number, voice: (t: number) => number): void {
+const INV_SR = 1 / SAMPLE_RATE;
+const TAU_INV_SR = (2 * Math.PI) * INV_SR;
+
+/** Adds a bass note directly using phasor recurrence and multiplicative decay (0 sin/exp per sample). */
+function addBass(buffer: Float32Array, startSeconds: number, seconds: number, frequency: number, level: number): void {
   const start = Math.floor(startSeconds * SAMPLE_RATE);
   const count = Math.floor(seconds * SAMPLE_RATE);
   const length = buffer.length;
-  for (let i = 0; i < count; i += 1) buffer[(start + i) % length]! += voice(i / SAMPLE_RATE);
+  const dw = TAU_INV_SR * frequency;
+  const dCos = Math.cos(dw);
+  const dSin = Math.sin(dw);
+  const attackSamples = 0.006 * SAMPLE_RATE;
+  const invAttack = 1 / attackSamples;
+  const ePluckStep = Math.exp(-INV_SR / 0.42);
+  const eThumpStep = Math.exp(-INV_SR / 0.028);
+  const eH2Step = Math.exp(-INV_SR / 0.16);
+  const eH3Step = Math.exp(-INV_SR / 0.08);
+  let c = 1;
+  let s = 0;
+  let ePluck = level;
+  let eThump = 0.5;
+  let eH2 = 0.42;
+  let eH3 = 0.16;
+  let idx = start % length;
+  for (let i = 0; i < count; i += 1) {
+    const s2 = 2 * s * c;
+    const s3 = s * (3 - 4 * s * s);
+    const attack = i < attackSamples ? i * invAttack : 1;
+    buffer[idx]! += (s + eH2 * s2 + eH3 * s3) * ePluck * attack * (1 + eThump);
+    const nc = c * dCos - s * dSin;
+    s = s * dCos + c * dSin;
+    c = nc;
+    ePluck *= ePluckStep;
+    eThump *= eThumpStep;
+    eH2 *= eH2Step;
+    eH3 *= eH3Step;
+    if (++idx === length) idx = 0;
+  }
 }
 
-function bassNote(frequency: number, level: number): (t: number) => number {
-  return (t) => {
-    const w = 2 * Math.PI * frequency * t;
-    const pluck = Math.min(1, t / 0.006) * Math.exp(-t / 0.42);
-    const thump = Math.exp(-t / 0.028) * 0.5;
-    return (Math.sin(w) + 0.42 * Math.sin(2 * w) * Math.exp(-t / 0.16) + 0.16 * Math.sin(3 * w) * Math.exp(-t / 0.08)) * pluck * level * (1 + thump);
-  };
+/** Tine electric piano: exact FM formula using phasor recurrence for modulators and multiplicative decay. */
+function addKeys(buffer: Float32Array, startSeconds: number, seconds: number, frequency: number, level: number): void {
+  const start = Math.floor(startSeconds * SAMPLE_RATE);
+  const count = Math.floor(seconds * SAMPLE_RATE);
+  const length = buffer.length;
+  const dw = TAU_INV_SR * frequency;
+  const dCos = Math.cos(dw);
+  const dSin = Math.sin(dw);
+  const dw7 = dw * 7;
+  const dCos7 = Math.cos(dw7);
+  const dSin7 = Math.sin(dw7);
+  const attackSamples = 0.004 * SAMPLE_RATE;
+  const invAttack = 1 / attackSamples;
+  const eMod1Step = Math.exp(-INV_SR / 0.09);
+  const eMod2Step = Math.exp(-INV_SR / 0.5);
+  const eAmpStep = Math.exp(-INV_SR / 0.62);
+  let c = 1;
+  let s = 0;
+  let c7 = 1;
+  let s7 = 0;
+  let eMod1 = 1.1;
+  let eMod2 = 0.5;
+  let eAmp = level;
+  let idx = start % length;
+  for (let i = 0; i < count; i += 1) {
+    const mod = s7 * eMod1 + s * eMod2;
+    const attack = i < attackSamples ? i * invAttack : 1;
+    // sin(w + mod) = sin(w)*cos(mod) + cos(w)*sin(mod)
+    buffer[idx]! += (s * Math.cos(mod) + c * Math.sin(mod)) * attack * eAmp;
+    const nc = c * dCos - s * dSin;
+    s = s * dCos + c * dSin;
+    c = nc;
+    const nc7 = c7 * dCos7 - s7 * dSin7;
+    s7 = s7 * dCos7 + c7 * dSin7;
+    c7 = nc7;
+    eMod1 *= eMod1Step;
+    eMod2 *= eMod2Step;
+    eAmp *= eAmpStep;
+    if (++idx === length) idx = 0;
+  }
 }
 
-function keysNote(frequency: number, level: number): (t: number) => number {
-  // Tine electric piano: a bell-like attack settling into a warm tone.
-  return (t) => {
-    const w = 2 * Math.PI * frequency * t;
-    const modulator = Math.sin(w * 7) * 1.1 * Math.exp(-t / 0.09) + Math.sin(w) * 0.5 * Math.exp(-t / 0.5);
-    return Math.sin(w + modulator) * Math.min(1, t / 0.004) * Math.exp(-t / 0.62) * level;
-  };
-}
-
-function vibesNote(frequency: number, level: number): (t: number) => number {
-  return (t) => {
-    const w = 2 * Math.PI * frequency * t;
-    const tremolo = 1 + 0.2 * Math.sin(2 * Math.PI * 5.2 * t);
-    const body = Math.sin(w) + 0.32 * Math.sin(w * 4) * Math.exp(-t / 0.16) + 0.1 * Math.sin(w * 10) * Math.exp(-t / 0.035);
-    return body * Math.min(1, t / 0.0025) * Math.exp(-t / 0.95) * tremolo * level;
-  };
+/** Vibraphone lead: phasor recurrence for fundamental, 4th, 10th harmonics and 5.2 Hz tremolo. */
+function addVibes(buffer: Float32Array, startSeconds: number, seconds: number, frequency: number, level: number): void {
+  const start = Math.floor(startSeconds * SAMPLE_RATE);
+  const count = Math.floor(seconds * SAMPLE_RATE);
+  const length = buffer.length;
+  const dw = TAU_INV_SR * frequency;
+  const dCos = Math.cos(dw);
+  const dSin = Math.sin(dw);
+  const dw4 = dw * 4;
+  const dCos4 = Math.cos(dw4);
+  const dSin4 = Math.sin(dw4);
+  const dw10 = dw * 10;
+  const dCos10 = Math.cos(dw10);
+  const dSin10 = Math.sin(dw10);
+  const dwT = TAU_INV_SR * 5.2;
+  const dCosT = Math.cos(dwT);
+  const dSinT = Math.sin(dwT);
+  const attackSamples = 0.0025 * SAMPLE_RATE;
+  const invAttack = 1 / attackSamples;
+  const eH4Step = Math.exp(-INV_SR / 0.16);
+  const eH10Step = Math.exp(-INV_SR / 0.035);
+  const eAmpStep = Math.exp(-INV_SR / 0.95);
+  let c = 1, s = 0;
+  let c4 = 1, s4 = 0;
+  let c10 = 1, s10 = 0;
+  let cT = 1, sT = 0;
+  let eH4 = 0.32;
+  let eH10 = 0.1;
+  let eAmp = level;
+  let idx = start % length;
+  for (let i = 0; i < count; i += 1) {
+    const attack = i < attackSamples ? i * invAttack : 1;
+    buffer[idx]! += (s + eH4 * s4 + eH10 * s10) * attack * eAmp * (1 + 0.2 * sT);
+    const nc = c * dCos - s * dSin; s = s * dCos + c * dSin; c = nc;
+    const nc4 = c4 * dCos4 - s4 * dSin4; s4 = s4 * dCos4 + c4 * dSin4; c4 = nc4;
+    const nc10 = c10 * dCos10 - s10 * dSin10; s10 = s10 * dCos10 + c10 * dSin10; c10 = nc10;
+    const ncT = cT * dCosT - sT * dSinT; sT = sT * dCosT + cT * dSinT; cT = ncT;
+    eH4 *= eH4Step;
+    eH10 *= eH10Step;
+    eAmp *= eAmpStep;
+    if (++idx === length) idx = 0;
+  }
 }
 
 /** Renders a seamless 16-bar loop as two stems, so the lead can come and go with the action. */
@@ -140,8 +231,8 @@ export function renderMusic(spec: MusicSpec): MusicStems {
     const next = spec.chords[(index + 1) % spec.chords.length]![0];
     const line = [rootNote, rootNote + voicing[rng.int(1, 3)]!];
     const approach = spec.root - 24 + next + (next > degree ? -1 : 1);
-    addVoice(bass, swung(start), beat * 2.2, bassNote(mtof(line[0]!), 0.8));
-    addVoice(bass, swung(start + 1), beat * 1.1, bassNote(mtof(rng.next() < 0.5 ? line[1]! : approach), 0.66));
+    addBass(bass, swung(start), beat * 2.2, mtof(line[0]!), 0.8);
+    addBass(bass, swung(start + 1), beat * 1.1, mtof(rng.next() < 0.5 ? line[1]! : approach), 0.66);
 
     // Charleston comping: a stab on the beat and another on the upbeat of two.
     const hits = index % 4 === 3 ? [0, 0.5, 1.5] : [0, 1.5];
@@ -149,13 +240,23 @@ export function renderMusic(spec: MusicSpec): MusicStems {
       const when = swung(start + hit);
       voicing.forEach((interval, voice) => {
         const midi = spec.root + degree + interval - (degree > 6 ? 12 : 0);
-        addVoice(keys, when + voice * 0.004, beat * 1.2, keysNote(mtof(midi), (hitIndex === 0 ? 0.2 : 0.16) * (0.9 + rng.next() * 0.2)));
+        addKeys(keys, when + voice * 0.004, beat * 1.2, mtof(midi), (hitIndex === 0 ? 0.2 : 0.16) * (0.9 + rng.next() * 0.2));
       });
     });
   });
 
   // Brushes: a swung ride pattern and a soft sweep on two and four.
   const brushNoise = new Rng(spec.seed + 7);
+  const rideStep = Math.exp(-INV_SR / 0.032);
+  const rideAttack = 0.002 * SAMPLE_RATE;
+  const invRideAttack = 1 / rideAttack;
+  const sweepStep = Math.exp(-INV_SR / 0.075);
+  const sweepAttack = 0.012 * SAMPLE_RATE;
+  const invSweepAttack = 1 / sweepAttack;
+  const kickStep = Math.exp(-INV_SR / 0.08);
+  const kickDw = TAU_INV_SR * 62;
+  const kickDCos = Math.cos(kickDw);
+  const kickDSin = Math.sin(kickDw);
   for (let b = 0; b < beats; b += 1) {
     for (const [offset, level] of [
       [0, 0.32],
@@ -163,20 +264,47 @@ export function renderMusic(spec: MusicSpec): MusicStems {
     ] as const) {
       if (offset === 0.5 && b % 2 === 0) continue;
       const high = new Biquad('high', 5200);
-      addVoice(brush, swung(b + offset), 0.12, (t) => high.run(brushNoise.next() * 2 - 1) * Math.min(1, t / 0.002) * Math.exp(-t / 0.032) * level);
+      const count = Math.floor(0.12 * SAMPLE_RATE);
+      let idx = Math.floor(swung(b + offset) * SAMPLE_RATE) % length;
+      let env = level;
+      for (let i = 0; i < count; i += 1) {
+        const attack = i < rideAttack ? i * invRideAttack : 1;
+        brush[idx]! += high.run(brushNoise.next() * 2 - 1) * attack * env;
+        env *= rideStep;
+        if (++idx === length) idx = 0;
+      }
     }
     if (b % 2 === 1) {
       const band = new Biquad('band', 1900, 0.7);
-      addVoice(brush, swung(b), 0.26, (t) => band.run(brushNoise.next() * 2 - 1) * Math.min(1, t / 0.012) * Math.exp(-t / 0.075) * 0.34);
+      const count = Math.floor(0.26 * SAMPLE_RATE);
+      let idx = Math.floor(swung(b) * SAMPLE_RATE) % length;
+      let env = 0.34;
+      for (let i = 0; i < count; i += 1) {
+        const attack = i < sweepAttack ? i * invSweepAttack : 1;
+        brush[idx]! += band.run(brushNoise.next() * 2 - 1) * attack * env;
+        env *= sweepStep;
+        if (++idx === length) idx = 0;
+      }
     }
     if (b % 4 === 0) {
       const low = new Biquad('low', 110);
-      addVoice(brush, swung(b), 0.22, (t) => low.run(Math.sin(2 * Math.PI * 62 * t)) * Math.exp(-t / 0.08) * 1.2);
+      const count = Math.floor(0.22 * SAMPLE_RATE);
+      let idx = Math.floor(swung(b) * SAMPLE_RATE) % length;
+      let env = 1.2;
+      let c = 1, s = 0;
+      for (let i = 0; i < count; i += 1) {
+        brush[idx]! += low.run(s) * env;
+        const nc = c * kickDCos - s * kickDSin;
+        s = s * kickDCos + c * kickDSin;
+        c = nc;
+        env *= kickStep;
+        if (++idx === length) idx = 0;
+      }
     }
   }
 
   for (const [when, offset, duration] of spec.melody) {
-    addVoice(lead, swung(when), Math.max(1.5, duration * beat * 2.4), vibesNote(mtof(spec.root + offset), 0.42 * (0.9 + rng.next() * 0.2)));
+    addVibes(lead, swung(when), Math.max(1.5, duration * beat * 2.4), mtof(spec.root + offset), 0.42 * (0.9 + rng.next() * 0.2));
   }
 
   const warmth = new Biquad('low', 5200);

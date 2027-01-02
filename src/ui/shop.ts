@@ -104,7 +104,7 @@ function setProgress(parts: TicketParts, value: number): void {
   const rounded = Math.round(value * 50) / 50;
   if (rounded === parts.lastProgress) return;
   parts.lastProgress = rounded;
-  parts.progress.style.width = `${Math.round(rounded * 100)}%`;
+  parts.progress.style.transform = `scaleX(${rounded})`;
 }
 
 /** Ready or not; the moment a ticket becomes affordable, a gleam crosses it once. */

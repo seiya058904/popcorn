@@ -62,7 +62,7 @@ export class CannonGauge {
   private time = 0;
   private needleAngle = START_ANGLE;
   private needleTransform = '';
-  private cooldownPath: string | null = null;
+  private cooldownStep = -1;
 
   constructor(parent: HTMLElement, sim: Simulation, hooks: GaugeHooks) {
     this.sim = sim;
@@ -81,7 +81,7 @@ export class CannonGauge {
         </defs>
         <path d="${tickPath()}" fill="none" stroke="#e8c893" stroke-opacity="0.55" stroke-width="2.4" stroke-linecap="round"/>
         <path d="${arcPath(0, 1)}" fill="none" stroke="#5a3342" stroke-width="16" stroke-linecap="round"/>
-        <path data-part="cool" fill="none" stroke="#c9a67c" stroke-width="16" stroke-linecap="round"/>
+        <path data-part="cool" d="${arcPath(0, 1)}" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="1" opacity="0" fill="none" stroke="#c9a67c" stroke-width="16" stroke-linecap="round"/>
         <path d="${arcPath(0.93, 1)}" fill="none" stroke="#e4343c" stroke-width="16"/>
         <path data-part="green" fill="none" stroke="#6fdcbc" stroke-width="16"/>
         <g class="gauge-needle" data-part="needle">
@@ -205,11 +205,17 @@ export class CannonGauge {
 
     const cooling = sim.state.cannonCooldown > 0;
     const remaining = sim.state.cannonCooldown / sim.derived.cannonCooldown;
-    // Writing a path repaints the dial even when it is the same path, so only changes are written.
-    const arc = cooling ? arcPath(0, Math.max(0.001, Math.round(remaining * 400) / 400)) : '';
-    if (arc !== this.cooldownPath) {
-      this.cooldownPath = arc;
-      this.cooldownArc.setAttribute('d', arc);
+    // Animate the static path via stroke-dashoffset instead of reparsing SVG path geometry every frame.
+    const step = cooling ? Math.max(1, Math.min(200, Math.round(remaining * 200))) : 0;
+    if (step !== this.cooldownStep) {
+      this.cooldownStep = step;
+      if (step === 0) {
+        this.cooldownArc.style.opacity = '0';
+        this.cooldownArc.style.strokeDashoffset = '1';
+      } else {
+        this.cooldownArc.style.opacity = '1';
+        this.cooldownArc.style.strokeDashoffset = String(1 - step / 200);
+      }
     }
     setClass(this.root, 'is-ready', sim.cannonReady && !this.charging);
     this.caption.set(
